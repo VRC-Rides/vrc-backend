@@ -236,10 +236,16 @@ jobs:
           git fetch origin "${{ github.base_ref }}" --depth=1
           git worktree add ../base-coverage "origin/${{ github.base_ref }}"
           cd ../base-coverage
-          python -m pip install -r requirements.txt
-          python manage.py migrate
-          coverage run --source='.' manage.py test payments
-          BASE_COVERAGE=$(coverage report | awk '/TOTAL/{print $4}' | tr -d '%')
+          if [ -f requirements.txt ] && [ -f manage.py ]; then
+            python -m pip install -r requirements.txt
+            python manage.py migrate
+            coverage run --source='.' manage.py test payments
+            BASE_COVERAGE=$(coverage report | awk '/TOTAL/{print $4}' | tr -d '%')
+            echo "BASE_COVERAGE_NOTE=measured" >> "$GITHUB_ENV"
+          else
+            BASE_COVERAGE=0
+            echo "BASE_COVERAGE_NOTE=base branch missing backend files (fallback to 0)" >> "$GITHUB_ENV"
+          fi
           echo "BASE_COVERAGE=$BASE_COVERAGE" >> "$GITHUB_ENV"
           cd -
           git worktree remove ../base-coverage --force
@@ -267,3 +273,4 @@ jobs:
             - Base coverage: `${{ env.BASE_COVERAGE }}%`
             - Delta: `${{ env.COVERAGE_DELTA }}%`
             - Threshold: `80%`
+            - Base note: `${{ env.BASE_COVERAGE_NOTE }}`
