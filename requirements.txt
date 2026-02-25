@@ -8,3 +8,4 @@ stripe
 razorpay
 celery
 coverage
+redis
