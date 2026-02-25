@@ -1,0 +1,39 @@
+from rest_framework import serializers
+
+from .models import Deposit, Payment
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payment
+        fields = '__all__'
+        read_only_fields = [
+            'id',
+            'customer',
+            'organization',
+            'amount',
+            'currency',
+            'status',
+            'gateway',
+            'transaction_id',
+            'commission_amount',
+            'host_payout_amount',
+            'refunded_amount',
+            'created_at',
+            'updated_at',
+        ]
+
+
+class PaymentCreateSerializer(serializers.Serializer):
+    booking_id = serializers.IntegerField()
+
+
+class RefundSerializer(serializers.Serializer):
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+
+
+class DepositSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Deposit
+        fields = '__all__'
+        read_only_fields = ['id', 'created_at']

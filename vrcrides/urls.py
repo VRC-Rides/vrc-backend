@@ -1,0 +1,36 @@
+from django.contrib import admin
+from django.urls import include, path
+from rest_framework.routers import DefaultRouter
+from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+
+from accounts.views import UserViewSet
+from users.views import KYCProfileViewSet
+from assets.views import PackageViewSet, VehicleViewSet
+from bookings.views import BookingViewSet
+from payments.views import DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeWebhookView
+from insurance.views import ClaimViewSet, InsurancePolicyViewSet
+from notifications.views import NotificationTaskViewSet
+from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet
+
+router = DefaultRouter()
+router.register('users', UserViewSet)
+router.register('kyc', KYCProfileViewSet)
+router.register('vehicles', VehicleViewSet)
+router.register('packages', PackageViewSet)
+router.register('bookings', BookingViewSet)
+router.register('payments', PaymentViewSet)
+router.register('deposits', DepositViewSet)
+router.register('policies', InsurancePolicyViewSet)
+router.register('claims', ClaimViewSet)
+router.register('notifications', NotificationTaskViewSet)
+router.register('analytics', AnalyticsSnapshotViewSet)
+router.register('audit-logs', AuditLogViewSet)
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+    path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
+    path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),
+    path('api/webhooks/razorpay/', RazorpayWebhookView.as_view(), name='razorpay_webhook'),
+    path('api/', include(router.urls)),
+]

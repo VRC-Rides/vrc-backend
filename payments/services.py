@@ -1,0 +1,226 @@
+import os
+from decimal import Decimal, ROUND_HALF_UP
+from uuid import uuid4
+
+from django.core.exceptions import ImproperlyConfigured
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from bookings.models import Booking
+
+from .gateways.razorpay import RazorpayGateway
+from .gateways.stripe import StripeGateway
+from .models import OrganizationPaymentSettings, Payment, PaymentWebhookEvent
+
+SUCCESS_STATUSES = {"succeeded", "paid", "captured"}
+
+
+def _resolve_gateway(customer_country: str, host_country: str) -> str:
+    """
+    Multi-country routing:
+    - Any India leg (customer or host) uses Razorpay.
+    - US-only routes use Stripe.
+    """
+    if customer_country == "IN" or host_country == "IN":
+        return Payment.Gateway.RAZORPAY
+    return Payment.Gateway.STRIPE
+
+
+def _resolve_currency(payment_settings: OrganizationPaymentSettings, customer_country: str) -> str:
+    if payment_settings.preferred_currency:
+        return payment_settings.preferred_currency.upper()
+    return "INR" if customer_country == "IN" else "USD"
+
+
+def _commission_amount(amount: Decimal) -> Decimal:
+    percent = Decimal(os.getenv("PLATFORM_COMMISSION_PERCENT", "15"))
+    return (amount * percent / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+
+def _get_gateway_adapter(gateway: str):
+    if gateway == Payment.Gateway.STRIPE:
+        if not os.getenv("STRIPE_SECRET_KEY"):
+            raise ImproperlyConfigured("STRIPE_SECRET_KEY is not configured.")
+        return StripeGateway()
+    if gateway == Payment.Gateway.RAZORPAY:
+        if not (os.getenv("RAZORPAY_KEY_ID") and os.getenv("RAZORPAY_KEY_SECRET")):
+            raise ImproperlyConfigured("RAZORPAY_KEY_ID/RAZORPAY_KEY_SECRET are not configured.")
+        return RazorpayGateway()
+    raise ImproperlyConfigured(f"Unsupported gateway: {gateway}")
+
+
+def _queue_host_payout(payment: Payment) -> None:
+    from .tasks import process_host_payout
+
+    process_host_payout.delay(str(payment.id))
+
+
+def _is_provider_configured(gateway: str) -> bool:
+    if gateway == Payment.Gateway.STRIPE:
+        return bool(os.getenv("STRIPE_SECRET_KEY"))
+    if gateway == Payment.Gateway.RAZORPAY:
+        return bool(os.getenv("RAZORPAY_KEY_ID") and os.getenv("RAZORPAY_KEY_SECRET"))
+    return False
+
+
+@transaction.atomic
+def create_booking_payment(*, booking: Booking, customer, idempotency_key: str | None = None) -> Payment:
+    if idempotency_key:
+        existing = Payment.objects.filter(idempotency_key=idempotency_key).first()
+        if existing:
+            return existing
+
+    if Payment.objects.filter(booking=booking, status=Payment.Status.SUCCEEDED).exists():
+        raise ValueError("Cannot charge: booking is already paid.")
+
+    organization = booking.vehicle.organization
+    if organization is None:
+        raise ValueError("Booked vehicle is not attached to any organization.")
+
+    if organization != booking.vehicle.organization:
+        raise ValueError("Invalid organization for booked vehicle.")
+
+    settings_obj, _ = OrganizationPaymentSettings.objects.get_or_create(organization=organization)
+    gateway = _resolve_gateway(customer.country, organization.owner.country)
+    if gateway == Payment.Gateway.STRIPE and not settings_obj.stripe_account_id:
+        raise ValueError("Organization is missing Stripe Connect account configuration.")
+    if gateway == Payment.Gateway.RAZORPAY and not settings_obj.razorpay_account_id:
+        raise ValueError("Organization is missing Razorpay payout account configuration.")
+    currency = _resolve_currency(settings_obj, customer.country)
+    amount = booking.total_amount
+    commission_amount = _commission_amount(amount)
+    host_payout_amount = (amount - commission_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    payment = Payment.objects.create(
+        customer=customer,
+        organization=organization,
+        booking=booking,
+        amount=amount,
+        currency=currency,
+        status=Payment.Status.PENDING,
+        gateway=gateway,
+        transaction_id=f"pending-{uuid4()}",
+        idempotency_key=idempotency_key,
+        commission_amount=commission_amount,
+        host_payout_amount=host_payout_amount,
+    )
+
+    # Production flow: create payment intent/order now, then finalize on webhook.
+    if not _is_provider_configured(gateway):
+        return payment
+
+    adapter = _get_gateway_adapter(gateway)
+    charge = adapter.charge_customer(
+        amount=amount,
+        currency=currency,
+        metadata={
+            "booking_id": str(booking.id),
+            "customer_id": str(customer.id),
+            "organization_id": str(organization.id),
+        },
+    )
+    payment.transaction_id = charge["id"]
+
+    if charge.get("status", "").lower() not in SUCCESS_STATUSES:
+        payment.save(update_fields=["transaction_id", "updated_at"])
+        return payment
+
+    payment.status = Payment.Status.SUCCEEDED
+    payment.save(update_fields=["transaction_id", "status", "updated_at"])
+
+    booking.status = Booking.Status.CONFIRMED
+    booking.save(update_fields=["status"])
+    _queue_host_payout(payment)
+    return payment
+
+
+@transaction.atomic
+def refund_payment(*, payment: Payment, amount: Decimal | None = None) -> Payment:
+    if not payment.gateway:
+        raise ValueError("Payment gateway is not set for this payment.")
+
+    if payment.status not in {Payment.Status.SUCCEEDED, Payment.Status.REFUNDED}:
+        raise ValueError("Only succeeded/refunded payments can be refunded.")
+
+    remaining = (payment.amount - payment.refunded_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if remaining <= 0:
+        raise ValueError("Cannot refund beyond booking amount.")
+
+    refund_amount = remaining if amount is None else amount
+    if refund_amount <= 0 or refund_amount > remaining:
+        raise ValueError("Cannot refund beyond booking amount.")
+
+    adapter = _get_gateway_adapter(payment.gateway)
+    adapter.refund_payment(payment.transaction_id, refund_amount)
+
+    payment.refunded_amount = (payment.refunded_amount + refund_amount).quantize(
+        Decimal("0.01"), rounding=ROUND_HALF_UP
+    )
+    payment.status = Payment.Status.REFUNDED if payment.refunded_amount == payment.amount else Payment.Status.SUCCEEDED
+    payment.save(update_fields=["refunded_amount", "status", "updated_at"])
+    return payment
+
+
+def fetch_gateway_status(*, payment: Payment) -> dict:
+    if not payment.gateway:
+        raise ValueError("Payment gateway is not set for this payment.")
+
+    adapter = _get_gateway_adapter(payment.gateway)
+    return adapter.fetch_status(payment.transaction_id)
+
+
+@transaction.atomic
+def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = None) -> Payment:
+    if transaction_id:
+        payment.transaction_id = transaction_id
+
+    if payment.status == Payment.Status.SUCCEEDED:
+        return payment
+
+    payment.status = Payment.Status.SUCCEEDED
+    payment.updated_at = timezone.now()
+    payment.save(update_fields=["transaction_id", "status", "updated_at"])
+
+    booking = payment.booking
+    booking.status = Booking.Status.CONFIRMED
+    booking.save(update_fields=["status"])
+
+    _queue_host_payout(payment)
+    return payment
+
+
+@transaction.atomic
+def mark_payment_failed(*, payment: Payment, transaction_id: str | None = None) -> Payment:
+    if transaction_id:
+        payment.transaction_id = transaction_id
+    payment.status = Payment.Status.FAILED
+    payment.updated_at = timezone.now()
+    payment.save(update_fields=["transaction_id", "status", "updated_at"])
+    return payment
+
+
+def register_webhook_event(*, provider: str, event_id: str, event_type: str, payload: dict) -> tuple[PaymentWebhookEvent | None, bool]:
+    """
+    Creates webhook event record; returns (event, is_duplicate).
+    Duplicate replay events are ignored safely.
+    """
+    try:
+        with transaction.atomic():
+            event = PaymentWebhookEvent.objects.create(
+                provider=provider,
+                event_id=event_id,
+                event_type=event_type,
+                payload=payload,
+                processed=False,
+            )
+            return event, False
+    except IntegrityError:
+        return None, True
+
+
+def complete_webhook_event(*, event: PaymentWebhookEvent, payment: Payment | None = None) -> None:
+    event.payment = payment
+    event.processed = True
+    event.processed_at = timezone.now()
+    event.save(update_fields=["payment", "processed", "processed_at"])
+

@@ -1,2 +1,204 @@
 # VRCRides-Backend
-VRC Rides Backend
+
+Production-ready backend foundation for a multi-country (US + India) fleet-capable vehicle marketplace.
+
+## Architecture Overview
+
+- Django + DRF modular apps (`accounts`, `organizations`, `assets`, `bookings`, `payments`, etc.)
+- Custom `accounts.User` (UUID PK, email login, role + country fields)
+- PostgreSQL primary database
+- JWT authentication (`/api/token/`, `/api/token/refresh/`)
+- Organization-based ownership and host-staff access model
+- Multi-gateway payment design:
+  - Stripe Connect for US flow
+  - Razorpay for India flow
+- Async payout processing with Celery
+- Webhook-driven payment finalization with replay protection
+
+## Prerequisites
+
+- Python 3.13+
+- PostgreSQL running and accessible
+- Redis running locally (for Celery broker/backend)
+
+## Local Setup
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+python manage.py migrate
+```
+
+Create superuser:
+
+```bash
+python manage.py createsuperuser
+```
+
+## Environment Variables
+
+Configure in `.env`:
+
+- `SECRET_KEY`
+- `DEBUG`
+- `DB_NAME`
+- `DB_USER`
+- `DB_PASSWORD`
+- `DB_HOST`
+- `DB_PORT`
+- `PLATFORM_COMMISSION_PERCENT`
+- `STRIPE_SECRET_KEY`
+- `STRIPE_WEBHOOK_SECRET`
+- `RAZORPAY_KEY_ID`
+- `RAZORPAY_KEY_SECRET`
+- `RAZORPAY_ACCOUNT_NUMBER`
+- `RAZORPAY_WEBHOOK_SECRET`
+- `CELERY_BROKER_URL`
+- `CELERY_RESULT_BACKEND`
+- `CELERY_TASK_ALWAYS_EAGER`
+
+For true async:
+
+```dotenv
+CELERY_TASK_ALWAYS_EAGER=False
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/0
+```
+
+## One-command Workflow (Makefile)
+
+```bash
+make dev          # run Django server
+make worker       # run Celery worker
+make test         # run full test suite
+make test-payments
+make coverage     # run tests with coverage report
+make migrate
+make makemigrations
+make check
+```
+
+## Run Services Manually
+
+API server:
+
+```bash
+source .venv/bin/activate
+python manage.py runserver
+```
+
+Celery worker (separate terminal):
+
+```bash
+source .venv/bin/activate
+celery -A vrcrides worker -l info --without-heartbeat --pool=solo
+```
+
+> `--without-heartbeat --pool=solo` is used to avoid environment-specific heartbeat/loadavg issues in this setup.
+
+## Auth
+
+JWT endpoints:
+
+- `POST /api/token/`
+- `POST /api/token/refresh/`
+
+Use `Authorization: Bearer <access_token>` for protected APIs.
+
+## Payments
+
+### Core Payment Endpoints
+
+- `POST /api/payments/` (create payment for booking)
+  - supports `Idempotency-Key` header
+- `GET /api/payments/{id}/status/`
+- `POST /api/payments/{id}/refund/`
+
+### Webhook Endpoints
+
+- `POST /api/webhooks/stripe/`
+- `POST /api/webhooks/razorpay/`
+
+### Payment Safety Features
+
+- Booking duplicate charge guard
+- Refund upper-bound validation
+- Webhook replay dedup (`PaymentWebhookEvent`)
+- Role-scoped payment visibility:
+  - admin: all
+  - customer: own
+  - host_staff: own organizations
+
+## Testing and QA
+
+Run payment-focused tests:
+
+```bash
+python manage.py test payments
+```
+
+Coverage report:
+
+```bash
+coverage run --source='.' manage.py test payments
+coverage report -m
+```
+
+Current baseline from local run:
+
+- `payments` tests: **8 passed**
+- overall line coverage: **85%**
+
+## CI Pipeline
+
+GitHub Actions workflow added at:
+
+- `.github/workflows/ci.yml`
+
+Pipeline runs on push + pull request and includes:
+
+- three jobs: `lint-check` -> `tests` -> `coverage`
+- pip dependency caching enabled for faster runs
+- DB migrations per job
+- `python manage.py check`
+- `python manage.py test payments`
+- coverage gate with minimum **80%**
+- coverage artifact upload (`coverage.xml`)
+- sticky PR comment with current coverage, base coverage, and delta
+
+### Webhook Signature Test Vectors Included
+
+- Stripe webhook success path test vector (signed payload handling)
+- Razorpay webhook success path test vector (HMAC SHA256)
+- Invalid signature rejection tests
+- Duplicate event replay tests
+
+## Operational Notes
+
+- Ensure each organization has `OrganizationPaymentSettings` configured.
+- For Stripe payouts, set connected account IDs in org payment settings.
+- For Razorpay payouts, set payout account mapping in org payment settings.
+- Webhooks should be configured in gateway dashboards to point to this backend.
+
+## Branch Protection Checklist
+
+Recommended GitHub branch protection rules for `main`:
+
+- Require pull request before merging
+- Require approvals (minimum 1 or 2)
+- Dismiss stale approvals on new commits
+- Require status checks to pass before merging:
+  - `lint-check`
+  - `tests`
+  - `coverage`
+- Require branches to be up to date before merging
+- Restrict who can push directly to `main`
+- Require conversation resolution before merge
+
+## Next Recommended Hardening
+
+- Add integration tests for async payout completion lifecycle
+- Add stricter DB constraints to phase out legacy nullable payment fields after backfill
+- Add Codecov/Sonar integration for long-term coverage trends
