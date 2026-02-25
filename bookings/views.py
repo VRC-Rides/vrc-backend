@@ -1,6 +1,7 @@
 from rest_framework.viewsets import ModelViewSet
 
 from accounts.models import User
+from vrcrides.permissions import IsAdminOrHostStaffReadOnly
 from .models import Booking
 from .serializers import BookingSerializer
 
@@ -8,6 +9,7 @@ from .serializers import BookingSerializer
 class BookingViewSet(ModelViewSet):
     queryset = Booking.objects.none()
     serializer_class = BookingSerializer
+    permission_classes = [IsAdminOrHostStaffReadOnly]
 
     def get_queryset(self):
         queryset = Booking.objects.select_related(

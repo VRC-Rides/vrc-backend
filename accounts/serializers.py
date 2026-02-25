@@ -19,4 +19,11 @@ class UserSerializer(serializers.ModelSerializer):
             'is_staff',
             'created_at',
         ]
-        read_only_fields = ['id', 'created_at']
+        read_only_fields = [
+            'id',
+            'role',
+            'is_kyc_verified',
+            'is_active',
+            'is_staff',
+            'created_at',
+        ]

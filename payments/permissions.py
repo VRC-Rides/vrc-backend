@@ -12,7 +12,14 @@ class IsPaymentAdminOrScoped(BasePermission):
     """
 
     def has_permission(self, request, view):
-        return bool(request.user and request.user.is_authenticated)
+        if not (request.user and request.user.is_authenticated):
+            return False
+        if request.method in SAFE_METHODS:
+            return True
+        if view.action in {"create", "refund"}:
+            return True
+        user = request.user
+        return bool(user.is_superuser or user.role == User.Role.ADMIN)
 
     def has_object_permission(self, request, view, obj):
         user = request.user

@@ -107,7 +107,7 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
 
     # Production flow: create payment intent/order now, then finalize on webhook.
     if not _is_provider_configured(gateway):
-        return payment
+        raise ImproperlyConfigured(f"{gateway} gateway credentials are not configured.")
 
     adapter = _get_gateway_adapter(gateway)
     charge = adapter.charge_customer(

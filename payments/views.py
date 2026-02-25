@@ -85,6 +85,15 @@ class PaymentViewSet(ModelViewSet):
         output = PaymentSerializer(payment)
         return Response(output.data, status=status.HTTP_201_CREATED)
 
+    def update(self, request, *args, **kwargs):
+        raise PermissionDenied("Direct payment updates are not allowed.")
+
+    def partial_update(self, request, *args, **kwargs):
+        raise PermissionDenied("Direct payment updates are not allowed.")
+
+    def destroy(self, request, *args, **kwargs):
+        raise PermissionDenied("Payment deletion is not allowed.")
+
     @action(detail=True, methods=['get'], url_path='status')
     def payment_status(self, request, pk=None):
         payment = self.get_object()
@@ -128,6 +137,15 @@ class PaymentViewSet(ModelViewSet):
 class DepositViewSet(ModelViewSet):
     queryset = Deposit.objects.select_related('user', 'payment').all().order_by('-id')
     serializer_class = DepositSerializer
+
+    def get_queryset(self):
+        user = self.request.user
+        queryset = Deposit.objects.select_related('user', 'payment').all().order_by('-id')
+        if user.is_superuser or user.role == User.Role.ADMIN:
+            return queryset
+        if user.role == User.Role.CUSTOMER:
+            return queryset.filter(user=user)
+        return queryset.none()
 
 
 class StripeWebhookView(APIView):
