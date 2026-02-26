@@ -16,6 +16,7 @@ from assets.models import Package, Vehicle
 from bookings.models import Booking
 from organizations.models import Organization, OrganizationMember
 from payments.models import OrganizationPaymentSettings, Payment, PaymentWebhookEvent
+from payments.tasks import _update_payout_state
 
 
 class PaymentsFlowTests(APITestCase):
@@ -150,6 +151,38 @@ class PaymentsFlowTests(APITestCase):
         self.booking.refresh_from_db()
         self.assertEqual(self.booking.status, Booking.Status.CONFIRMED)
         mock_payout_delay.assert_called()
+
+    @patch("payments.tasks.process_host_payout.delay")
+    @patch("payments.services._get_gateway_adapter")
+    def test_idempotency_key_cannot_be_reused_for_different_booking(
+        self, mock_adapter_factory, mock_payout_delay
+    ):
+        adapter = mock_adapter_factory.return_value
+        adapter.charge_customer.return_value = {"id": "pi_test_idem_conflict", "status": "succeeded"}
+        adapter.transfer_to_host.return_value = {"id": "tr_test_idem_conflict", "status": "succeeded"}
+
+        second_booking_same_customer = Booking.objects.create(
+            user=self.customer,
+            package=self.package,
+            vehicle=self.vehicle,
+            start_at=timezone.now() + timedelta(hours=3),
+            end_at=timezone.now() + timedelta(hours=4),
+            total_amount=Decimal("140.00"),
+        )
+
+        self._auth_as("customer@test.com")
+        url = reverse("payment-list")
+        headers = {"HTTP_IDEMPOTENCY_KEY": "idem-conflict-1"}
+
+        first = self.client.post(url, {"booking_id": self.booking.id}, format="json", **headers)
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+
+        second = self.client.post(
+            url, {"booking_id": second_booking_same_customer.id}, format="json", **headers
+        )
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("different booking", str(second.data))
+        self.assertEqual(Payment.objects.filter(idempotency_key="idem-conflict-1").count(), 1)
 
     @patch("payments.services._get_gateway_adapter")
     def test_customer_cannot_pay_other_customers_booking(self, mock_adapter_factory):
@@ -360,3 +393,31 @@ class PaymentsFlowTests(APITestCase):
             HTTP_X_RAZORPAY_SIGNATURE="invalid",
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_update_payout_state_refreshes_updated_at_for_queryset_update(self):
+        payment = Payment.objects.create(
+            customer=self.customer,
+            organization=self.organization,
+            booking=self.booking,
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=Payment.Status.SUCCEEDED,
+            gateway=Payment.Gateway.STRIPE,
+            transaction_id="pi_update_payout_state_ts",
+            host_payout_amount=Decimal("85.00"),
+            commission_amount=Decimal("15.00"),
+            payout_status=Payment.PayoutStatus.PROCESSING,
+        )
+
+        original_updated_at = payment.updated_at
+        _update_payout_state(
+            payment.id,
+            payout_status=Payment.PayoutStatus.PAID,
+            payout_reference="tr_update_ts_1",
+            payout_last_error="",
+        )
+        payment.refresh_from_db()
+
+        self.assertEqual(payment.payout_status, Payment.PayoutStatus.PAID)
+        self.assertEqual(payment.payout_reference, "tr_update_ts_1")
+        self.assertGreater(payment.updated_at, original_updated_at)

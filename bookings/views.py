@@ -1,7 +1,8 @@
 from rest_framework.viewsets import ModelViewSet
+from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.models import User
-from vrcrides.permissions import IsAdminOrHostStaffReadOnly
+from vrcrides.permissions import IsAdminOrCustomerCreateHostStaffReadOnly
 from .models import Booking
 from .serializers import BookingSerializer
 
@@ -9,7 +10,7 @@ from .serializers import BookingSerializer
 class BookingViewSet(ModelViewSet):
     queryset = Booking.objects.none()
     serializer_class = BookingSerializer
-    permission_classes = [IsAdminOrHostStaffReadOnly]
+    permission_classes = [IsAdminOrCustomerCreateHostStaffReadOnly]
 
     def get_queryset(self):
         queryset = Booking.objects.select_related(
@@ -35,3 +36,30 @@ class BookingViewSet(ModelViewSet):
             ).distinct()
 
         return Booking.objects.none()
+
+    def perform_create(self, serializer):
+        user = self.request.user
+
+        if user.is_superuser or user.role == User.Role.ADMIN:
+            serializer.save(user=serializer.validated_data.get('user', user))
+            return
+
+        if user.role != User.Role.CUSTOMER:
+            raise PermissionDenied('Only customers can create bookings.')
+
+        vehicle = serializer.validated_data.get('vehicle')
+        package = serializer.validated_data.get('package')
+        if vehicle is None or package is None:
+            raise ValidationError('Vehicle and package are required.')
+
+        if not vehicle.is_active:
+            raise ValidationError('Selected vehicle is not available.')
+        if not package.is_active:
+            raise ValidationError('Selected package is not available.')
+
+        start_at = serializer.validated_data.get('start_at')
+        end_at = serializer.validated_data.get('end_at')
+        if not start_at or not end_at or start_at >= end_at:
+            raise ValidationError('Booking start/end time is invalid.')
+
+        serializer.save(user=user)

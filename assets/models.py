@@ -11,6 +11,8 @@ class Vehicle(models.Model):
         blank=True,
     )
     category = models.CharField(max_length=80)
+    city = models.CharField(max_length=120, blank=True, db_index=True)
+    state = models.CharField(max_length=120, blank=True)
     registration_number = models.CharField(max_length=40, unique=True)
     capacity = models.PositiveIntegerField(default=1)
     is_active = models.BooleanField(default=True)
