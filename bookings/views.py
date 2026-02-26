@@ -1,3 +1,6 @@
+from rest_framework import status
+from rest_framework.decorators import action
+from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -63,3 +66,39 @@ class BookingViewSet(ModelViewSet):
             raise ValidationError('Booking start/end time is invalid.')
 
         serializer.save(user=user)
+
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        booking = self.get_object()
+        user = request.user
+
+        if not (user.is_superuser or user.role == User.Role.ADMIN or booking.user_id == user.id):
+            raise PermissionDenied('You can only cancel your own booking.')
+
+        if booking.status in {Booking.Status.CANCELLED, Booking.Status.COMPLETED}:
+            raise ValidationError('This booking cannot be cancelled.')
+
+        booking.status = Booking.Status.CANCELLED
+        booking.save(update_fields=['status'])
+        return Response({'ok': True, 'status': booking.status}, status=status.HTTP_200_OK)
+
+    @action(detail=True, methods=['post'])
+    def confirm(self, request, pk=None):
+        booking = self.get_object()
+        user = request.user
+
+        if user.is_superuser or user.role == User.Role.ADMIN:
+            pass
+        elif user.role == User.Role.HOST_STAFF:
+            is_member = booking.vehicle.organization.members.filter(user=user).exists()
+            if not is_member:
+                raise PermissionDenied('You are not allowed to confirm this booking.')
+        else:
+            raise PermissionDenied('You are not allowed to confirm this booking.')
+
+        if booking.status != Booking.Status.CREATED:
+            raise ValidationError('Only newly created bookings can be confirmed.')
+
+        booking.status = Booking.Status.CONFIRMED
+        booking.save(update_fields=['status'])
+        return Response({'ok': True, 'status': booking.status}, status=status.HTTP_200_OK)

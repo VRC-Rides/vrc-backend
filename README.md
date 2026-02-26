@@ -80,10 +80,12 @@ make dev          # run Django server
 make worker       # run Celery worker
 make test         # run full test suite
 make test-payments
+make test-bookings
 make coverage     # run tests with coverage report
 make migrate
 make makemigrations
 make check
+make seed-demo
 ```
 
 ## Run Services Manually
@@ -215,6 +217,20 @@ Current baseline from local run:
 
 - `payments` tests: **8 passed**
 - overall line coverage: **85%**
+
+## Demo Seed Data
+
+Populate demo users, organizations, vehicles, packages, and sample bookings:
+
+```bash
+make seed-demo
+```
+
+Seeded credentials:
+
+- `admin@vrcrides.com / Admin@123`
+- `host@vrcrides.com / Host@123`
+- `customer@vrcrides.com / Customer@123`
 
 ## CI Pipeline
 

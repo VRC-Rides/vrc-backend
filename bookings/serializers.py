@@ -8,3 +8,6 @@ class BookingSerializer(serializers.ModelSerializer):
         model = Booking
         fields = '__all__'
         read_only_fields = ['id', 'created_at']
+        extra_kwargs = {
+            'user': {'required': False},
+        }

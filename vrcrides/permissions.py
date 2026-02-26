@@ -47,6 +47,11 @@ class IsAdminOrCustomerCreateHostStaffReadOnly(BasePermission):
             return user.is_superuser or user.role in {User.Role.ADMIN, User.Role.HOST_STAFF, User.Role.CUSTOMER}
 
         if request.method == 'POST':
-            return user.is_superuser or user.role in {User.Role.ADMIN, User.Role.CUSTOMER}
+            action = getattr(view, 'action', '')
+            if action in {'create', 'cancel'}:
+                return user.is_superuser or user.role in {User.Role.ADMIN, User.Role.CUSTOMER}
+            if action == 'confirm':
+                return user.is_superuser or user.role in {User.Role.ADMIN, User.Role.HOST_STAFF}
+            return user.is_superuser or user.role == User.Role.ADMIN
 
         return user.is_superuser or user.role == User.Role.ADMIN

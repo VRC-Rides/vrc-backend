@@ -2,7 +2,7 @@ PYTHON := python3
 MANAGE := $(PYTHON) manage.py
 VENV_ACTIVATE := source .venv/bin/activate
 
-.PHONY: dev worker test test-payments coverage migrate makemigrations check
+.PHONY: dev worker test test-payments test-bookings coverage migrate makemigrations check seed-demo
 
 dev:
 	$(VENV_ACTIVATE) && $(MANAGE) runserver
@@ -16,6 +16,9 @@ test:
 test-payments:
 	$(VENV_ACTIVATE) && $(MANAGE) test payments
 
+test-bookings:
+	$(VENV_ACTIVATE) && $(MANAGE) test bookings
+
 coverage:
 	$(VENV_ACTIVATE) && coverage run --source='.' manage.py test && coverage report -m && coverage xml
 
@@ -27,3 +30,6 @@ makemigrations:
 
 check:
 	$(VENV_ACTIVATE) && $(MANAGE) check
+
+seed-demo:
+	$(VENV_ACTIVATE) && $(MANAGE) seed_demo_data
