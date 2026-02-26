@@ -1,8 +1,13 @@
 from celery import shared_task
 from django.db import transaction
+from django.utils import timezone
 
 from .services import _get_gateway_adapter
 from .models import Payment
+
+
+def _update_payout_state(payment_id: str, **fields) -> None:
+    Payment.objects.filter(id=payment_id).update(updated_at=timezone.now(), **fields)
 
 
 @shared_task(
@@ -35,13 +40,15 @@ def process_host_payout(self, payment_id: str) -> None:
             amount=payment.host_payout_amount,
             currency=payment.currency,
         )
-        Payment.objects.filter(id=payment.id).update(
+        _update_payout_state(
+            payment.id,
             payout_status=Payment.PayoutStatus.PAID,
             payout_reference=payout.get("id", ""),
             payout_last_error="",
         )
     except Exception as exc:
-        Payment.objects.filter(id=payment.id).update(
+        _update_payout_state(
+            payment.id,
             payout_status=Payment.PayoutStatus.FAILED,
             payout_last_error=str(exc),
         )

@@ -68,6 +68,10 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
     if idempotency_key:
         existing = Payment.objects.filter(idempotency_key=idempotency_key).first()
         if existing:
+            if existing.booking_id != booking.id:
+                raise ValueError("Idempotency key is already used for a different booking.")
+            if existing.customer_id != customer.id:
+                raise ValueError("Idempotency key is already used for a different customer.")
             return existing
 
     if Payment.objects.filter(booking=booking, status=Payment.Status.SUCCEEDED).exists():
@@ -77,8 +81,8 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
     if organization is None:
         raise ValueError("Booked vehicle is not attached to any organization.")
 
-    if organization != booking.vehicle.organization:
-        raise ValueError("Invalid organization for booked vehicle.")
+    if booking.user_id != customer.id:
+        raise ValueError("Invalid customer for booking.")
 
     settings_obj, _ = OrganizationPaymentSettings.objects.get_or_create(organization=organization)
     gateway = _resolve_gateway(customer.country, organization.owner.country)

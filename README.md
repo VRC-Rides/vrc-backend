@@ -58,6 +58,12 @@ Configure in `.env`:
 - `CELERY_BROKER_URL`
 - `CELERY_RESULT_BACKEND`
 - `CELERY_TASK_ALWAYS_EAGER`
+- `COOKIE_SECURE`
+- `COOKIE_SAMESITE`
+- `COOKIE_DOMAIN` (optional)
+- `ACCESS_COOKIE_NAME` (default `access`)
+- `REFRESH_COOKIE_NAME` (default `refresh`)
+- `CORS_ALLOWED_ORIGINS` (comma-separated)
 
 For true async:
 
@@ -100,12 +106,71 @@ celery -A vrcrides worker -l info --without-heartbeat --pool=solo
 
 ## Auth
 
-JWT endpoints:
+Cookie-based auth endpoints:
+
+- `POST /api/auth/login/`
+- `POST /api/auth/refresh/`
+- `POST /api/auth/logout/`
+- `GET /api/auth/me/`
+
+SimpleJWT endpoints also remain available:
 
 - `POST /api/token/`
 - `POST /api/token/refresh/`
 
-Use `Authorization: Bearer <access_token>` for protected APIs.
+`/api/auth/login/` sets httpOnly cookies:
+
+- `access` (short-lived)
+- `refresh` (long-lived)
+
+## Next.js Frontend Integration
+
+Use `credentials: "include"` on all auth-protected requests.
+
+```ts
+// login
+await fetch("http://127.0.0.1:8000/api/auth/login/", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  credentials: "include",
+  body: JSON.stringify({ email, password }),
+});
+
+// me
+const me = await fetch("http://127.0.0.1:8000/api/auth/me/", {
+  method: "GET",
+  credentials: "include",
+});
+
+// refresh
+await fetch("http://127.0.0.1:8000/api/auth/refresh/", {
+  method: "POST",
+  credentials: "include",
+});
+
+// logout
+await fetch("http://127.0.0.1:8000/api/auth/logout/", {
+  method: "POST",
+  credentials: "include",
+});
+```
+
+## CSRF Strategy (Production)
+
+This backend uses httpOnly JWT cookies for browser auth. For production browser traffic, apply CSRF protection strategy for unsafe requests (`POST/PUT/PATCH/DELETE`):
+
+- Keep `COOKIE_SAMESITE=Lax` or stricter for same-site flows.
+- Restrict `CORS_ALLOWED_ORIGINS` to trusted frontend domains only.
+- Require HTTPS in production (`COOKIE_SECURE=True`).
+- Optionally add explicit CSRF token flow for high-risk endpoints if you need cross-site cookie usage.
+
+Recommended production cookie settings:
+
+```dotenv
+DEBUG=False
+COOKIE_SECURE=True
+COOKIE_SAMESITE=Lax
+```
 
 ## Payments
 

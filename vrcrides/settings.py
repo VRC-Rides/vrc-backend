@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+from datetime import timedelta
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -17,6 +18,7 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'rest_framework',
+    'corsheaders',
     'django_filters',
     'rest_framework_simplejwt',
     'accounts',
@@ -32,6 +34,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -90,13 +93,35 @@ AUTH_USER_MODEL = 'accounts.User'
 REST_FRAMEWORK = {
     'DEFAULT_FILTER_BACKENDS': ['django_filters.rest_framework.DjangoFilterBackend'],
     'DEFAULT_AUTHENTICATION_CLASSES': (
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'vrcrides.authentication.CookieJWTAuthentication',
         'rest_framework.authentication.SessionAuthentication',
+        'rest_framework_simplejwt.authentication.JWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
 }
+
+SIMPLE_JWT = {
+    'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.getenv('JWT_ACCESS_MINUTES', '5'))),
+    'REFRESH_TOKEN_LIFETIME': timedelta(days=int(os.getenv('JWT_REFRESH_DAYS', '7'))),
+}
+
+ACCESS_COOKIE_NAME = os.getenv('ACCESS_COOKIE_NAME', 'access')
+REFRESH_COOKIE_NAME = os.getenv('REFRESH_COOKIE_NAME', 'refresh')
+COOKIE_SECURE = os.getenv('COOKIE_SECURE', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+COOKIE_SAMESITE = os.getenv('COOKIE_SAMESITE', 'Lax')
+COOKIE_DOMAIN = os.getenv('COOKIE_DOMAIN', '')
+ACCESS_COOKIE_MAX_AGE = int(
+    os.getenv('ACCESS_COOKIE_MAX_AGE', str(int(SIMPLE_JWT['ACCESS_TOKEN_LIFETIME'].total_seconds())))
+)
+REFRESH_COOKIE_MAX_AGE = int(
+    os.getenv('REFRESH_COOKIE_MAX_AGE', str(int(SIMPLE_JWT['REFRESH_TOKEN_LIFETIME'].total_seconds())))
+)
+
+CORS_ALLOW_CREDENTIALS = True
+_cors_allowed_origins = os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000')
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in _cors_allowed_origins.split(',') if origin.strip()]
 
 CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0')
 CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
