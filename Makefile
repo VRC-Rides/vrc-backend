@@ -1,35 +1,38 @@
-PYTHON := python3
-MANAGE := $(PYTHON) manage.py
-VENV_ACTIVATE := source .venv/bin/activate
+# Use venv binaries directly so recipes run with the virtualenv without relying on
+# "source .venv/bin/activate" (which does not persist across Make recipe lines).
+VENV_PYTHON := .venv/bin/python
+VENV_CELERY := .venv/bin/celery
+VENV_COVERAGE := .venv/bin/coverage
+MANAGE := $(VENV_PYTHON) manage.py
 
 .PHONY: dev worker test test-payments test-bookings coverage migrate makemigrations check seed-demo
 
 dev:
-	$(VENV_ACTIVATE) && $(MANAGE) runserver
+	$(MANAGE) runserver
 
 worker:
-	$(VENV_ACTIVATE) && celery -A vrcrides worker -l info --without-heartbeat --pool=solo
+	$(VENV_CELERY) -A vrcrides worker -l info --without-heartbeat --pool=solo
 
 test:
-	$(VENV_ACTIVATE) && $(MANAGE) test
+	$(MANAGE) test
 
 test-payments:
-	$(VENV_ACTIVATE) && $(MANAGE) test payments
+	$(MANAGE) test payments
 
 test-bookings:
-	$(VENV_ACTIVATE) && $(MANAGE) test bookings
+	$(MANAGE) test bookings
 
 coverage:
-	$(VENV_ACTIVATE) && coverage run --source='.' manage.py test && coverage report -m && coverage xml
+	$(VENV_COVERAGE) run --source='.' manage.py test && $(VENV_COVERAGE) report -m && $(VENV_COVERAGE) xml
 
 migrate:
-	$(VENV_ACTIVATE) && $(MANAGE) migrate
+	$(MANAGE) migrate
 
 makemigrations:
-	$(VENV_ACTIVATE) && $(MANAGE) makemigrations
+	$(MANAGE) makemigrations
 
 check:
-	$(VENV_ACTIVATE) && $(MANAGE) check
+	$(MANAGE) check
 
 seed-demo:
-	$(VENV_ACTIVATE) && $(MANAGE) seed_demo_data
+	$(MANAGE) seed_demo_data

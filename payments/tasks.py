@@ -33,23 +33,23 @@ def process_host_payout(self, payment_id: str) -> None:
         payment.payout_attempts += 1
         payment.save(update_fields=["payout_status", "payout_attempts", "updated_at"])
 
-    try:
-        adapter = _get_gateway_adapter(payment.gateway)
-        payout = adapter.transfer_to_host(
-            organization=payment.organization,
-            amount=payment.host_payout_amount,
-            currency=payment.currency,
-        )
-        _update_payout_state(
-            payment.id,
-            payout_status=Payment.PayoutStatus.PAID,
-            payout_reference=payout.get("id", ""),
-            payout_last_error="",
-        )
-    except Exception as exc:
-        _update_payout_state(
-            payment.id,
-            payout_status=Payment.PayoutStatus.FAILED,
-            payout_last_error=str(exc),
-        )
-        raise
+        try:
+            adapter = _get_gateway_adapter(payment.gateway)
+            payout = adapter.transfer_to_host(
+                organization=payment.organization,
+                amount=payment.host_payout_amount,
+                currency=payment.currency,
+            )
+            _update_payout_state(
+                payment.id,
+                payout_status=Payment.PayoutStatus.PAID,
+                payout_reference=payout.get("id", ""),
+                payout_last_error="",
+            )
+        except Exception as exc:
+            _update_payout_state(
+                payment.id,
+                payout_status=Payment.PayoutStatus.FAILED,
+                payout_last_error=str(exc),
+            )
+            raise

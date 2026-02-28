@@ -214,7 +214,10 @@ class RazorpayWebhookView(APIView):
         if not secret or not hmac.compare_digest(signature, expected_signature):
             raise ValidationError("Invalid Razorpay webhook signature.")
 
-        body = json.loads(body_raw.decode("utf-8") or "{}")
+        try:
+            body = json.loads(body_raw.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return Response({"detail": "Invalid JSON payload."}, status=status.HTTP_400_BAD_REQUEST)
         event = body.get("event")
         payload = body.get("payload", {})
         event_id = request.META.get("HTTP_X_RAZORPAY_EVENT_ID", f"rzp-{event}-{payload.get('payment', {}).get('entity', {}).get('id', '')}")

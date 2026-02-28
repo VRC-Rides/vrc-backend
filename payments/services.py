@@ -179,6 +179,10 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
         payment.transaction_id = transaction_id
 
     if payment.status == Payment.Status.SUCCEEDED:
+        # Ensure any provided transaction_id is persisted even on idempotent replays.
+        if transaction_id:
+            payment.updated_at = timezone.now()
+            payment.save(update_fields=["transaction_id", "updated_at"])
         return payment
 
     payment.status = Payment.Status.SUCCEEDED

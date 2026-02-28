@@ -90,7 +90,10 @@ class BookingViewSet(ModelViewSet):
         if user.is_superuser or user.role == User.Role.ADMIN:
             pass
         elif user.role == User.Role.HOST_STAFF:
-            is_member = booking.vehicle.organization.members.filter(user=user).exists()
+            organization = booking.vehicle.organization
+            if organization is None:
+                raise PermissionDenied('This booking is not associated with an organization.')
+            is_member = organization.members.filter(user=user).exists()
             if not is_member:
                 raise PermissionDenied('You are not allowed to confirm this booking.')
         else:

@@ -9,16 +9,20 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from organizations.models import OrganizationMember
+from organizations.models import Organization, OrganizationMember
+
+from .models import User
+from .register_serializer import RegisterSerializer
 
 
 def _set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None) -> None:
     cookie_params = {
         "httponly": True,
         "secure": settings.COOKIE_SECURE,
-        "samesite": settings.COOKIE_SAMESITE,
         "path": "/",
     }
+    if settings.COOKIE_SAMESITE:
+        cookie_params["samesite"] = settings.COOKIE_SAMESITE
     if settings.COOKIE_DOMAIN:
         cookie_params["domain"] = settings.COOKIE_DOMAIN
 
@@ -38,11 +42,69 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str 
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    delete_params = {"path": "/"}
+    delete_params = {"path": "/", "secure": settings.COOKIE_SECURE}
     if settings.COOKIE_DOMAIN:
         delete_params["domain"] = settings.COOKIE_DOMAIN
+    if settings.COOKIE_SAMESITE:
+        delete_params["samesite"] = settings.COOKIE_SAMESITE
     response.delete_cookie(settings.ACCESS_COOKIE_NAME, **delete_params)
     response.delete_cookie(settings.REFRESH_COOKIE_NAME, **delete_params)
+
+
+def _user_response_payload(user):
+    memberships = OrganizationMember.objects.filter(user=user).values(
+        "organization_id", "organization__name", "role"
+    )
+    return {
+        "id": str(user.id),
+        "email": user.email,
+        "role": user.role,
+        "country": user.country,
+        "organizations": [
+            {
+                "organization_id": m["organization_id"],
+                "organization_name": m["organization__name"],
+                "member_role": m["role"],
+            }
+            for m in memberships
+        ],
+    }
+
+
+class AuthRegisterView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @method_decorator(csrf_exempt)
+    def post(self, request):
+        serializer = RegisterSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+        data = serializer.validated_data
+        user = get_user_model().objects.create_user(
+            email=data["email"],
+            password=data["password"],
+            role=data["role"],
+            country=data["country"],
+            first_name=(data.get("first_name") or "").strip(),
+            last_name=(data.get("last_name") or "").strip(),
+        )
+
+        organization_name = (data.get("organization_name") or "").strip()
+        if data["role"] == User.Role.HOST_STAFF and organization_name:
+            org = Organization.objects.create(name=organization_name, owner=user, is_verified=False)
+            OrganizationMember.objects.create(
+                user=user, organization=org, role=OrganizationMember.Role.OWNER
+            )
+
+        refresh = RefreshToken.for_user(user)
+        response = Response(
+            {"ok": True, "user": _user_response_payload(user)},
+            status=status.HTTP_201_CREATED,
+        )
+        _set_auth_cookies(response, str(refresh.access_token), str(refresh))
+        return response
 
 
 class AuthLoginView(APIView):
@@ -61,27 +123,8 @@ class AuthLoginView(APIView):
             return Response({"detail": "Invalid credentials."}, status=status.HTTP_401_UNAUTHORIZED)
 
         refresh = RefreshToken.for_user(user)
-        memberships = OrganizationMember.objects.filter(user=user).values(
-            "organization_id", "organization__name", "role"
-        )
         response = Response(
-            {
-                "ok": True,
-                "user": {
-                    "id": str(user.id),
-                    "email": user.email,
-                    "role": user.role,
-                    "country": user.country,
-                    "organizations": [
-                        {
-                            "organization_id": m["organization_id"],
-                            "organization_name": m["organization__name"],
-                            "member_role": m["role"],
-                        }
-                        for m in memberships
-                    ],
-                },
-            },
+            {"ok": True, "user": _user_response_payload(user)},
             status=status.HTTP_200_OK,
         )
         _set_auth_cookies(response, str(refresh.access_token), str(refresh))
@@ -105,8 +148,9 @@ class AuthRefreshView(APIView):
         except Exception:
             return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
 
+        new_refresh = RefreshToken.for_user(user)
         response = Response({"ok": True}, status=status.HTTP_200_OK)
-        _set_auth_cookies(response, str(refresh.access_token), str(raw_refresh))
+        _set_auth_cookies(response, str(new_refresh.access_token), str(new_refresh))
         return response
 
 
