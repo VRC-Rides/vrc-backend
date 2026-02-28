@@ -74,8 +74,17 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
                 raise ValueError("Idempotency key is already used for a different customer.")
             return existing
 
-    if Payment.objects.filter(booking=booking, status=Payment.Status.SUCCEEDED).exists():
-        raise ValueError("Cannot charge: booking is already paid.")
+    # Lock the booking row so concurrent requests cannot create duplicate payments.
+    booking = Booking.objects.select_for_update().get(pk=booking.pk)
+
+    # Reject if there is already a payment in progress (PENDING) or completed (SUCCEEDED).
+    # This prevents two concurrent requests from each creating a PENDING payment and
+    # both calling charge_customer(), which could result in double charges.
+    if Payment.objects.filter(
+        booking=booking,
+        status__in=(Payment.Status.PENDING, Payment.Status.SUCCEEDED),
+    ).exists():
+        raise ValueError("Cannot charge: booking already has a payment in progress or completed.")
 
     organization = booking.vehicle.organization
     if organization is None:
@@ -95,19 +104,34 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
     commission_amount = _commission_amount(amount)
     host_payout_amount = (amount - commission_amount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
-    payment = Payment.objects.create(
-        customer=customer,
-        organization=organization,
-        booking=booking,
-        amount=amount,
-        currency=currency,
-        status=Payment.Status.PENDING,
-        gateway=gateway,
-        transaction_id=f"pending-{uuid4()}",
-        idempotency_key=idempotency_key,
-        commission_amount=commission_amount,
-        host_payout_amount=host_payout_amount,
-    )
+    try:
+        with transaction.atomic():
+            payment = Payment.objects.create(
+                customer=customer,
+                organization=organization,
+                booking=booking,
+                amount=amount,
+                currency=currency,
+                status=Payment.Status.PENDING,
+                gateway=gateway,
+                transaction_id=f"pending-{uuid4()}",
+                idempotency_key=idempotency_key,
+                commission_amount=commission_amount,
+                host_payout_amount=host_payout_amount,
+            )
+    except IntegrityError:
+        # Race: another request created a payment with this idempotency_key.
+        # Savepoint rolled back; fetch existing and return if booking/customer match.
+        if not idempotency_key:
+            raise
+        existing = Payment.objects.filter(idempotency_key=idempotency_key).first()
+        if not existing:
+            raise
+        if existing.booking_id != booking.id:
+            raise ValueError("Idempotency key is already used for a different booking.")
+        if existing.customer_id != customer.id:
+            raise ValueError("Idempotency key is already used for a different customer.")
+        return existing
 
     # Production flow: create payment intent/order now, then finalize on webhook.
     if not _is_provider_configured(gateway):

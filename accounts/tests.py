@@ -78,6 +78,12 @@ class CookieAuthEndpointsTests(APITestCase):
         self.assertIn("access", refresh.cookies)
         self.assertNotEqual(refresh.cookies["access"].value, old_access)
 
+    def test_logout_succeeds_without_cookies(self):
+        """Logout without prior login must not raise (e.g. delete_cookie must not receive invalid params)."""
+        response = self.client.post("/api/auth/logout/", {}, format="json")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["ok"], True)
+
     def test_logout_clears_auth_cookies(self):
         login = self.client.post(
             "/api/auth/login/",

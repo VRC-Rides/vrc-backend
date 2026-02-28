@@ -7,7 +7,7 @@ from django.core.exceptions import ImproperlyConfigured
 from django.shortcuts import get_object_or_404
 from rest_framework import status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -72,11 +72,15 @@ class PaymentViewSet(ModelViewSet):
         if booking.vehicle.organization is None:
             raise ValidationError("Booked vehicle does not belong to an organization.")
 
+        # Payment is always attributed to the booking owner (customer). Admins can create
+        # payments on behalf of customers; the service expects the charge customer.
+        customer = booking.user
+
         idempotency_key = request.headers.get("Idempotency-Key")
         try:
             payment = create_booking_payment(
                 booking=booking,
-                customer=request.user,
+                customer=customer,
                 idempotency_key=idempotency_key,
             )
         except (ValueError, ImproperlyConfigured) as exc:
@@ -162,7 +166,7 @@ class StripeWebhookView(APIView):
         try:
             event = stripe.Webhook.construct_event(payload=payload, sig_header=signature, secret=secret)
         except Exception as exc:
-            raise ValidationError(f"Invalid Stripe webhook: {exc}") from exc
+            raise AuthenticationFailed(f"Invalid Stripe webhook: {exc}") from exc
 
         event_id = event.get("id", "")
         event_type = event.get("type")
@@ -212,7 +216,14 @@ class RazorpayWebhookView(APIView):
             hashlib.sha256,
         ).hexdigest()
         if not secret or not hmac.compare_digest(signature, expected_signature):
-            raise ValidationError("Invalid Razorpay webhook signature.")
+            raise AuthenticationFailed("Invalid Razorpay webhook signature.")
+
+        event_id_header = request.META.get("HTTP_X_RAZORPAY_EVENT_ID")
+        if not event_id_header:
+            return Response(
+                {"detail": "Missing X-Razorpay-Event-Id header."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             body = json.loads(body_raw.decode("utf-8") or "{}")
@@ -220,7 +231,7 @@ class RazorpayWebhookView(APIView):
             return Response({"detail": "Invalid JSON payload."}, status=status.HTTP_400_BAD_REQUEST)
         event = body.get("event")
         payload = body.get("payload", {})
-        event_id = request.META.get("HTTP_X_RAZORPAY_EVENT_ID", f"rzp-{event}-{payload.get('payment', {}).get('entity', {}).get('id', '')}")
+        event_id = event_id_header
         webhook_event, is_duplicate = register_webhook_event(
             provider="razorpay",
             event_id=event_id,

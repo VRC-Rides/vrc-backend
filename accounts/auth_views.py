@@ -42,7 +42,10 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str 
 
 
 def _clear_auth_cookies(response: Response) -> None:
-    delete_params = {"path": "/", "secure": settings.COOKIE_SECURE}
+    # Match path, domain, and samesite used when setting cookies for reliable deletion.
+    # Note: Django's delete_cookie() does not accept 'secure'; matching path/domain/samesite
+    # is sufficient for browsers to clear the cookie.
+    delete_params: dict = {"path": "/"}
     if settings.COOKIE_DOMAIN:
         delete_params["domain"] = settings.COOKIE_DOMAIN
     if settings.COOKIE_SAMESITE:

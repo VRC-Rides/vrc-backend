@@ -195,6 +195,31 @@ class PaymentsFlowTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
     @patch("payments.services._get_gateway_adapter")
+    def test_create_payment_rejected_when_pending_payment_exists(self, mock_adapter_factory):
+        """Without idempotency key, a second payment attempt is rejected when a PENDING payment exists."""
+        Payment.objects.create(
+            customer=self.customer,
+            organization=self.organization,
+            booking=self.booking,
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=Payment.Status.PENDING,
+            gateway=Payment.Gateway.STRIPE,
+            transaction_id="pi_pending_1",
+            host_payout_amount=Decimal("85.00"),
+            commission_amount=Decimal("15.00"),
+        )
+
+        self._auth_as("customer@test.com")
+        url = reverse("payment-list")
+        response = self.client.post(url, {"booking_id": self.booking.id}, format="json")
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("payment in progress", str(response.data).lower())
+        mock_adapter_factory.return_value.charge_customer.assert_not_called()
+        self.assertEqual(Payment.objects.filter(booking=self.booking).count(), 1)
+
+    @patch("payments.services._get_gateway_adapter")
     def test_refund_cannot_exceed_remaining_amount(self, mock_adapter_factory):
         adapter = mock_adapter_factory.return_value
         adapter.refund_payment.return_value = {"id": "re_test_1", "status": "succeeded"}
@@ -392,7 +417,31 @@ class PaymentsFlowTests(APITestCase):
             format="json",
             HTTP_X_RAZORPAY_SIGNATURE="invalid",
         )
+        self.assertIn(
+            response.status_code,
+            (status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN),
+            "Invalid webhook signature must not return 400.",
+        )
+
+    def test_razorpay_webhook_requires_event_id_header(self):
+        """Missing X-Razorpay-Event-Id header returns 400 to avoid attacker-controlled event_id for dedup."""
+        payload = {"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_123"}}}}
+        body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        signature = hmac.new(
+            os.environ["RAZORPAY_WEBHOOK_SECRET"].encode("utf-8"),
+            body,
+            hashlib.sha256,
+        ).hexdigest()
+        response = self.client.generic(
+            "POST",
+            reverse("razorpay_webhook"),
+            data=body,
+            content_type="application/json",
+            HTTP_X_RAZORPAY_SIGNATURE=signature,
+            # No HTTP_X_RAZORPAY_EVENT_ID
+        )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("X-Razorpay-Event-Id", response.data.get("detail", ""))
 
     def test_update_payout_state_refreshes_updated_at_for_queryset_update(self):
         payment = Payment.objects.create(
