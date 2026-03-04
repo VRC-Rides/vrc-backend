@@ -33,23 +33,31 @@ def process_host_payout(self, payment_id: str) -> None:
         payment.payout_attempts += 1
         payment.save(update_fields=["payout_status", "payout_attempts", "updated_at"])
 
-        try:
-            adapter = _get_gateway_adapter(payment.gateway)
-            payout = adapter.transfer_to_host(
-                organization=payment.organization,
-                amount=payment.host_payout_amount,
-                currency=payment.currency,
-            )
+    # Gateway call and PAID update run outside the first atomic so that on failure
+    # we can persist FAILED in a separate committed transaction (see except block).
+    payout_attempted = True
+    try:
+        adapter = _get_gateway_adapter(payment.gateway)
+        payout = adapter.transfer_to_host(
+            organization=payment.organization,
+            amount=payment.host_payout_amount,
+            currency=payment.currency,
+        )
+        with transaction.atomic():
             _update_payout_state(
                 payment.id,
                 payout_status=Payment.PayoutStatus.PAID,
                 payout_reference=payout.get("id", ""),
                 payout_last_error="",
             )
-        except Exception as exc:
-            _update_payout_state(
-                payment.id,
-                payout_status=Payment.PayoutStatus.FAILED,
-                payout_last_error=str(exc),
-            )
-            raise
+    except Exception as exc:
+        # Persist FAILED in its own transaction so it commits even when we re-raise.
+        # If this were inside the first atomic(), the rollback on raise would undo it.
+        if payout_attempted:
+            with transaction.atomic():
+                _update_payout_state(
+                    payment_id,
+                    payout_status=Payment.PayoutStatus.FAILED,
+                    payout_last_error=str(exc),
+                )
+        raise
