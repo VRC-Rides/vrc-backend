@@ -22,6 +22,27 @@ class Vehicle(models.Model):
         return self.name
 
 
+def vehicle_image_upload_to(instance, filename):
+    return f"vehicles/{instance.vehicle_id}/{filename}"
+
+
+class VehicleImage(models.Model):
+    vehicle = models.ForeignKey(
+        Vehicle,
+        on_delete=models.CASCADE,
+        related_name='images',
+    )
+    image = models.FileField(upload_to=vehicle_image_upload_to)
+    position = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['position', 'id']
+
+    def __str__(self) -> str:
+        return f"Image<vehicle={self.vehicle_id}>"
+
+
 class Package(models.Model):
     name = models.CharField(max_length=120)
     description = models.TextField(blank=True)

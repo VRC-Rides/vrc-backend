@@ -4,7 +4,9 @@ from .models import KYCProfile
 
 
 class KYCProfileSerializer(serializers.ModelSerializer):
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+
     class Meta:
         model = KYCProfile
-        fields = '__all__'
-        read_only_fields = ['id', 'submitted_at']
+        fields = ['id', 'user', 'user_email', 'document_type', 'document_number', 'status', 'submitted_at', 'reviewed_at']
+        read_only_fields = ['id', 'submitted_at', 'user_email']
