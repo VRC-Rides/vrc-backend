@@ -2,6 +2,8 @@
 
 Production-ready backend foundation for a multi-country (US + India) fleet-capable vehicle marketplace.
 
+**Extended docs:** [docs/README.md](docs/README.md) — architecture (with diagrams), API surfaces, stack/runtime, and API design principles. Frontend companion docs live in the **VRCRides-Web** repo under `docs/`.
+
 ## Architecture Overview
 
 - Django + DRF modular apps (`accounts`, `organizations`, `assets`, `bookings`, `payments`, etc.)

@@ -53,8 +53,23 @@ This document tracks what is implemented and what to verify before going live.
 
 ## Before go-live
 
-1. **Environment** – Set production `SECRET_KEY`, `DEBUG=False`, DB, Redis, Stripe/Razorpay keys and webhook secrets, `COOKIE_SECURE=True`, `CORS_ALLOWED_ORIGINS`.
-2. **Stripe / Razorpay** – Ensure live (or test) keys and webhooks point to this backend; test payment flow end-to-end.
-3. **KYC** – If hosts must submit KYC before listing, add host-side KYC submit flow and ensure admins use the KYC approval page.
-4. **Vehicle images** – Implemented.
-5. Suggest available dates and My transactions – Implemented.
+1. **Environment** – Set production `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, DB, Redis, Stripe/Razorpay keys and webhook secrets, `COOKIE_SECURE=True`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` (HTTPS frontend origins). See `.env.example` for TLS/HSTS toggles.
+2. **Health checks** – Point load balancers or orchestrators at `GET /health/live/` (liveness) and `GET /health/ready/` (readiness + DB).
+3. **Stripe / Razorpay** – Ensure live (or test) keys and webhooks point to this backend; test payment flow end-to-end.
+4. **KYC** – If hosts must submit KYC before listing, add host-side KYC submit flow and ensure admins use the KYC approval page.
+5. **Vehicle images** – Implemented; add upload size/MIME limits and production object storage before scale.
+6. Suggest available dates and My transactions – Implemented.
+7. **Architect review** – Full production checklist: [docs/architecture/go-live-production.md](docs/architecture/go-live-production.md).
+
+## Architect / production checklist (summary)
+
+| Area | Status |
+|------|--------|
+| Feature flows (admin / host / customer) | Covered above |
+| `DEBUG=False` + strong `SECRET_KEY` | Required; default key blocked at startup when `DEBUG=False` |
+| HTTPS cookies + CORS + CSRF trusted origins | Configure in prod |
+| Celery not eager + Redis | Required for reliable async work |
+| Media on object storage | Recommended for prod |
+| Rate limiting / WAF | Recommended |
+| Backups & monitoring | Ops responsibility |
+| Silent JWT refresh (web) | Implemented in frontend `api.ts` |
