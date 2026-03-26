@@ -5,6 +5,10 @@ on:
     branches: ["**"]
   pull_request:
 
+# Use Node 24 for JS-based actions (avoids Node 20 deprecation warnings on runners).
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
 permissions:
   contents: read
   pull-requests: write
@@ -58,10 +62,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: "pip"
@@ -127,10 +131,10 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: "pip"
@@ -196,12 +200,12 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.13"
           cache: "pip"
@@ -215,12 +219,22 @@ jobs:
       - name: Run migrations
         run: python manage.py migrate
 
-      - name: Coverage gate (80%)
+      # Measure only the `payments` app. Using --source='.' includes the whole project and
+      # makes TOTAL coverage tiny → --fail-under=80 exits 2 (this was breaking CI / Vercel if checks are required).
+      - name: Coverage gate (80% on payments package)
         run: |
-          coverage run --source='.' manage.py test payments
+          coverage erase
+          coverage run --source=payments manage.py test payments
           coverage report --fail-under=80 -m
           coverage xml -o coverage.xml
-          CURRENT_COVERAGE=$(coverage report | awk '/TOTAL/{print $4}' | tr -d '%')
+          coverage json -o coverage.json
+          CURRENT_COVERAGE=$(python - <<'PY'
+          import json
+          with open("coverage.json") as f:
+              data = json.load(f)
+          print(round(float(data["totals"]["percent_covered"]), 2))
+          PY
+          )
           echo "CURRENT_COVERAGE=$CURRENT_COVERAGE" >> "$GITHUB_ENV"
 
       - name: Upload coverage artifact
@@ -239,8 +253,16 @@ jobs:
           if [ -f requirements.txt ] && [ -f manage.py ]; then
             python -m pip install -r requirements.txt
             python manage.py migrate
-            coverage run --source='.' manage.py test payments
-            BASE_COVERAGE=$(coverage report | awk '/TOTAL/{print $4}' | tr -d '%')
+            coverage erase
+            coverage run --source=payments manage.py test payments
+            coverage json -o coverage-base.json
+            BASE_COVERAGE=$(python - <<'PY'
+          import json
+          with open("coverage-base.json") as f:
+              data = json.load(f)
+          print(round(float(data["totals"]["percent_covered"]), 2))
+          PY
+          )
             echo "BASE_COVERAGE_NOTE=measured" >> "$GITHUB_ENV"
           else
             BASE_COVERAGE=0

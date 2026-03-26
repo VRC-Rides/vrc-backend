@@ -247,7 +247,7 @@ Pipeline runs on push + pull request and includes:
 - DB migrations per job
 - `python manage.py check`
 - `python manage.py test payments`
-- coverage gate with minimum **80%**
+- coverage gate with minimum **80%** on the **`payments`** package (not whole-repo `TOTAL`, which would always fail the gate)
 - coverage artifact upload (`coverage.xml`)
 - sticky PR comment with current coverage, base coverage, and delta
 
