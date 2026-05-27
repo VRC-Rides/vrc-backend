@@ -22,7 +22,7 @@ class BookingSerializer(serializers.ModelSerializer):
             "user_email",
             "city",
         ]
-        read_only_fields = ["id", "created_at"]
+        read_only_fields = ["id", "created_at", "total_amount", "status"]
         extra_kwargs = {
             "user": {"required": False},
         }

@@ -6,6 +6,7 @@ from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -77,6 +78,8 @@ def _user_response_payload(user):
 class AuthRegisterView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_register'
 
     @method_decorator(csrf_exempt)
     def post(self, request):
@@ -113,6 +116,8 @@ class AuthRegisterView(APIView):
 class AuthLoginView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_login'
 
     @method_decorator(csrf_exempt)
     def post(self, request):
@@ -137,6 +142,8 @@ class AuthLoginView(APIView):
 class AuthRefreshView(APIView):
     permission_classes = [AllowAny]
     authentication_classes = []
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = 'auth_refresh'
 
     @method_decorator(csrf_exempt)
     def post(self, request):

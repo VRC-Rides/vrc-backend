@@ -115,6 +115,29 @@ class VehicleViewSet(ModelViewSet):
         file = request.FILES.get('image') or request.data.get('image')
         if not file:
             raise ValidationError('No image file provided. Use form field "image".')
+
+        # Reject anything that isn't an image. Limit to ~5MB by default; override via env.
+        import os as _os
+        allowed_types = {'image/jpeg', 'image/png', 'image/webp', 'image/avif'}
+        content_type = getattr(file, 'content_type', '') or ''
+        if content_type not in allowed_types:
+            raise ValidationError(
+                f'Unsupported image type "{content_type or "unknown"}". '
+                f'Allowed: {", ".join(sorted(allowed_types))}.'
+            )
+
+        max_bytes = int(_os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024)))
+        size = getattr(file, 'size', None)
+        if size is not None and size > max_bytes:
+            raise ValidationError(
+                f'Image is too large ({size} bytes). Maximum allowed is {max_bytes} bytes.'
+            )
+
+        # Cap per-vehicle image count to avoid abuse / runaway storage.
+        max_images = int(_os.getenv('VEHICLE_IMAGE_MAX_COUNT', '20'))
+        if vehicle.images.count() >= max_images:
+            raise ValidationError(f'A vehicle can have at most {max_images} images.')
+
         next_pos = (vehicle.images.aggregate(m=Max('position'))['m'] or 0) + 1
         vi = VehicleImage.objects.create(vehicle=vehicle, image=file, position=next_pos)
         return Response(

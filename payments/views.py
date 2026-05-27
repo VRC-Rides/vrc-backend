@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import AuthenticationFailed, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
@@ -38,6 +39,15 @@ class PaymentViewSet(ModelViewSet):
     queryset = Payment.objects.none()
     serializer_class = PaymentSerializer
     permission_classes = [CanCreatePayment, IsPaymentAdminOrScoped]
+    throttle_classes = [ScopedRateThrottle]
+
+    def get_throttles(self):
+        # Heavier throttle on create + refund (anything that talks to a gateway).
+        if self.action in {'create', 'refund'}:
+            self.throttle_scope = 'payments_mutate'
+        else:
+            self.throttle_scope = 'payments_read'
+        return super().get_throttles()
 
     def get_queryset(self):
         queryset = Payment.objects.select_related(
@@ -183,12 +193,18 @@ class StripeWebhookView(APIView):
         data_obj = event.get("data", {}).get("object", {})
         payment_intent_id = data_obj.get("id")
         if not payment_intent_id:
+            # Malformed event from Stripe — 200 would tell them we processed it.
+            # 400 signals a bad payload so Stripe surfaces it in their dashboard.
             if webhook_event:
                 complete_webhook_event(event=webhook_event, payment=None)
-            return Response({"detail": "Ignored event: no payment intent id."}, status=status.HTTP_200_OK)
+            return Response(
+                {"detail": "Malformed event: no payment intent id."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         payment = Payment.objects.filter(transaction_id=payment_intent_id).first()
         if not payment:
+            # No matching payment is not a webhook delivery error — ack to stop retries.
             if webhook_event:
                 complete_webhook_event(event=webhook_event, payment=None)
             return Response({"detail": "Payment not found."}, status=status.HTTP_200_OK)
@@ -197,6 +213,8 @@ class StripeWebhookView(APIView):
             mark_payment_succeeded(payment=payment, transaction_id=payment_intent_id)
         elif event_type in {"payment_intent.payment_failed", "charge.failed"}:
             mark_payment_failed(payment=payment, transaction_id=payment_intent_id)
+        # Other events (requires_action for 3DS, processing, canceled, etc.) are
+        # acknowledged but do not transition state — explicit handling can be added later.
         if webhook_event:
             complete_webhook_event(event=webhook_event, payment=payment)
         return Response({"detail": "processed"}, status=status.HTTP_200_OK)
@@ -247,7 +265,10 @@ class RazorpayWebhookView(APIView):
         if not payment_id:
             if webhook_event:
                 complete_webhook_event(event=webhook_event, payment=None)
-            return Response({"detail": "Ignored event: no payment id."}, status=status.HTTP_200_OK)
+            return Response(
+                {"detail": "Malformed event: no payment id."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         payment = Payment.objects.filter(transaction_id=payment_id).first()
         if not payment:

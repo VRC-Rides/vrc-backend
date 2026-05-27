@@ -20,6 +20,10 @@ class RazorpayGateway(PaymentGateway):
         )
 
     def charge_customer(self, amount: Decimal, currency: str, metadata: dict) -> dict:
+        # Create a Razorpay order. The frontend opens Razorpay Checkout with this
+        # order_id + the publishable key_id; the customer authorizes payment in the
+        # Razorpay modal. The booking is moved to CONFIRMED only after the
+        # payment.captured webhook (status="created" keeps the Payment in PENDING).
         order = self._client.order.create(
             {
                 "amount": int(amount * 100),
@@ -28,7 +32,14 @@ class RazorpayGateway(PaymentGateway):
                 "notes": metadata,
             }
         )
-        return {"id": order["id"], "status": "created"}
+        return {
+            "id": order["id"],
+            "status": "created",
+            "order_id": order["id"],
+            "key_id": os.getenv("RAZORPAY_KEY_ID", ""),
+            "amount": int(amount * 100),
+            "currency": currency.upper(),
+        }
 
     def transfer_to_host(self, organization, amount: Decimal, currency: str) -> dict:
         payout = self._client.payout.create(

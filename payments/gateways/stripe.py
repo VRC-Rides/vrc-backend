@@ -19,14 +19,22 @@ class StripeGateway(PaymentGateway):
         self._stripe.api_key = os.getenv("STRIPE_SECRET_KEY", "")
 
     def charge_customer(self, amount: Decimal, currency: str, metadata: dict) -> dict:
+        # Create the PaymentIntent server-side, but DO NOT confirm here. The frontend
+        # collects card details via Stripe.js / Payment Element and calls
+        # stripe.confirmPayment({clientSecret, ...}) so card data never touches our server.
+        # The booking is moved to CONFIRMED only after the payment_intent.succeeded webhook.
         intent = self._stripe.PaymentIntent.create(
             amount=int(amount * 100),
             currency=currency.lower(),
             metadata=metadata,
-            confirm=True,
             automatic_payment_methods={"enabled": True},
         )
-        return {"id": intent["id"], "status": intent["status"]}
+        return {
+            "id": intent["id"],
+            "status": intent["status"],
+            "client_secret": intent["client_secret"],
+            "publishable_key": os.getenv("STRIPE_PUBLISHABLE_KEY", ""),
+        }
 
     def transfer_to_host(self, organization, amount: Decimal, currency: str) -> dict:
         account_id = organization.payment_settings.stripe_account_id

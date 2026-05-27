@@ -17,5 +17,12 @@ class Booking(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2)
     created_at = models.DateTimeField(auto_now_add=True)
 
+    class Meta:
+        indexes = [
+            models.Index(fields=['vehicle', 'status', 'start_at']),
+            models.Index(fields=['status']),
+            models.Index(fields=['user']),
+        ]
+
     def __str__(self) -> str:
         return f'Booking<{self.id}:{self.status}>'

@@ -1,3 +1,7 @@
+from decimal import Decimal, ROUND_HALF_UP
+from math import ceil
+
+from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -8,6 +12,14 @@ from accounts.models import User
 from vrcrides.permissions import IsAdminOrCustomerCreateHostStaffReadOnly
 from .models import Booking
 from .serializers import BookingSerializer
+
+
+def _compute_total_amount(package, start_at, end_at) -> Decimal:
+    """Server-authoritative total. Never trust client-sent total_amount."""
+    seconds = max(0, (end_at - start_at).total_seconds())
+    days = max(1, ceil(seconds / 86400))
+    total = Decimal(package.base_price) * Decimal(days)
+    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class BookingViewSet(ModelViewSet):
@@ -43,13 +55,6 @@ class BookingViewSet(ModelViewSet):
     def perform_create(self, serializer):
         user = self.request.user
 
-        if user.is_superuser or user.role == User.Role.ADMIN:
-            serializer.save(user=serializer.validated_data.get('user', user))
-            return
-
-        if user.role != User.Role.CUSTOMER:
-            raise PermissionDenied('Only customers can create bookings.')
-
         vehicle = serializer.validated_data.get('vehicle')
         package = serializer.validated_data.get('package')
         if vehicle is None or package is None:
@@ -65,7 +70,37 @@ class BookingViewSet(ModelViewSet):
         if not start_at or not end_at or start_at >= end_at:
             raise ValidationError('Booking start/end time is invalid.')
 
-        serializer.save(user=user)
+        is_admin = user.is_superuser or user.role == User.Role.ADMIN
+        if not is_admin and user.role != User.Role.CUSTOMER:
+            raise PermissionDenied('Only customers can create bookings.')
+
+        # Server-authoritative pricing — ignore any total_amount sent by the client.
+        total_amount = _compute_total_amount(package, start_at, end_at)
+
+        # Atomic conflict check: lock the vehicle row and re-check for overlapping
+        # active bookings before insert. Without this, two concurrent customers can
+        # both pass an availability check and both create bookings for the same range.
+        with transaction.atomic():
+            from assets.models import Vehicle  # local import to avoid cycle
+            Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+
+            conflict = Booking.objects.filter(
+                vehicle=vehicle,
+                status__in=[Booking.Status.CREATED, Booking.Status.CONFIRMED],
+                start_at__lt=end_at,
+                end_at__gt=start_at,
+            ).exists()
+            if conflict:
+                raise ValidationError(
+                    'This vehicle is already booked for the requested dates.'
+                )
+
+            save_kwargs = {'total_amount': total_amount}
+            if is_admin:
+                save_kwargs['user'] = serializer.validated_data.get('user', user)
+            else:
+                save_kwargs['user'] = user
+            serializer.save(**save_kwargs)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):

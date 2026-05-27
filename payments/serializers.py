@@ -4,6 +4,11 @@ from .models import Deposit, Payment
 
 
 class PaymentSerializer(serializers.ModelSerializer):
+    # Transient, non-persistent gateway data needed by the frontend to complete
+    # the charge (Stripe client_secret, Razorpay order_id+key_id). Only populated
+    # immediately after create_booking_payment(); always null on list/retrieve.
+    provider_data = serializers.SerializerMethodField()
+
     class Meta:
         model = Payment
         fields = '__all__'
@@ -26,7 +31,11 @@ class PaymentSerializer(serializers.ModelSerializer):
             'payout_last_error',
             'created_at',
             'updated_at',
+            'provider_data',
         ]
+
+    def get_provider_data(self, obj):
+        return getattr(obj, '_provider_data', None)
 
 
 class PaymentCreateSerializer(serializers.Serializer):

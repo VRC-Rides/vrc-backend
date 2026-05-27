@@ -10,3 +10,5 @@ celery
 coverage
 redis
 django-cors-headers
+gunicorn>=21.2,<24.0
+whitenoise[brotli]>=6.6,<7.0

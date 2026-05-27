@@ -149,6 +149,18 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
     )
     payment.transaction_id = charge["id"]
 
+    # Stash gateway data that the frontend needs to complete payment (client_secret
+    # for Stripe; order_id+key_id for Razorpay). Not persisted: client_secret is a
+    # short-lived token that the client uses once with the gateway directly.
+    provider_data = {
+        "gateway": gateway,
+        "transaction_id": charge["id"],
+    }
+    for key in ("client_secret", "publishable_key", "order_id", "key_id", "amount", "currency"):
+        if key in charge:
+            provider_data[key] = charge[key]
+    payment._provider_data = provider_data  # noqa: SLF001  (transient response field)
+
     if charge.get("status", "").lower() not in SUCCESS_STATUSES:
         payment.save(update_fields=["transaction_id", "updated_at"])
         return payment
@@ -166,6 +178,10 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
 def refund_payment(*, payment: Payment, amount: Decimal | None = None) -> Payment:
     if not payment.gateway:
         raise ValueError("Payment gateway is not set for this payment.")
+
+    # Re-fetch under row lock so two concurrent refund requests can't both pass the
+    # remaining-balance check and double-refund the customer.
+    payment = Payment.objects.select_for_update().get(pk=payment.pk)
 
     if payment.status not in {Payment.Status.SUCCEEDED, Payment.Status.REFUNDED}:
         raise ValueError("Only succeeded/refunded payments can be refunded.")

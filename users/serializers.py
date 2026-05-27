@@ -9,4 +9,4 @@ class KYCProfileSerializer(serializers.ModelSerializer):
     class Meta:
         model = KYCProfile
         fields = ['id', 'user', 'user_email', 'document_type', 'document_number', 'status', 'submitted_at', 'reviewed_at']
-        read_only_fields = ['id', 'submitted_at', 'user_email']
+        read_only_fields = ['id', 'user', 'submitted_at', 'reviewed_at', 'status', 'user_email']
