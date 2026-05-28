@@ -137,3 +137,84 @@ class BookingFlowTests(APITestCase):
         url = reverse("booking-confirm", kwargs={"pk": self.booking.id})
         response = self.client.post(url, {}, format="json")
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    # --- Regression tests for the go-live hardening sprint ---
+
+    def test_overlapping_booking_for_same_vehicle_is_rejected(self):
+        """
+        The self.booking fixture already occupies tomorrow 00:00 → 02:00.
+        A second booking covering 01:00 → 03:00 must be rejected with 400,
+        not silently coexist. Validates the atomic conflict check we added
+        in perform_create.
+        """
+        other_customer = User.objects.create_user(
+            email="booking-customer-2@test.com",
+            password="Pass@123",
+            role=User.Role.CUSTOMER,
+            country=User.Country.US,
+        )
+        self._auth_as("booking-customer-2@test.com")
+        overlap_start = self.booking.start_at + timedelta(minutes=30)
+        overlap_end = self.booking.end_at + timedelta(hours=1)
+        payload = {
+            "vehicle": self.vehicle.id,
+            "package": self.package.id,
+            "start_at": overlap_start.isoformat(),
+            "end_at": overlap_end.isoformat(),
+            "total_amount": "150.00",
+        }
+        response = self.client.post(reverse("booking-list"), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            Booking.objects.filter(vehicle=self.vehicle, user=other_customer).count(),
+            0,
+        )
+
+    def test_non_overlapping_booking_for_same_vehicle_is_allowed(self):
+        self._auth_as("booking-customer@test.com")
+        next_day_start = self.booking.end_at + timedelta(hours=2)
+        payload = {
+            "vehicle": self.vehicle.id,
+            "package": self.package.id,
+            "start_at": next_day_start.isoformat(),
+            "end_at": (next_day_start + timedelta(hours=2)).isoformat(),
+            "total_amount": "150.00",
+        }
+        response = self.client.post(reverse("booking-list"), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_server_recomputes_total_amount_ignoring_client_value(self):
+        """
+        Client cannot override total_amount: the server recomputes
+        base_price * days_in_range. Booking spans ~2 days so we expect
+        2 * 150 = 300 regardless of the 1.00 the client sends.
+        """
+        self._auth_as("booking-customer@test.com")
+        start = timezone.now() + timedelta(days=5)
+        end = start + timedelta(days=1, hours=1)  # ceil → 2 days
+        payload = {
+            "vehicle": self.vehicle.id,
+            "package": self.package.id,
+            "start_at": start.isoformat(),
+            "end_at": end.isoformat(),
+            "total_amount": "1.00",  # malicious / tampered
+        }
+        response = self.client.post(reverse("booking-list"), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        booking = Booking.objects.get(id=response.data["id"])
+        self.assertEqual(booking.total_amount, Decimal("300.00"))
+
+    def test_cancelled_booking_does_not_block_overlapping_booking(self):
+        """A cancelled booking should free its time window."""
+        self.booking.status = Booking.Status.CANCELLED
+        self.booking.save(update_fields=["status"])
+        self._auth_as("booking-customer@test.com")
+        payload = {
+            "vehicle": self.vehicle.id,
+            "package": self.package.id,
+            "start_at": self.booking.start_at.isoformat(),
+            "end_at": self.booking.end_at.isoformat(),
+            "total_amount": "150.00",
+        }
+        response = self.client.post(reverse("booking-list"), payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)

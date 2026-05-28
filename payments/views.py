@@ -24,6 +24,7 @@ from .serializers import (
     PaymentSerializer,
     RefundSerializer,
 )
+from .connect import apply_stripe_account_update
 from .services import (
     complete_webhook_event,
     create_booking_payment,
@@ -191,6 +192,16 @@ class StripeWebhookView(APIView):
             return Response({"detail": "duplicate_ignored"}, status=status.HTTP_200_OK)
 
         data_obj = event.get("data", {}).get("object", {})
+
+        # Connect account updates: reconcile org payout-eligibility state.
+        # These events don't carry a payment_intent id, so we handle them
+        # before the payment-intent branch below.
+        if event_type == "account.updated":
+            apply_stripe_account_update(account=data_obj)
+            if webhook_event:
+                complete_webhook_event(event=webhook_event, payment=None)
+            return Response({"detail": "processed"}, status=status.HTTP_200_OK)
+
         payment_intent_id = data_obj.get("id")
         if not payment_intent_id:
             # Malformed event from Stripe — 200 would tell them we processed it.

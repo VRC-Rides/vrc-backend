@@ -1,14 +1,16 @@
 from datetime import datetime
+from io import BytesIO
 
+from django.urls import reverse
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
-from django.utils import timezone
 
 from accounts.models import User
-from assets.models import Vehicle
-from assets.models import Package
+from assets.models import Package, Vehicle, VehicleImage
 from bookings.models import Booking
-from organizations.models import Organization
+from organizations.models import Organization, OrganizationMember
 
 
 class VehiclePublicBrowseTests(APITestCase):
@@ -110,3 +112,97 @@ class VehiclePublicBrowseTests(APITestCase):
         response = self.client.get("/api/vehicles/?city=new%20york&start_date=2026-03-10&end_date=2026-03-10")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(len(response.data), 0)
+
+
+class VehicleImageUploadTests(APITestCase):
+    """Regression coverage for the MIME/size/count validation added to
+    VehicleViewSet.add_image during the go-live hardening sprint."""
+
+    def setUp(self):
+        self.host = User.objects.create_user(
+            email="img-host@test.com",
+            password="Pass@123",
+            role=User.Role.HOST_STAFF,
+            country=User.Country.US,
+        )
+        self.organization = Organization.objects.create(
+            name="Image Test Org",
+            owner=self.host,
+            is_verified=True,
+        )
+        OrganizationMember.objects.create(
+            user=self.host,
+            organization=self.organization,
+            role=OrganizationMember.Role.OWNER,
+        )
+        self.vehicle = Vehicle.objects.create(
+            name="Image Test Car",
+            organization=self.organization,
+            category="vintage",
+            city="Austin",
+            state="TX",
+            registration_number="IMG-TEST-1",
+            capacity=4,
+            is_active=True,
+        )
+
+    def _auth_as_host(self):
+        token_url = reverse("token_obtain_pair")
+        response = self.client.post(
+            token_url, {"email": self.host.email, "password": "Pass@123"}, format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
+
+    def _png_bytes(self, size_bytes: int = 100) -> bytes:
+        # Minimal valid 1x1 PNG header + pad to requested size.
+        png_header = b"\x89PNG\r\n\x1a\n" + b"\x00" * (size_bytes - 8)
+        return png_header[:size_bytes] if size_bytes >= 8 else png_header
+
+    def test_valid_image_upload_succeeds(self):
+        self._auth_as_host()
+        upload = SimpleUploadedFile(
+            "car.png", self._png_bytes(500), content_type="image/png",
+        )
+        url = reverse("vehicle-add-image", kwargs={"pk": self.vehicle.id})
+        response = self.client.post(url, {"image": upload}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(VehicleImage.objects.filter(vehicle=self.vehicle).count(), 1)
+
+    def test_non_image_mime_is_rejected(self):
+        self._auth_as_host()
+        upload = SimpleUploadedFile(
+            "evil.exe", b"MZ\x90\x00" * 100, content_type="application/x-msdownload",
+        )
+        url = reverse("vehicle-add-image", kwargs={"pk": self.vehicle.id})
+        response = self.client.post(url, {"image": upload}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(VehicleImage.objects.filter(vehicle=self.vehicle).count(), 0)
+
+    def test_oversize_image_is_rejected(self):
+        """Cap is 5MB by default. Send 6MB to trip the guard."""
+        self._auth_as_host()
+        oversized = SimpleUploadedFile(
+            "huge.png",
+            self._png_bytes(6 * 1024 * 1024),
+            content_type="image/png",
+        )
+        url = reverse("vehicle-add-image", kwargs={"pk": self.vehicle.id})
+        response = self.client.post(url, {"image": oversized}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(VehicleImage.objects.filter(vehicle=self.vehicle).count(), 0)
+
+    def test_per_vehicle_image_count_cap_is_enforced(self):
+        """Cap is 20 by default. Seed 20 images, the 21st must fail."""
+        for i in range(20):
+            VehicleImage.objects.create(
+                vehicle=self.vehicle,
+                image=SimpleUploadedFile(f"existing-{i}.png", b"\x89PNG", content_type="image/png"),
+                position=i,
+            )
+        self._auth_as_host()
+        upload = SimpleUploadedFile("one-more.png", self._png_bytes(500), content_type="image/png")
+        url = reverse("vehicle-add-image", kwargs={"pk": self.vehicle.id})
+        response = self.client.post(url, {"image": upload}, format="multipart")
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(VehicleImage.objects.filter(vehicle=self.vehicle).count(), 20)

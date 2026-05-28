@@ -6,6 +6,33 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / '.env')
 
+# --- Error tracking: Sentry ---
+# Only initializes when SENTRY_DSN is set. No-op locally if you don't set one.
+# Configure SENTRY_ENVIRONMENT (e.g. "production"/"staging") and SENTRY_RELEASE
+# (e.g. git sha) in the deploy environment for useful release tagging.
+_SENTRY_DSN = os.getenv('SENTRY_DSN', '').strip()
+if _SENTRY_DSN:
+    try:
+        import sentry_sdk
+        from sentry_sdk.integrations.django import DjangoIntegration
+        from sentry_sdk.integrations.celery import CeleryIntegration
+
+        sentry_sdk.init(
+            dsn=_SENTRY_DSN,
+            environment=os.getenv('SENTRY_ENVIRONMENT', 'production'),
+            release=os.getenv('SENTRY_RELEASE') or None,
+            integrations=[DjangoIntegration(), CeleryIntegration()],
+            traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.1')),
+            profiles_sample_rate=float(os.getenv('SENTRY_PROFILES_SAMPLE_RATE', '0.0')),
+            # Don't ship request bodies / headers by default — they often contain PII.
+            # Flip explicitly via env if you need to debug a flow.
+            send_default_pii=os.getenv('SENTRY_SEND_PII', 'false').strip().lower() == 'true',
+        )
+    except Exception:
+        # Sentry must never block boot. If init fails (missing dep, bad DSN),
+        # the app still serves traffic; logs will show the import error.
+        pass
+
 SECRET_KEY = os.getenv('SECRET_KEY', 'replace-this-with-a-secure-secret')
 # DEBUG defaults to False — production-safe by default. Set DEBUG=True in .env for dev.
 DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}

@@ -55,8 +55,15 @@ class OrganizationPaymentSettings(models.Model):
         related_name='payment_settings',
     )
     stripe_account_id = models.CharField(max_length=120, blank=True)
+    # Stripe-Connect onboarding state. `stripe_charges_enabled` flips True only
+    # after Stripe confirms the connected account can accept charges (driven by
+    # the `account.updated` webhook). Until then, payment create is blocked.
+    stripe_charges_enabled = models.BooleanField(default=False)
+    stripe_payouts_enabled = models.BooleanField(default=False)
+    stripe_details_submitted = models.BooleanField(default=False)
     razorpay_account_id = models.CharField(max_length=120, blank=True)
     preferred_currency = models.CharField(max_length=3, default='USD')
+    updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:
         return f'OrgPaymentSettings<{self.organization_id}>'

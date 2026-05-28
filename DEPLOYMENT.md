@@ -1,0 +1,261 @@
+# VRC Rides — Production Deployment Runbook
+
+This is the **operational** half of the go-live work. The code-side P0s have been addressed in the repo; the items below require a person (you) to execute.
+
+Status legend: `[ ]` = open, `[x]` = done.
+
+---
+
+## 0. Sanity & secret rotation (do this first)
+
+- [ ] **Rotate the local DB password** that was in `vrc-backend/.env` (`A6undanc3!!!`). The file is gitignored and never pushed, but a laptop password should be treated as compromised once you say it out loud. Pick a new one and update local + cloud envs together.
+- [ ] **Confirm `.env` is not in git history** anywhere:
+  ```bash
+  cd vrc-backend
+  git log --all --pretty=format:"%H %s" -- .env
+  # expected output: empty
+  ```
+- [ ] **Generate a new production `SECRET_KEY`**:
+  ```bash
+  python -c "import secrets; print(secrets.token_urlsafe(50))"
+  ```
+  Store it in the secrets manager (next section), not in any file checked into git.
+
+## 1. Choose where to deploy
+
+Pick one host per side. The Dockerfile and docker-compose I wrote are vendor-neutral; below are the shortest paths.
+
+| Component | Recommended | Why |
+|---|---|---|
+| **Backend + worker + Postgres + Redis** | Fly.io or Render | One vendor for app + managed DB + Redis, low ops overhead, free TLS. |
+| **Web** | Vercel | Best-in-class Next.js hosting; previews per PR. |
+| **Mobile builds** | EAS Build | Works from Windows; no Mac needed for iOS builds. |
+| **Object storage for vehicle images** | AWS S3 or Cloudflare R2 | Cheap, durable. R2 has no egress fees. |
+
+> If you already have AWS / GCP infra, you can absolutely target ECS+RDS+ElastiCache or Cloud Run — the Docker image is portable.
+
+## 2. Stand up infrastructure (Fly + Vercel example)
+
+### 2.1 Fly.io for the backend
+
+- [ ] `flyctl auth login`
+- [ ] From `vrc-backend/`, run `flyctl launch --no-deploy` and answer the prompts:
+  - region close to your customers (US East / Mumbai)
+  - **no** to "deploy now"
+  - Fly will create `fly.toml`; review it before committing
+- [ ] Provision managed Postgres: `flyctl postgres create --name vrc-backend-db` (pick the same region)
+- [ ] Provision managed Redis (Upstash): `flyctl redis create --name vrc-backend-redis`
+- [ ] Attach them to the app:
+  ```bash
+  flyctl postgres attach vrc-backend-db --app vrc-backend
+  flyctl redis attach vrc-backend-redis --app vrc-backend
+  ```
+- [ ] Scale to 2 machines for HA: `flyctl scale count 2`
+- [ ] Deploy: `flyctl deploy`
+- [ ] Verify health: `curl https://vrc-backend.fly.dev/health/ready/` → `{"status":"ready"}`
+
+### 2.2 Vercel for the web
+
+- [ ] `vercel login`
+- [ ] From `vrc-web/`, run `vercel link`
+- [ ] Deploy preview: `vercel`
+- [ ] Promote to production once env vars (next section) are set: `vercel --prod`
+- [ ] Add your apex domain in Vercel dashboard → DNS
+
+### 2.3 Mobile builds via EAS
+
+- [ ] `npm install -g eas-cli`
+- [ ] From `vrc-mobile/`, run `eas login` then `eas init`
+- [ ] Apple Developer setup (one-time, $99/yr):
+  - enroll at <https://developer.apple.com>
+  - register an Apple Pay merchant id matching `EXPO_PUBLIC_STRIPE_MERCHANT_IDENTIFIER` (`merchant.com.vrcrides.app`)
+  - create an Apple Pay merchant-capabilities certificate
+- [ ] Google Play setup: create a Play Console developer account ($25 one-time)
+- [ ] First builds:
+  ```bash
+  eas build --platform ios     --profile production
+  eas build --platform android --profile production
+  ```
+- [ ] Submit to stores: `eas submit -p ios` / `eas submit -p android`
+
+## 3. Secrets management
+
+**Never** ship a `.env` to a production server. Use the platform's secret store.
+
+### 3.1 Backend secrets (set via `flyctl secrets set`)
+
+```bash
+flyctl secrets set \
+  SECRET_KEY="<generated above>" \
+  DEBUG=False \
+  ALLOWED_HOSTS=api.vrcrides.com \
+  CORS_ALLOWED_ORIGINS=https://vrcrides.com,https://www.vrcrides.com \
+  CSRF_TRUSTED_ORIGINS=https://vrcrides.com,https://www.vrcrides.com \
+  COOKIE_SECURE=True \
+  COOKIE_SAMESITE=Lax \
+  COOKIE_DOMAIN=.vrcrides.com \
+  SESSION_COOKIE_SECURE=True \
+  CSRF_COOKIE_SECURE=True \
+  SECURE_SSL_REDIRECT=True \
+  SECURE_HSTS_SECONDS=31536000 \
+  SECURE_HSTS_INCLUDE_SUBDOMAINS=True \
+  STRIPE_SECRET_KEY=sk_live_... \
+  STRIPE_PUBLISHABLE_KEY=pk_live_... \
+  STRIPE_WEBHOOK_SECRET=whsec_... \
+  RAZORPAY_KEY_ID=rzp_live_... \
+  RAZORPAY_KEY_SECRET=... \
+  RAZORPAY_ACCOUNT_NUMBER=... \
+  RAZORPAY_WEBHOOK_SECRET=... \
+  CELERY_TASK_ALWAYS_EAGER=False \
+  SENTRY_DSN=https://...ingest.sentry.io/... \
+  SENTRY_ENVIRONMENT=production \
+  PLATFORM_COMMISSION_PERCENT=15 \
+  --app vrc-backend
+```
+
+### 3.2 Web secrets (Vercel dashboard → Project → Settings → Environment Variables)
+
+Production scope:
+
+| Var | Value |
+|---|---|
+| `NEXT_PUBLIC_API_BASE_URL` | `https://api.vrcrides.com` |
+| `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | `pk_live_...` |
+| `NEXT_PUBLIC_SITE_URL` | `https://vrcrides.com` |
+| `NEXT_PUBLIC_SENTRY_DSN` | the web Sentry project DSN |
+| `NEXT_PUBLIC_SENTRY_ENVIRONMENT` | `production` |
+
+### 3.3 Mobile secrets (EAS Secrets)
+
+```bash
+eas secret:create --name EXPO_PUBLIC_API_BASE_URL          --value https://api.vrcrides.com
+eas secret:create --name EXPO_PUBLIC_STRIPE_PUBLISHABLE_KEY --value pk_live_...
+eas secret:create --name EXPO_PUBLIC_STRIPE_MERCHANT_IDENTIFIER --value merchant.com.vrcrides.app
+eas secret:create --name EXPO_PUBLIC_SENTRY_DSN            --value https://...ingest.sentry.io/...
+eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
+```
+
+## 4. Database migrations
+
+- [ ] Apply migrations to production DB on first deploy:
+  ```bash
+  flyctl ssh console -C "python manage.py migrate" --app vrc-backend
+  ```
+- [ ] Create the initial admin user:
+  ```bash
+  flyctl ssh console -C "python manage.py createsuperuser" --app vrc-backend
+  ```
+- [ ] **Do NOT** run `seed_demo_data` in production. It's now guarded — it will refuse to run unless `ALLOW_DEMO_SEED=yes`. Leave it unset on prod.
+
+## 5. Payment gateway configuration
+
+### 5.1 Stripe
+
+- [ ] In Stripe dashboard, **switch to live mode**.
+- [ ] **Connect platform settings**: dashboard → Settings → Connect → enable Express accounts.
+- [ ] **Webhook endpoint**: dashboard → Developers → Webhooks → add `https://api.vrcrides.com/api/webhooks/stripe/` with events:
+  - `payment_intent.succeeded`
+  - `payment_intent.payment_failed`
+  - `charge.failed`
+  - `account.updated` *(required — drives `stripe_charges_enabled` for host orgs)*
+- [ ] Copy the **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
+- [ ] **Test in staging first** with Stripe CLI:
+  ```bash
+  stripe listen --forward-to https://staging.api.vrcrides.com/api/webhooks/stripe/
+  stripe trigger payment_intent.succeeded
+  stripe trigger account.updated
+  ```
+
+### 5.2 Razorpay
+
+- [ ] Activate live keys (KYC required on Razorpay's side).
+- [ ] **Webhook endpoint**: dashboard → Webhooks → add `https://api.vrcrides.com/api/webhooks/razorpay/` with events:
+  - `payment.captured`
+  - `payment.failed`
+- [ ] Copy the **webhook secret** into `RAZORPAY_WEBHOOK_SECRET`.
+- [ ] Test capture in staging using a Razorpay test card.
+
+## 6. DNS, TLS, CORS
+
+- [ ] Apex: `vrcrides.com` → Vercel
+- [ ] `www.vrcrides.com` → Vercel
+- [ ] `api.vrcrides.com` → Fly (`A` record from the Fly app)
+- [ ] TLS: automatic on both providers.
+- [ ] After DNS is live, confirm cookie handshake:
+  ```bash
+  curl -i https://vrcrides.com   # should set no cookies on first hit
+  # log in via the UI, then:
+  curl -i https://api.vrcrides.com/api/auth/me/ -H "Cookie: access=..."
+  ```
+
+## 7. Observability
+
+- [ ] Create three Sentry projects: `vrc-backend`, `vrc-web`, `vrc-mobile`.
+- [ ] Paste the DSNs into the env vars above.
+- [ ] In each Sentry project, set up alerting:
+  - **Backend**: alert on any new unresolved issue + on > 10 errors/min.
+  - **Web**: alert on JS errors that block payment flow.
+  - **Mobile**: alert on iOS / Android crashes.
+- [ ] Set up uptime monitoring (any service, e.g. Better Stack / Pingdom):
+  - `GET https://api.vrcrides.com/health/ready/` every 1 min
+  - `GET https://vrcrides.com/` every 5 min
+- [ ] Stripe + Razorpay dashboards: subscribe to webhook-delivery-failure emails.
+
+## 8. Object storage (vehicle images)
+
+Vehicle images currently land in the Django container's filesystem and disappear on every redeploy. Before any host uploads photos:
+
+- [ ] Provision an S3 bucket (or R2) — block all public access, then add a public-read prefix `vehicle-images/`.
+- [ ] Add `django-storages` + `boto3` to `requirements.txt`.
+- [ ] Switch `STORAGES.default` in `vrcrides/settings.py` to `storages.backends.s3.S3Storage` with the bucket env vars.
+- [ ] Migrate any existing files (or just announce that pre-launch listings need to re-upload).
+
+> This isn't a code-only task — it touches infra. Plan a small migration window.
+
+## 9. Backups
+
+- [ ] Verify Fly Postgres is taking **automated snapshots** (it does by default; check retention).
+- [ ] Once a month, **practice restore**: `flyctl postgres backups restore`. If you can't restore, you don't have backups.
+- [ ] S3: enable versioning on the vehicle-images bucket.
+
+## 10. Staging rehearsal
+
+Before opening the floodgates, walk through this in staging with **real test gateway keys**:
+
+1. Register a new customer.
+2. Register a new host with an org name.
+3. As the host: submit KYC (host KYC page).
+4. As an admin: approve the KYC.
+5. As the host: hit **Payouts** → start Stripe Connect → complete Stripe Express onboarding → verify the page eventually shows `CHARGES ENABLED`.
+6. As the host: create a vehicle, upload an image.
+7. As the customer: browse → vehicle detail → request booking → confirm → Stripe Payment Sheet with test card `4242 4242 4242 4242`.
+8. Verify booking moves to `confirmed` once the webhook arrives (within seconds).
+9. Issue a partial refund from `/api/payments/{id}/refund/`.
+10. Repeat #6–8 with an Indian host + Indian customer (Razorpay path) once the Razorpay onboarding is done.
+
+If any step fails, do not promote.
+
+## 11. Soft launch
+
+- [ ] Whitelist 5–10 friendly customers + 1–2 hosts.
+- [ ] Watch Sentry + Stripe + Razorpay dashboards daily for 1 week.
+- [ ] Address any P1 issue from `QA-Review.md` that blocks a real user.
+- [ ] Open public sign-ups only after a successful 7-day window with zero P0 regressions.
+
+## 12. Rollback plan
+
+- **Backend**: `flyctl releases list --app vrc-backend` → `flyctl deploy --image <prior image sha>`.
+- **Web**: Vercel dashboard → Deployments → Promote a known-good deployment.
+- **Mobile**: cannot roll back a shipped store binary. Push an emergency over-the-air JS update via EAS Update if the bug is JS-only. If native, ship a new version and use Apple/Google's expedited review processes.
+
+---
+
+## What's still on you after this runbook
+
+- Legal review of Privacy + Terms (drafts shipped; counsel must sign off).
+- Customer support workflow (help-desk tool, response SLA, refund authority matrix).
+- Content moderation policy for vehicle listings.
+- Data-subject-rights process (GDPR / DPDPA delete + export).
+- Tax registration (US sales tax / GST in India) — talk to your accountant.
+
+Tick boxes as you go. The first deploy is the hardest; subsequent ones are `git push` + `flyctl deploy`.

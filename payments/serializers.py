@@ -51,3 +51,44 @@ class DepositSerializer(serializers.ModelSerializer):
         model = Deposit
         fields = '__all__'
         read_only_fields = ['id', 'created_at']
+
+
+class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
+    """Read-only on most fields; razorpay_account_id is writable via PATCH for
+    hosts that complete Razorpay onboarding out-of-band."""
+
+    class Meta:
+        from .models import OrganizationPaymentSettings as _OPS
+
+        model = _OPS
+        fields = [
+            "id",
+            "organization",
+            "stripe_account_id",
+            "stripe_charges_enabled",
+            "stripe_payouts_enabled",
+            "stripe_details_submitted",
+            "razorpay_account_id",
+            "preferred_currency",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "organization",
+            "stripe_account_id",
+            "stripe_charges_enabled",
+            "stripe_payouts_enabled",
+            "stripe_details_submitted",
+            "updated_at",
+        ]
+
+
+class StripeConnectStartSerializer(serializers.Serializer):
+    """Input for POST /api/org-payouts/{id}/connect_onboarding/."""
+    return_url = serializers.URLField()
+    refresh_url = serializers.URLField()
+
+
+class RazorpayAccountSerializer(serializers.Serializer):
+    """Input for POST /api/org-payouts/{id}/razorpay_account/."""
+    razorpay_account_id = serializers.CharField(max_length=120)

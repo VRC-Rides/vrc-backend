@@ -95,10 +95,16 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
 
     settings_obj, _ = OrganizationPaymentSettings.objects.get_or_create(organization=organization)
     gateway = _resolve_gateway(customer.country, organization.owner.country)
-    if gateway == Payment.Gateway.STRIPE and not settings_obj.stripe_account_id:
-        raise ValueError("Organization is missing Stripe Connect account configuration.")
+    if gateway == Payment.Gateway.STRIPE:
+        if not settings_obj.stripe_account_id:
+            raise ValueError("Host has not started Stripe Connect onboarding.")
+        if not settings_obj.stripe_charges_enabled:
+            raise ValueError(
+                "Host's Stripe Connect account is not yet enabled for charges. "
+                "Onboarding must be completed before bookings can be paid."
+            )
     if gateway == Payment.Gateway.RAZORPAY and not settings_obj.razorpay_account_id:
-        raise ValueError("Organization is missing Razorpay payout account configuration.")
+        raise ValueError("Host has not registered a Razorpay payout account.")
     currency = _resolve_currency(settings_obj, customer.country)
     amount = booking.total_amount
     commission_amount = _commission_amount(amount)

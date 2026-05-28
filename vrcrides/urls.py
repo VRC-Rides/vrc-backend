@@ -12,6 +12,7 @@ from users.views import KYCProfileViewSet
 from organizations.views import OrganizationViewSet
 from assets.views import PackageViewSet, VehicleViewSet
 from bookings.views import BookingViewSet
+from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeWebhookView
 from insurance.views import ClaimViewSet, InsurancePolicyViewSet
 from notifications.views import NotificationTaskViewSet
@@ -26,6 +27,7 @@ router.register('packages', PackageViewSet)
 router.register('bookings', BookingViewSet)
 router.register('payments', PaymentViewSet)
 router.register('deposits', DepositViewSet)
+router.register('org-payouts', OrganizationPayoutViewSet, basename='org-payouts')
 router.register('policies', InsurancePolicyViewSet)
 router.register('claims', ClaimViewSet)
 router.register('notifications', NotificationTaskViewSet)

@@ -1,8 +1,10 @@
+import os
 from datetime import timedelta
 from decimal import Decimal
 import random
 
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
 from accounts.models import User
@@ -15,6 +17,18 @@ class Command(BaseCommand):
     help = "Seed idempotent demo data for local and QA environments."
 
     def handle(self, *args, **options):
+        # Production safety: this command creates known accounts with public
+        # default passwords (Admin@123 etc.). Running it against a production
+        # DB would create an open superuser. Block unless DEBUG=True or the
+        # operator explicitly sets ALLOW_DEMO_SEED=yes.
+        if not settings.DEBUG and os.getenv("ALLOW_DEMO_SEED", "").lower() != "yes":
+            raise CommandError(
+                "Refusing to seed demo data: DEBUG=False and ALLOW_DEMO_SEED "
+                "is not 'yes'. This command would create accounts with public "
+                "default passwords. Set ALLOW_DEMO_SEED=yes only on isolated "
+                "QA/staging environments, never on production."
+            )
+
         random.seed(42)
         self.stdout.write(self.style.WARNING("Seeding demo data..."))
 
