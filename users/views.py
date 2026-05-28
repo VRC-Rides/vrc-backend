@@ -66,6 +66,8 @@ class KYCProfileViewSet(ModelViewSet):
         user.is_kyc_verified = True
         user.save(update_fields=['is_kyc_verified'])
         Organization.objects.filter(owner=user).update(is_verified=True)
+        from notifications.services import notify
+        notify(user=user, event='kyc_approved', context={})
         return Response(KYCProfileSerializer(profile).data, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
@@ -79,4 +81,6 @@ class KYCProfileViewSet(ModelViewSet):
         profile.status = KYCProfile.Status.REJECTED
         profile.reviewed_at = timezone.now()
         profile.save(update_fields=['status', 'reviewed_at'])
+        from notifications.services import notify
+        notify(user=profile.user, event='kyc_denied', context={})
         return Response(KYCProfileSerializer(profile).data, status=status.HTTP_200_OK)
