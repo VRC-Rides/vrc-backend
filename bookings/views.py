@@ -1,25 +1,19 @@
-from decimal import Decimal, ROUND_HALF_UP
-from math import ceil
-
 from django.db import transaction
+from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_datetime
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from accounts.models import User
+from assets.models import Package
 from vrcrides.permissions import IsAdminOrCustomerCreateHostStaffReadOnly
 from .models import Booking
+from .pricing import compute_quote, compute_total_amount
 from .serializers import BookingSerializer
-
-
-def _compute_total_amount(package, start_at, end_at) -> Decimal:
-    """Server-authoritative total. Never trust client-sent total_amount."""
-    seconds = max(0, (end_at - start_at).total_seconds())
-    days = max(1, ceil(seconds / 86400))
-    total = Decimal(package.base_price) * Decimal(days)
-    return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class BookingViewSet(ModelViewSet):
@@ -75,7 +69,7 @@ class BookingViewSet(ModelViewSet):
             raise PermissionDenied('Only customers can create bookings.')
 
         # Server-authoritative pricing — ignore any total_amount sent by the client.
-        total_amount = _compute_total_amount(package, start_at, end_at)
+        total_amount = compute_total_amount(package=package, start_at=start_at, end_at=end_at)
 
         # Atomic conflict check: lock the vehicle row and re-check for overlapping
         # active bookings before insert. Without this, two concurrent customers can
@@ -100,7 +94,46 @@ class BookingViewSet(ModelViewSet):
                 save_kwargs['user'] = serializer.validated_data.get('user', user)
             else:
                 save_kwargs['user'] = user
-            serializer.save(**save_kwargs)
+            booking = serializer.save(**save_kwargs)
+
+        # Best-effort confirmation email (outside the lock).
+        from notifications.services import notify
+        notify(
+            user=booking.user,
+            event='booking_created',
+            context={
+                'booking_id': booking.id,
+                'vehicle_name': getattr(booking.vehicle, 'name', ''),
+                'start_date': booking.start_at.date().isoformat(),
+                'end_date': booking.end_at.date().isoformat(),
+                'total_amount': str(booking.total_amount),
+                'currency': 'USD',
+            },
+        )
+
+    @action(detail=False, methods=['get'], permission_classes=[AllowAny])
+    def quote(self, request):
+        """
+        Public pricing quote so the UI can show an authoritative breakdown
+        before a booking is created. Query params: package, start_at, end_at.
+        Returns the same numbers the server will charge.
+        """
+        package_id = request.query_params.get('package')
+        start_raw = request.query_params.get('start_at')
+        end_raw = request.query_params.get('end_at')
+        if not (package_id and start_raw and end_raw):
+            raise ValidationError('package, start_at and end_at are required.')
+
+        package = get_object_or_404(Package, pk=package_id)
+        start_at = parse_datetime(start_raw)
+        end_at = parse_datetime(end_raw)
+        if not start_at or not end_at:
+            raise ValidationError('start_at and end_at must be ISO datetimes.')
+        if start_at >= end_at:
+            raise ValidationError('start_at must be before end_at.')
+
+        quote = compute_quote(package=package, start_at=start_at, end_at=end_at)
+        return Response(quote.as_dict(), status=status.HTTP_200_OK)
 
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):

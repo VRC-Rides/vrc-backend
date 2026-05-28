@@ -192,6 +192,34 @@ CELERY_BROKER_URL = os.getenv('CELERY_BROKER_URL', 'redis://127.0.0.1:6379/0')
 CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
 CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_TASK_ALWAYS_EAGER', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
 
+# Celery Beat schedule (periodic tasks). Requires a `celery beat` process in prod.
+CELERY_BEAT_SCHEDULE = {
+    'expire-abandoned-bookings': {
+        'task': 'bookings.tasks.expire_abandoned_bookings',
+        # Every 5 minutes. The task itself decides the cutoff age.
+        'schedule': float(os.getenv('BOOKING_EXPIRY_SWEEP_SECONDS', '300')),
+    },
+}
+
+# --- Email ---
+# Default to console backend (prints emails to stdout) so dev works with no SMTP.
+# Set EMAIL_HOST in production to switch to real SMTP (SendGrid, SES, Mailgun, etc.).
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'VRC Rides <no-reply@vrcrides.com>')
+_email_host = os.getenv('EMAIL_HOST', '').strip()
+if _email_host:
+    EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
+    EMAIL_HOST = _email_host
+    EMAIL_PORT = int(os.getenv('EMAIL_PORT', '587'))
+    EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+    EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+    EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
+    EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+else:
+    EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+
+# Customer/host-facing links in emails point at the web app.
+FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:3000')
+
 SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 SECURE_BROWSER_XSS_FILTER = True

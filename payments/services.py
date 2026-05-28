@@ -55,6 +55,44 @@ def _queue_host_payout(payment: Payment) -> None:
     process_host_payout.delay(str(payment.id))
 
 
+def _notify_payment_succeeded(payment: Payment) -> None:
+    from notifications.services import notify
+
+    notify(
+        user=payment.customer,
+        event="payment_succeeded",
+        context={
+            "booking_id": payment.booking_id,
+            "amount": str(payment.amount),
+            "currency": payment.currency,
+        },
+    )
+
+
+def _notify_payment_failed(payment: Payment) -> None:
+    from notifications.services import notify
+
+    notify(
+        user=payment.customer,
+        event="payment_failed",
+        context={"booking_id": payment.booking_id},
+    )
+
+
+def _notify_refund_issued(payment: Payment, amount) -> None:
+    from notifications.services import notify
+
+    notify(
+        user=payment.customer,
+        event="refund_issued",
+        context={
+            "booking_id": payment.booking_id,
+            "amount": str(amount),
+            "currency": payment.currency,
+        },
+    )
+
+
 def _is_provider_configured(gateway: str) -> bool:
     if gateway == Payment.Gateway.STRIPE:
         return bool(os.getenv("STRIPE_SECRET_KEY"))
@@ -208,6 +246,7 @@ def refund_payment(*, payment: Payment, amount: Decimal | None = None) -> Paymen
     )
     payment.status = Payment.Status.REFUNDED if payment.refunded_amount == payment.amount else Payment.Status.SUCCEEDED
     payment.save(update_fields=["refunded_amount", "status", "updated_at"])
+    _notify_refund_issued(payment, refund_amount)
     return payment
 
 
@@ -240,6 +279,7 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
     booking.save(update_fields=["status"])
 
     _queue_host_payout(payment)
+    _notify_payment_succeeded(payment)
     return payment
 
 
@@ -250,6 +290,7 @@ def mark_payment_failed(*, payment: Payment, transaction_id: str | None = None) 
     payment.status = Payment.Status.FAILED
     payment.updated_at = timezone.now()
     payment.save(update_fields=["transaction_id", "status", "updated_at"])
+    _notify_payment_failed(payment)
     return payment
 
 

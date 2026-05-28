@@ -218,3 +218,87 @@ class BookingFlowTests(APITestCase):
         }
         response = self.client.post(reverse("booking-list"), payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+
+    def test_quote_endpoint_returns_server_breakdown(self):
+        start = timezone.now() + timedelta(days=3)
+        end = start + timedelta(days=1, hours=1)  # ceil → 2 days
+        response = self.client.get(
+            reverse("booking-quote"),
+            {
+                "package": self.package.id,
+                "start_at": start.isoformat(),
+                "end_at": end.isoformat(),
+            },
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["days"], 2)
+        self.assertEqual(response.data["total"], "300.00")
+
+
+class AbandonedBookingSweepTests(APITestCase):
+    def setUp(self):
+        self.customer = User.objects.create_user(
+            email="sweep-customer@test.com",
+            password="Pass@123",
+            role=User.Role.CUSTOMER,
+            country=User.Country.US,
+        )
+        self.host = User.objects.create_user(
+            email="sweep-host@test.com",
+            password="Pass@123",
+            role=User.Role.HOST_STAFF,
+            country=User.Country.US,
+        )
+        self.org = Organization.objects.create(name="Sweep Org", owner=self.host, is_verified=True)
+        self.package = Package.objects.create(
+            name="Sweep Package", duration_minutes=120, base_price=Decimal("150.00"), is_active=True,
+        )
+        self.vehicle = Vehicle.objects.create(
+            name="Sweep Vehicle", organization=self.org, category="vintage",
+            city="Austin", state="TX", registration_number="SWEEP-1", capacity=4, is_active=True,
+        )
+
+    def _make_booking(self, *, age_minutes: int, status_value=Booking.Status.CREATED) -> Booking:
+        b = Booking.objects.create(
+            user=self.customer, package=self.package, vehicle=self.vehicle,
+            start_at=timezone.now() + timedelta(days=2),
+            end_at=timezone.now() + timedelta(days=2, hours=2),
+            total_amount=Decimal("150.00"), status=status_value,
+        )
+        # created_at is auto_now_add; backdate it directly.
+        Booking.objects.filter(id=b.id).update(
+            created_at=timezone.now() - timedelta(minutes=age_minutes)
+        )
+        b.refresh_from_db()
+        return b
+
+    def test_old_unpaid_created_booking_is_cancelled(self):
+        from bookings.tasks import expire_abandoned_bookings
+
+        old = self._make_booking(age_minutes=30)
+        cancelled = expire_abandoned_bookings()
+        old.refresh_from_db()
+        self.assertEqual(old.status, Booking.Status.CANCELLED)
+        self.assertEqual(cancelled, 1)
+
+    def test_recent_booking_is_not_cancelled(self):
+        from bookings.tasks import expire_abandoned_bookings
+
+        recent = self._make_booking(age_minutes=2)
+        expire_abandoned_bookings()
+        recent.refresh_from_db()
+        self.assertEqual(recent.status, Booking.Status.CREATED)
+
+    def test_booking_with_pending_payment_is_not_cancelled(self):
+        from bookings.tasks import expire_abandoned_bookings
+
+        old = self._make_booking(age_minutes=30)
+        Payment.objects.create(
+            customer=self.customer, organization=self.org, booking=old,
+            amount=Decimal("150.00"), currency="USD",
+            status=Payment.Status.PENDING, gateway=Payment.Gateway.STRIPE,
+            transaction_id="pi_pending_sweep",
+        )
+        expire_abandoned_bookings()
+        old.refresh_from_db()
+        self.assertEqual(old.status, Booking.Status.CREATED)
