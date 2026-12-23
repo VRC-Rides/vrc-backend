@@ -20,9 +20,17 @@ from rest_framework.viewsets import GenericViewSet
 
 from bookings.models import Booking
 from vrcrides.access import is_admin, org_ids_for
+from vrcrides.permissions import IsAdminOnly
 
-from .models import Deposit, Payment
-from .serializers import DepositSerializer, PaymentCreateSerializer, PaymentSerializer, RefundSerializer
+from .models import Deposit, Dispute, Payment, Refund
+from .serializers import (
+    DepositSerializer,
+    DisputeSerializer,
+    PaymentCreateSerializer,
+    PaymentSerializer,
+    RefundRecordSerializer,
+    RefundSerializer,
+)
 from .services import (
     PaymentError,
     capture_deposit,
@@ -249,3 +257,23 @@ class RazorpayWebhookView(APIView):
                 mark_payment_failed(payment=payment, transaction_id=payment_id)
             complete_webhook_event(event=webhook_event, payment=payment)
         return Response({'detail': 'processed'}, status=status.HTTP_200_OK)
+
+
+class AdminRefundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
+    """Admin: every refund with its transfer reversal."""
+
+    permission_classes = [IsAdminOnly]
+    serializer_class = RefundRecordSerializer
+    queryset = Refund.objects.select_related('payment').order_by('-id')
+
+
+class AdminDisputeViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
+    """Admin: card disputes (the payout is paused while one is open)."""
+
+    permission_classes = [IsAdminOnly]
+    serializer_class = DisputeSerializer
+
+    def get_queryset(self):
+        queryset = Dispute.objects.select_related('payment').order_by('-id')
+        status_filter = self.request.query_params.get('status')
+        return queryset.filter(status=status_filter) if status_filter else queryset

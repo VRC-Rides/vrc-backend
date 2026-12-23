@@ -1,6 +1,6 @@
 from rest_framework import serializers
 
-from .models import Deposit, Payment
+from .models import Deposit, Dispute, Payment, Refund
 
 
 OWNER_ONLY_FIELDS = (
@@ -110,3 +110,21 @@ class StripeConnectStartSerializer(serializers.Serializer):
 class RazorpayAccountSerializer(serializers.Serializer):
     """Input for POST /api/org-payouts/{id}/razorpay_account/."""
     razorpay_account_id = serializers.CharField(max_length=120)
+
+
+class RefundRecordSerializer(serializers.ModelSerializer):
+    booking_id = serializers.IntegerField(source='payment.booking_id', read_only=True)
+
+    class Meta:
+        model = Refund
+        fields = '__all__'
+        read_only_fields = [f.name for f in Refund._meta.fields]
+
+
+class DisputeSerializer(serializers.ModelSerializer):
+    booking_id = serializers.IntegerField(source='payment.booking_id', read_only=True)
+
+    class Meta:
+        model = Dispute
+        fields = '__all__'
+        read_only_fields = [f.name for f in Dispute._meta.fields]

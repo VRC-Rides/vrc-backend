@@ -48,7 +48,8 @@ def make_org(owner, *, approved=True, payouts=True, country='US'):
 
 
 def make_car(org, *, year=1977, make='Chevrolet', model='Corvette', daily_rate='200.00', weekend_rate=None,
-             deposit='0', instant=True, policy='flexible', country=None, state=None, photo=True, **extra):
+             deposit='0', instant=True, policy='flexible', country=None, state=None, photo=True, insured=True,
+             **extra):
     n = next(_seq)
     country = country or org.country
     vehicle = Vehicle.objects.create(
@@ -71,6 +72,15 @@ def make_car(org, *, year=1977, make='Chevrolet', model='Corvette', daily_rate='
     )
     if photo:
         VehicleImage.objects.create(vehicle=vehicle, image=f'vehicles/{vehicle.id}/photo.jpg', position=1)
+    if insured:  # BOOKINGS_REQUIRE_INSURANCE is on by default: give the car a verified owner policy
+        from insurance.models import InsurancePolicy
+
+        today = timezone.now().date()
+        InsurancePolicy.objects.create(
+            organization=org, vehicle=vehicle, policy_number=f'POL-{n}', provider_name='Test Insurer',
+            coverage_amount=Decimal('100000'), active_from=today - timedelta(days=30),
+            active_to=today + timedelta(days=365), status=InsurancePolicy.Status.VERIFIED,
+        )
     return vehicle
 
 

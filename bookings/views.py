@@ -207,3 +207,78 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
     def events(self, request, pk=None):
         booking = self._get_for_action(pk)
         return Response(BookingEventSerializer(booking.events.all(), many=True).data)
+
+    # ---- Phase 3: trust (requirements, insurance, check-in/out, claims, reviews) ----
+
+    @action(detail=True, methods=['get'])
+    def requirements(self, request, pk=None):
+        """What the renter must still do before paying (licence, insurance)."""
+        from trips.eligibility import requirements
+
+        booking = self._get_for_action(pk)
+        return Response(requirements(booking))
+
+    @action(detail=True, methods=['get', 'post'])
+    def insurance(self, request, pk=None):
+        from insurance.serializers import BookingInsuranceSerializer
+        from insurance.views import submit_renter_proof
+
+        booking = self._get_for_action(pk)
+        if request.method == 'POST':
+            data, code = submit_renter_proof(booking, request.user, request.data)
+            return Response(data, status=code)
+        record = getattr(booking, 'insurance', None)  # reverse one-to-one: None when missing
+        return Response(BookingInsuranceSerializer(record).data if record else None)
+
+    @action(detail=True, methods=['get', 'post'])
+    def checks(self, request, pk=None):
+        from trips.serializers import TripCheckInputSerializer, TripCheckSerializer
+        from trips.services import record_check
+
+        booking = self._get_for_action(pk)
+        if request.method == 'POST':
+            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+            payload = {k: data.get(k) for k in ('kind', 'odometer', 'fuel_level', 'notes') if data.get(k) is not None}
+            payload['photos'] = request.FILES.getlist('photos')
+            serializer = TripCheckInputSerializer(data=payload)
+            serializer.is_valid(raise_exception=True)
+            try:
+                check = record_check(booking=booking, user=request.user, **serializer.validated_data)
+            except BookingError as exc:
+                raise ValidationError(str(exc)) from exc
+            return Response(TripCheckSerializer(check).data, status=status.HTTP_201_CREATED)
+        return Response(TripCheckSerializer(booking.checks.prefetch_related('photos'), many=True).data)
+
+    @action(detail=True, methods=['post'], url_path='damage_claim')
+    def damage_claim(self, request, pk=None):
+        from trips.serializers import DamageClaimInputSerializer, DamageClaimSerializer
+        from trips.services import open_damage_claim
+
+        booking = self._get_for_action(pk)
+        payload = {k: request.data.get(k) for k in ('description', 'amount_requested')}
+        payload['photos'] = request.FILES.getlist('photos')
+        serializer = DamageClaimInputSerializer(data=payload)
+        serializer.is_valid(raise_exception=True)
+        v = serializer.validated_data
+        try:
+            claim = open_damage_claim(booking=booking, user=request.user, description=v['description'],
+                                      amount=v['amount_requested'], photos=v.get('photos', []))
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(DamageClaimSerializer(claim).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['get', 'post'])
+    def reviews(self, request, pk=None):
+        from trips.serializers import ReviewInputSerializer, ReviewSerializer
+        from trips.services import submit_review
+
+        booking = self._get_for_action(pk)
+        if request.method == 'POST':
+            serializer = ReviewInputSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            try:
+                review = submit_review(booking=booking, user=request.user, **serializer.validated_data)
+            except BookingError as exc:
+                raise ValidationError(str(exc)) from exc
+            return Response(ReviewSerializer(review).data, status=status.HTTP_201_CREATED)
+        return Response(ReviewSerializer(booking.reviews.select_related('author'), many=True).data)
