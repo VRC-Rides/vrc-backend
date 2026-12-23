@@ -263,7 +263,8 @@ jobs:
             python -m pip install -r requirements.txt
             python manage.py migrate
             coverage erase
-            coverage run --source=payments manage.py test payments
+            # Baseline for the delta comment only: a failing test on the base branch must not fail this PR.
+            coverage run --source=payments manage.py test payments || echo "::warning::base branch payments tests fail; baseline coverage is approximate"
             coverage json -o coverage-base.json
             BASE_COVERAGE=$(python - <<'PY'
           import json
