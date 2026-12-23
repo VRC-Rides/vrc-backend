@@ -174,6 +174,36 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         })
 
     @action(detail=True, methods=['get'])
+    def receipt(self, request, pk=None):
+        """Itemized receipt (renter view; owners also see commission and payout)."""
+        booking = self._get_for_action(pk)
+        role = BookingSerializer(context={'viewer': request.user}).get_viewer_role(booking)
+        lines = [
+            {'label': f'{booking.days} day(s) rental', 'amount': str(booking.subtotal)},
+        ]
+        if booking.addon_amount:
+            lines.append({'label': f'Add-on: {booking.package.name if booking.package else "add-on"}',
+                          'amount': str(booking.addon_amount)})
+        lines.append({'label': 'Service fee', 'amount': str(booking.service_fee)})
+        lines.append({'label': f'Tax ({booking.tax_percent}%)', 'amount': str(booking.tax_amount)})
+        data = {
+            'booking_id': booking.id,
+            'vehicle': booking.vehicle.name,
+            'start_at': booking.start_at,
+            'end_at': booking.end_at,
+            'currency': booking.currency,
+            'lines': lines,
+            'total': str(booking.total_amount),
+            'refunded': str(booking.refund_amount),
+            'security_deposit_hold': str(booking.deposit_amount),
+            'status': booking.status,
+        }
+        if role in ('owner', 'admin'):
+            data['commission'] = str(booking.commission_amount)
+            data['owner_payout'] = str(booking.owner_payout_amount)
+        return Response(data)
+
+    @action(detail=True, methods=['get'])
     def events(self, request, pk=None):
         booking = self._get_for_action(pk)
         return Response(BookingEventSerializer(booking.events.all(), many=True).data)
