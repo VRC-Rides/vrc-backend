@@ -8,13 +8,17 @@ from django.utils import timezone
 
 from bookings.models import Booking
 
-from .models import Deposit, Payment
+from .models import Deposit, Payment, Refund
 from .services import (
+    SETTLEMENT_HOLD_REASON,
+    alert_admins,
     authorize_deposit,
     claim_payout,
     execute_payout,
     payout_eligible_q,
+    refresh_settlement,
     release_deposit,
+    retry_refund,
 )
 
 logger = logging.getLogger(__name__)
@@ -67,8 +71,8 @@ def manage_deposits() -> dict:
     for deposit in Deposit.objects.filter(
         status=Deposit.Status.SCHEDULED, authorize_after__lte=now, booking__status__in=active, attempts__lt=5
     ).select_related('booking', 'payment'):
-        authorize_deposit(deposit)
-        stats['authorized'] += deposit.status == Deposit.Status.AUTHORIZED
+        if _safely(authorize_deposit, deposit, 'place'):
+            stats['authorized'] += deposit.status == Deposit.Status.AUTHORIZED
 
     reauth_before = now - timedelta(hours=settings.DEPOSIT_REAUTH_AFTER_HOURS)
     for deposit in Deposit.objects.filter(
@@ -79,8 +83,8 @@ def manage_deposits() -> dict:
             booking.status in active or (deposit.release_after and deposit.release_after > now)
         )
         if still_needed and not _claim_open(booking):
-            authorize_deposit(deposit)
-            stats['reauthorized'] += 1
+            if _safely(authorize_deposit, deposit, 're-authorize'):
+                stats['reauthorized'] += 1
 
     for deposit in Deposit.objects.filter(
         status__in=[Deposit.Status.AUTHORIZED, Deposit.Status.SCHEDULED], release_after__lte=now
@@ -97,6 +101,48 @@ def manage_deposits() -> dict:
         release_deposit(deposit)
         stats['released'] += 1
     return stats
+
+
+def _safely(action, deposit, verb: str) -> bool:
+    """Run one deposit step; an unexpected error alerts admins instead of stopping the sweep."""
+    try:
+        action(deposit)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        logger.exception('Deposit %s: could not %s the hold', deposit.id, verb)
+        alert_admins(f'Deposit hold error ({verb})',
+                     f'Deposit {deposit.id} for booking {deposit.booking_id}: {exc}. Check it in Admin.',
+                     deposit_id=deposit.id)
+        return False
+
+
+@shared_task
+def retry_failed_refunds() -> int:
+    """Retry automatic refunds that failed at Stripe, with their original key."""
+    due = Refund.objects.filter(status=Refund.Status.FAILED, next_retry_at__lte=timezone.now())
+    count = 0
+    for refund_id in list(due.values_list('id', flat=True)):
+        try:
+            retry_refund(refund_id)
+        except Exception:  # noqa: BLE001 - keep going; the refund stays scheduled
+            logger.exception('Refund retry %s crashed', refund_id)
+        count += 1
+    return count
+
+
+@shared_task
+def recheck_settlement_holds() -> int:
+    """Payouts held only because Stripe had not reported the settlement: ask again,
+    so a missed charge.updated cannot hold them forever. Other holds (dispute,
+    damage claim, admin) are never touched."""
+    released = 0
+    for payment in Payment.objects.filter(payout_hold=True, payout_hold_reason=SETTLEMENT_HOLD_REASON):
+        try:
+            if refresh_settlement(payment):
+                released += 1
+        except Exception:  # noqa: BLE001
+            logger.exception('Settlement re-check failed for payment %s', payment.id)
+    return released
 
 
 def _claim_open(booking) -> bool:

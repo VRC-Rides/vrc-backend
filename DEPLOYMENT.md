@@ -50,9 +50,21 @@ Pick one host per side. The Dockerfile and docker-compose I wrote are vendor-neu
   flyctl postgres attach vrc-backend-db --app vrc-backend
   flyctl redis attach vrc-backend-redis --app vrc-backend
   ```
-- [ ] Scale to 2 machines for HA: `flyctl scale count 2`
+- [ ] Scale the **web** process to 2 machines for HA: `flyctl scale count web=2`
+- [ ] Run Celery as two more process groups: `worker` (`celery -A vrcrides worker -l info`, scale as needed)
+  and `beat` (`celery -A vrcrides beat -l info`). **Run exactly one beat instance**
+  (`flyctl scale count beat=1`): two beats send every scheduled job twice. Beat drives payouts, refund
+  retries, settlement re-checks, deposit holds, booking expiry and trip completion. `docker-compose.yml`
+  shows the same layout (`api`, `worker`, one `beat`).
 - [ ] Deploy: `flyctl deploy`
 - [ ] Verify health: `curl https://vrc-backend.fly.dev/health/ready/` → `{"status":"ready"}`
+- [ ] Verify scheduled jobs (a few minutes after the first deploy):
+  `curl https://vrc-backend.fly.dev/health/jobs/` → `{"status":"ok"}`. It returns 503 with the stale job
+  names if beat or the workers stop; admins are also emailed (`ADMIN_ALERT_EMAILS`).
+- [ ] After the first deploy of the launch-hardening release, run once:
+  `flyctl ssh console -C "python manage.py refresh_connect_accounts"`. It records each owner's
+  `capabilities.transfers` from Stripe; until then existing owners are not payout-ready (listing and
+  payouts both need it). `account.updated` webhooks keep it current afterwards.
 
 ### 2.2 Vercel for the web
 
@@ -157,7 +169,11 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
   - `payment_intent.succeeded`
   - `payment_intent.payment_failed`
   - `charge.failed`
-  - `account.updated` *(required — drives `stripe_charges_enabled` for host orgs)*
+  - `charge.updated` *(required: delivers the settlement currency used for payouts)*
+  - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`
+  - `charge.refund.updated`, `refund.updated`, `refund.failed`
+  - `account.updated` *(required — drives payout readiness, including `capabilities.transfers`)*
+  - `payout.failed` *(connected-account destination)*
 - [ ] Copy the **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
 - [ ] **Test in staging first** with Stripe CLI:
   ```bash
@@ -181,6 +197,10 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
 - [ ] `www.vrcrides.com` → Vercel
 - [ ] `api.vrcrides.com` → Fly (`A` record from the Fly app)
 - [ ] TLS: automatic on both providers.
+- [ ] CORS and CSRF: set `CORS_ALLOWED_ORIGINS=https://vrcrides.com,https://www.vrcrides.com`.
+  `CSRF_TRUSTED_ORIGINS` defaults to the same list (add more only if needed). Cookie-authenticated
+  writes need an `X-CSRFToken` header: the web app fetches it from `GET /api/auth/csrf/`. Mobile
+  (Bearer token) and Stripe webhooks are not affected.
 - [ ] After DNS is live, confirm cookie handshake:
   ```bash
   curl -i https://vrcrides.com   # should set no cookies on first hit
@@ -191,13 +211,16 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
 ## 7. Observability
 
 - [ ] Create three Sentry projects: `vrc-backend`, `vrc-web`, `vrc-mobile`.
-- [ ] Paste the DSNs into the env vars above.
+- [ ] Paste the DSNs into the env vars above: web `NEXT_PUBLIC_SENTRY_DSN` (and `SENTRY_DSN` for the
+  server side), mobile `EXPO_PUBLIC_SENTRY_DSN`. Reporting is off when no DSN is set. Events are scrubbed
+  of licence, insurance, identity and payment data, headers, cookies and query strings.
 - [ ] In each Sentry project, set up alerting:
   - **Backend**: alert on any new unresolved issue + on > 10 errors/min.
   - **Web**: alert on JS errors that block payment flow.
   - **Mobile**: alert on iOS / Android crashes.
 - [ ] Set up uptime monitoring (any service, e.g. Better Stack / Pingdom):
   - `GET https://api.vrcrides.com/health/ready/` every 1 min
+  - `GET https://api.vrcrides.com/health/jobs/` every 5 min (503 = scheduled jobs stopped)
   - `GET https://vrcrides.com/` every 5 min
 - [ ] Stripe + Razorpay dashboards: subscribe to webhook-delivery-failure emails.
 

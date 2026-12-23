@@ -193,6 +193,10 @@ REFRESH_COOKIE_MAX_AGE = int(
 )
 
 CORS_ALLOW_CREDENTIALS = True
+# The web app sends Idempotency-Key on payments and refunds and X-CSRFToken on writes.
+from corsheaders.defaults import default_headers as _cors_default_headers  # noqa: E402
+
+CORS_ALLOW_HEADERS = (*_cors_default_headers, 'idempotency-key')
 _cors_allowed_origins = os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000')
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in _cors_allowed_origins.split(',') if origin.strip()]
 
@@ -227,6 +231,14 @@ CELERY_BEAT_SCHEDULE = {
     'expire-offers': {
         'task': 'marketplace.tasks.expire_offers',
         'schedule': _seconds('OFFER_SWEEP_SECONDS', '900'),
+    },
+    'retry-failed-refunds': {
+        'task': 'payments.tasks.retry_failed_refunds',
+        'schedule': _seconds('REFUND_RETRY_SWEEP_SECONDS', '300'),
+    },
+    'recheck-settlement-holds': {
+        'task': 'payments.tasks.recheck_settlement_holds',
+        'schedule': _seconds('SETTLEMENT_RECHECK_SECONDS', '1800'),
     },
     'saved-search-alerts': {
         'task': 'marketplace.tasks.send_saved_search_alerts',
@@ -299,3 +311,7 @@ SECURE_HSTS_PRELOAD = os.getenv('SECURE_HSTS_PRELOAD', 'False').strip().lower() 
 # Trusted origins for CSRF when using SessionAuthentication or admin from HTTPS origins.
 _csrf_trusted = os.getenv('CSRF_TRUSTED_ORIGINS', '')
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_trusted.split(',') if o.strip()]
+# The web app (a CORS-allowed origin) sends cookie-authenticated writes with an
+# X-CSRFToken header, so its origin must pass Django's CSRF origin check too.
+CSRF_TRUSTED_ORIGINS += [o for o in CORS_ALLOWED_ORIGINS if o not in CSRF_TRUSTED_ORIGINS]
+CSRF_COOKIE_SAMESITE = COOKIE_SAMESITE

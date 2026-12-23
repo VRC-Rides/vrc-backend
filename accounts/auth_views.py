@@ -1,7 +1,8 @@
 from django.conf import settings
 from django.contrib.auth import authenticate
 from django.contrib.auth import get_user_model
-from django.views.decorators.csrf import csrf_exempt
+from django.middleware.csrf import get_token
+from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -175,6 +176,18 @@ class AuthLogoutView(APIView):
         response = Response({"ok": True}, status=status.HTTP_200_OK)
         _clear_auth_cookies(response)
         return response
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class AuthCsrfView(APIView):
+    """CSRF token for cookie-authenticated writes. The web app keeps it in memory and
+    sends it as X-CSRFToken (it cannot read the API's cookie across origins)."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request):
+        return Response({"csrfToken": get_token(request)})
 
 
 class AuthMeView(APIView):

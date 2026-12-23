@@ -84,6 +84,7 @@ class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
             "stripe_charges_enabled",
             "stripe_payouts_enabled",
             "stripe_details_submitted",
+            "stripe_transfers_active",
             "stripe_account_country",
             "last_payout_failure",
             "preferred_currency",
@@ -97,6 +98,7 @@ class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
             "stripe_charges_enabled",
             "stripe_payouts_enabled",
             "stripe_details_submitted",
+            "stripe_transfers_active",
             "updated_at",
         ]
 
@@ -123,8 +125,12 @@ class RefundRecordSerializer(serializers.ModelSerializer):
 
 class DisputeSerializer(serializers.ModelSerializer):
     booking_id = serializers.IntegerField(source='payment.booking_id', read_only=True)
+    owner_payout_sent = serializers.SerializerMethodField()
 
     class Meta:
         model = Dispute
         fields = '__all__'
         read_only_fields = [f.name for f in Dispute._meta.fields]
+
+    def get_owner_payout_sent(self, obj) -> bool:
+        return bool(obj.payment.payout_reference)

@@ -105,6 +105,9 @@ class Refund(models.Model):
     reversal_id = models.CharField(max_length=120, blank=True)
     created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     last_error = models.TextField(blank=True)
+    # Automatic refunds that fail at Stripe are retried with the same idempotency key.
+    attempts = models.PositiveIntegerField(default=0)
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
@@ -118,6 +121,12 @@ class Dispute(models.Model):
     currency = models.CharField(max_length=3, blank=True)
     reason = models.CharField(max_length=60, blank=True)
     status = models.CharField(max_length=40, blank=True)
+    # Set when an admin reverses the owner's transfer after a lost dispute (never automatic).
+    owner_reversal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    owner_reversal_id = models.CharField(max_length=120, blank=True)
+    owner_reversed_at = models.DateTimeField(null=True, blank=True)
+    owner_reversed_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
+                                          related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -139,6 +148,8 @@ class OrganizationPaymentSettings(models.Model):
     stripe_charges_enabled = models.BooleanField(default=False)
     stripe_payouts_enabled = models.BooleanField(default=False)
     stripe_details_submitted = models.BooleanField(default=False)
+    # capabilities.transfers == 'active' on the connected account (needed to receive transfers).
+    stripe_transfers_active = models.BooleanField(default=False)
     last_payout_failure = models.TextField(blank=True)
     razorpay_account_id = models.CharField(max_length=120, blank=True)
     preferred_currency = models.CharField(max_length=3, default='USD')
@@ -149,7 +160,8 @@ class OrganizationPaymentSettings(models.Model):
 
     @property
     def payouts_ready(self) -> bool:
-        return bool(self.stripe_account_id and self.stripe_payouts_enabled and self.stripe_details_submitted)
+        return bool(self.stripe_account_id and self.stripe_payouts_enabled and self.stripe_details_submitted
+                    and self.stripe_transfers_active)
 
 
 class Deposit(models.Model):

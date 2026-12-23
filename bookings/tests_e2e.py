@@ -108,6 +108,7 @@ class E2EBase(StripeMixin, APITestCase):
         account_id = OrganizationPaymentSettings.objects.get(organization=org).stripe_account_id
         self.webhook({'id': f'evt_acct_{org.id}', 'type': 'account.updated', 'data': {'object': {
             'id': account_id, 'charges_enabled': True, 'payouts_enabled': True, 'details_submitted': True,
+            'capabilities': {'transfers': 'active'},
         }}})
         return org
 

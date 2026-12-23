@@ -95,11 +95,14 @@ def apply_stripe_account_update(*, account: dict) -> Optional[OrganizationPaymen
     settings_obj.stripe_charges_enabled = bool(account.get("charges_enabled"))
     settings_obj.stripe_payouts_enabled = bool(account.get("payouts_enabled"))
     settings_obj.stripe_details_submitted = bool(account.get("details_submitted"))
+    # Owners only receive transfers, so the transfers capability must be active.
+    settings_obj.stripe_transfers_active = (account.get("capabilities") or {}).get("transfers") == "active"
     settings_obj.save(
         update_fields=[
             "stripe_charges_enabled",
             "stripe_payouts_enabled",
             "stripe_details_submitted",
+            "stripe_transfers_active",
             "updated_at",
         ],
     )
