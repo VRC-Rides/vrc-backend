@@ -7,43 +7,30 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
+import shutil
+import tempfile
+
+from django.test import override_settings
+
 from accounts.models import User
 from assets.models import Package, Vehicle, VehicleImage
+from vrcrides.testing import make_car, make_org, make_user
 from bookings.models import Booking
 from organizations.models import Organization, OrganizationMember
 
 
 class VehiclePublicBrowseTests(APITestCase):
+    # Fixture change: cars must pass the listing gate (approved owner, payouts,
+    # daily rate, photo) to appear publicly.
     def setUp(self):
         self.admin = User.objects.create_superuser(
             email="vehicle-admin@test.com",
             password="Pass@123",
         )
-        self.organization = Organization.objects.create(
-            name="SEO Fleet Org",
-            owner=self.admin,
-            is_verified=True,
-        )
-        self.vehicle_ny = Vehicle.objects.create(
-            name="NY Skyline Ride",
-            organization=self.organization,
-            category="SUV",
-            city="New York",
-            state="NY",
-            registration_number="NY-SEO-001",
-            capacity=4,
-            is_active=True,
-        )
-        self.vehicle_other = Vehicle.objects.create(
-            name="Austin Ride",
-            organization=self.organization,
-            category="SUV",
-            city="Austin",
-            state="TX",
-            registration_number="TX-SEO-002",
-            capacity=4,
-            is_active=True,
-        )
+        self.owner = make_user()
+        self.organization = make_org(self.owner)
+        self.vehicle_ny = make_car(self.organization, city="New York", state="NY")
+        self.vehicle_other = make_car(self.organization, city="Austin", state="TX")
         self.package = Package.objects.create(
             name="Sunset Tour",
             description="Test package",
@@ -115,44 +102,20 @@ class VehiclePublicBrowseTests(APITestCase):
 
 
 class VehicleImageUploadTests(APITestCase):
-    """Regression coverage for the MIME/size/count validation added to
-    VehicleViewSet.add_image during the go-live hardening sprint."""
+    """Regression coverage for the MIME/size/count validation on add_image."""
 
     def setUp(self):
-        self.host = User.objects.create_user(
-            email="img-host@test.com",
-            password="Pass@123",
-            role=User.Role.HOST_STAFF,
-            country=User.Country.US,
-        )
-        self.organization = Organization.objects.create(
-            name="Image Test Org",
-            owner=self.host,
-            is_verified=True,
-        )
-        OrganizationMember.objects.create(
-            user=self.host,
-            organization=self.organization,
-            role=OrganizationMember.Role.OWNER,
-        )
-        self.vehicle = Vehicle.objects.create(
-            name="Image Test Car",
-            organization=self.organization,
-            category="vintage",
-            city="Austin",
-            state="TX",
-            registration_number="IMG-TEST-1",
-            capacity=4,
-            is_active=True,
-        )
+        self.host = make_user("img-host@test.com", password="Pass@123")
+        self.organization = make_org(self.host)
+        self.vehicle = make_car(self.organization, photo=False)
+        self._media = tempfile.mkdtemp()
+        self._override = override_settings(MEDIA_ROOT=self._media)
+        self._override.enable()
+        self.addCleanup(self._override.disable)
+        self.addCleanup(shutil.rmtree, self._media, ignore_errors=True)
 
     def _auth_as_host(self):
-        token_url = reverse("token_obtain_pair")
-        response = self.client.post(
-            token_url, {"email": self.host.email, "password": "Pass@123"}, format="json",
-        )
-        self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {response.data['access']}")
+        self.client.force_authenticate(self.host)
 
     def _png_bytes(self, size_bytes: int = 100) -> bytes:
         # Minimal valid 1x1 PNG header + pad to requested size.

@@ -4,24 +4,32 @@ from .models import User
 
 
 class RegisterSerializer(serializers.Serializer):
+    """One signup for everyone: the same account can rent, buy and list cars.
+
+    `role` is accepted for older clients but ignored (no customer/host split).
+    """
+
     email = serializers.EmailField(required=True, max_length=254)
     password = serializers.CharField(required=True, write_only=True, min_length=8, max_length=128)
-    role = serializers.ChoiceField(required=True, choices=[User.Role.CUSTOMER, User.Role.HOST_STAFF])
-    country = serializers.ChoiceField(required=True, choices=[User.Country.US, User.Country.IN])
+    country = serializers.ChoiceField(required=True, choices=[User.Country.US, User.Country.CA])
     first_name = serializers.CharField(required=False, allow_blank=True, max_length=120)
     last_name = serializers.CharField(required=False, allow_blank=True, max_length=120)
-    organization_name = serializers.CharField(required=False, allow_blank=True, max_length=200)
+    phone_number = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    role = serializers.CharField(required=False, allow_blank=True, write_only=True)
+    accept_terms = serializers.BooleanField(required=False, default=True)
 
     def validate_email(self, value):
         if User.objects.filter(email__iexact=value).exists():
             raise serializers.ValidationError("A user with this email already exists.")
+        return value.lower()
+
+    def validate_password(self, value):
+        from django.contrib.auth.password_validation import validate_password
+
+        validate_password(value)
         return value
 
-    def validate(self, attrs):
-        role = attrs.get("role")
-        org_name = (attrs.get("organization_name") or "").strip()
-        if role == User.Role.HOST_STAFF and org_name:
-            attrs["organization_name"] = org_name
-        else:
-            attrs["organization_name"] = ""
-        return attrs
+    def validate_accept_terms(self, value):
+        if value is False:
+            raise serializers.ValidationError("You must accept the terms to create an account.")
+        return value

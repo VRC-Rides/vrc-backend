@@ -30,22 +30,28 @@ class CustomUserManager(BaseUserManager):
 
 class User(AbstractBaseUser, PermissionsMixin):
     class Role(models.TextChoices):
+        # One account can rent, buy and list. Only "admin" grants extra powers.
         ADMIN = "admin", "Admin"
-        CUSTOMER = "customer", "Customer"
-        HOST_STAFF = "host_staff", "Host Staff"
+        MEMBER = "member", "Member"
+        # Legacy values: kept so old rows/tokens still load; migrated to "member".
+        CUSTOMER = "customer", "Customer (legacy)"
+        HOST_STAFF = "host_staff", "Host Staff (legacy)"
 
     class Country(models.TextChoices):
         US = "US", "United States"
-        IN = "IN", "India"
+        CA = "CA", "Canada"
+        # Legacy: India is no longer offered at signup; value kept so old rows load.
+        IN = "IN", "India (legacy)"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     email = models.EmailField(unique=True)
     first_name = models.CharField(max_length=120, blank=True)
     last_name = models.CharField(max_length=120, blank=True)
     country = models.CharField(max_length=2, choices=Country.choices, default=Country.US)
-    role = models.CharField(max_length=20, choices=Role.choices, default=Role.CUSTOMER)
+    role = models.CharField(max_length=20, choices=Role.choices, default=Role.MEMBER)
     phone_number = models.CharField(max_length=20, blank=True)
     is_kyc_verified = models.BooleanField(default=False)
+    stripe_customer_id = models.CharField(max_length=120, blank=True)
 
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
@@ -59,3 +65,12 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+    @property
+    def is_platform_admin(self) -> bool:
+        return bool(self.is_superuser or self.role == self.Role.ADMIN)
+
+    @property
+    def display_name(self) -> str:
+        full = f"{self.first_name} {self.last_name[:1]}".strip()
+        return full or "VRC member"

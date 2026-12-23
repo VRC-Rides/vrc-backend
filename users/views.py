@@ -1,86 +1,145 @@
+from django.db import transaction
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
-from rest_framework.viewsets import ModelViewSet
+from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.viewsets import GenericViewSet
 
-from accounts.models import User
 from organizations.models import Organization
-from vrcrides.permissions import IsAdminOnly
-from .models import KYCProfile
-from .serializers import KYCProfileSerializer
+from vrcrides.access import is_admin
+from vrcrides.storage import private_file_response
+
+from .models import DriverLicense, KYCProfile, ReviewStatus
+from .serializers import DriverLicenseSerializer, KYCProfileSerializer, ReviewDecisionSerializer
 
 
-class KYCProfileViewSet(ModelViewSet):
-    """
-    Admin: full CRUD over every KYC profile.
-    Authenticated non-admin: may submit + read their own profile only (POST /api/kyc/, GET /api/kyc/me/).
-    """
-    queryset = KYCProfile.objects.select_related('user').all().order_by('-id')
-    serializer_class = KYCProfileSerializer
+class _ReviewableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, GenericViewSet):
+    """Shared flow: submit (multipart), read own, resubmit after rejection,
+    admin approve/deny with a reason, private document download."""
 
-    def get_permissions(self):
-        # Submission and reading own profile are open to any authenticated user;
-        # everything else (list across users, approve/deny) is admin-only.
-        if self.action in {'create', 'me'}:
-            return [IsAuthenticated()]
-        return [IsAdminOnly()]
+    permission_classes = [IsAuthenticated]
+    parser_classes = [MultiPartParser, FormParser, JSONParser]
+    model = None
+    kind_label = ''
+    file_fields: tuple = ()
+    throttle_scope = 'uploads'
+
+    def get_throttles(self):
+        if self.action in {'create', 'resubmit'}:
+            return [ScopedRateThrottle()]
+        return []
 
     def get_queryset(self):
+        queryset = self.model.objects.select_related('user').order_by('-id')
         user = self.request.user
-        if not user.is_authenticated:
-            return KYCProfile.objects.none()
-        if user.is_superuser or user.role == User.Role.ADMIN:
-            return self.queryset
-        return self.queryset.filter(user=user)
+        if is_admin(user):
+            status_filter = self.request.query_params.get('status')
+            return queryset.filter(status=status_filter) if status_filter else queryset
+        return queryset.filter(user=user)
 
     def perform_create(self, serializer):
         user = self.request.user
-        if KYCProfile.objects.filter(user=user).exists():
-            raise ValidationError('A KYC profile already exists for this user.')
-        # Force user=request.user and status=PENDING; never let the client decide either.
-        serializer.save(user=user, status=KYCProfile.Status.PENDING)
+        if self.model.objects.filter(user=user).exists():
+            raise ValidationError(f'You already submitted your {self.kind_label}. Use resubmit if it was rejected.')
+        instance = serializer.save(user=user, status=ReviewStatus.PENDING)
+        self._notify(instance, 'verification_submitted')
 
-    @action(detail=False, methods=['get'], permission_classes=[IsAuthenticated])
+    @action(detail=False, methods=['get'])
     def me(self, request):
-        """Convenience: a host fetches their own KYC profile without needing the id."""
-        profile = KYCProfile.objects.filter(user=request.user).first()
-        if not profile:
-            return Response({'detail': 'No KYC profile submitted yet.'}, status=status.HTTP_404_NOT_FOUND)
-        return Response(KYCProfileSerializer(profile).data)
+        instance = self.model.objects.filter(user=request.user).first()
+        if not instance:
+            return Response({'detail': f'No {self.kind_label} submitted yet.'}, status=status.HTTP_404_NOT_FOUND)
+        return Response(self.get_serializer(instance).data)
+
+    @action(detail=False, methods=['post'])
+    def resubmit(self, request):
+        instance = self.model.objects.filter(user=request.user).first()
+        if instance is None:
+            raise ValidationError(f'Submit your {self.kind_label} first.')
+        if instance.status != ReviewStatus.REJECTED:
+            raise ValidationError('You can resubmit only after a rejection.')
+        serializer = self.get_serializer(instance, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        for field in self.file_fields:
+            if field in serializer.validated_data and getattr(instance, field):
+                getattr(instance, field).delete(save=False)
+        instance = serializer.save(status=ReviewStatus.PENDING, rejection_reason='', reviewed_at=None,
+                                   reviewed_by=None, resubmitted_at=timezone.now(),
+                                   submission_count=instance.submission_count + 1)
+        self._notify(instance, 'verification_submitted')
+        return Response(self.get_serializer(instance).data)
+
+    def _decide(self, request, pk, approve: bool):
+        if not is_admin(request.user):
+            raise PermissionDenied()
+        decision = ReviewDecisionSerializer(data=request.data)
+        decision.is_valid(raise_exception=True)
+        reason = decision.validated_data.get('reason', '')
+        if not approve and not reason.strip():
+            raise ValidationError({'reason': 'Give the member a reason so they can fix and resubmit.'})
+        with transaction.atomic():
+            instance = self.model.objects.select_for_update().get(pk=pk)
+            if instance.status != ReviewStatus.PENDING:
+                return Response({'detail': f'Already {instance.get_status_display()}.'},
+                                status=status.HTTP_400_BAD_REQUEST)
+            instance.status = ReviewStatus.APPROVED if approve else ReviewStatus.REJECTED
+            instance.rejection_reason = '' if approve else reason
+            instance.reviewed_at = timezone.now()
+            instance.reviewed_by = request.user
+            instance.save()
+            self.after_decision(instance, approve)
+        self._notify(instance, 'verification_approved' if approve else 'verification_rejected', reason=reason)
+        return Response(self.get_serializer(instance).data)
+
+    def after_decision(self, instance, approve: bool):
+        pass
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
-        profile = self.get_object()
-        if profile.status != KYCProfile.Status.PENDING:
-            return Response(
-                {'detail': f'KYC is already {profile.get_status_display()}.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        profile.status = KYCProfile.Status.APPROVED
-        profile.reviewed_at = timezone.now()
-        profile.save(update_fields=['status', 'reviewed_at'])
-        user = profile.user
-        user.is_kyc_verified = True
-        user.save(update_fields=['is_kyc_verified'])
-        Organization.objects.filter(owner=user).update(is_verified=True)
-        from notifications.services import notify
-        notify(user=user, event='kyc_approved', context={})
-        return Response(KYCProfileSerializer(profile).data, status=status.HTTP_200_OK)
+        return self._decide(request, pk, True)
 
     @action(detail=True, methods=['post'])
     def deny(self, request, pk=None):
-        profile = self.get_object()
-        if profile.status != KYCProfile.Status.PENDING:
-            return Response(
-                {'detail': f'KYC is already {profile.get_status_display()}.'},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        profile.status = KYCProfile.Status.REJECTED
-        profile.reviewed_at = timezone.now()
-        profile.save(update_fields=['status', 'reviewed_at'])
+        return self._decide(request, pk, False)
+
+    @action(detail=True, methods=['get'], url_path='document/(?P<field>[a-z_]+)')
+    def document(self, request, pk=None, field=None):
+        instance = self.get_object()  # queryset already limits non-admins to their own
+        if field not in self.file_fields:
+            raise ValidationError('Unknown document.')
+        return private_file_response(getattr(instance, field))
+
+    def _notify(self, instance, event, **extra):
         from notifications.services import notify
-        notify(user=profile.user, event='kyc_denied', context={})
-        return Response(KYCProfileSerializer(profile).data, status=status.HTTP_200_OK)
+
+        notify(user=instance.user, event=event, context={'kind': self.kind_label, **extra})
+
+
+class KYCProfileViewSet(_ReviewableViewSet):
+    """Owner verification (ID + proof of ownership)."""
+
+    model = KYCProfile
+    queryset = KYCProfile.objects.none()
+    serializer_class = KYCProfileSerializer
+    kind_label = 'owner verification'
+    file_fields = ('id_document', 'ownership_document')
+
+    def after_decision(self, instance, approve: bool):
+        user = instance.user
+        user.is_kyc_verified = approve
+        user.save(update_fields=['is_kyc_verified'])
+        Organization.objects.filter(owner=user).update(is_verified=approve)
+
+
+class DriverLicenseViewSet(_ReviewableViewSet):
+    """Renter driving licence (needed for self-drive cars)."""
+
+    model = DriverLicense
+    queryset = DriverLicense.objects.none()
+    serializer_class = DriverLicenseSerializer
+    kind_label = 'driving licence'
+    file_fields = ('front_image', 'back_image')

@@ -208,3 +208,7 @@ __marimo__/
 
 # Redis RDB snapshots
 dump.rdb
+
+# Private uploads (identity/ownership/insurance docs) - never commit
+private_media/
+media/

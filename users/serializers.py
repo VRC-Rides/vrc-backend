@@ -1,12 +1,113 @@
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import serializers
 
-from .models import KYCProfile
+from vrcrides.geo import normalize_region
+from vrcrides.storage import validate_private_upload
+
+from .models import DriverLicense, KYCProfile
+
+
+def _check_file(file, **kwargs):
+    try:
+        validate_private_upload(file, **kwargs)
+    except DjangoValidationError as exc:
+        raise serializers.ValidationError(exc.messages[0]) from exc
+    return file
+
+
+def _mask(value: str) -> str:
+    value = value or ''
+    return ('•' * max(0, len(value) - 4)) + value[-4:]
 
 
 class KYCProfileSerializer(serializers.ModelSerializer):
+    """Owner verification. Files are write-only; downloads go through the private endpoint."""
+
     user_email = serializers.EmailField(source='user.email', read_only=True)
+    document_number = serializers.CharField(write_only=True, max_length=100)
+    document_number_masked = serializers.SerializerMethodField()
+    id_document = serializers.FileField(write_only=True, required=False)
+    ownership_document = serializers.FileField(write_only=True, required=False)
+    has_id_document = serializers.SerializerMethodField()
+    has_ownership_document = serializers.SerializerMethodField()
 
     class Meta:
         model = KYCProfile
-        fields = ['id', 'user', 'user_email', 'document_type', 'document_number', 'status', 'submitted_at', 'reviewed_at']
-        read_only_fields = ['id', 'user', 'submitted_at', 'reviewed_at', 'status', 'user_email']
+        fields = [
+            'id', 'user', 'user_email', 'legal_name', 'document_type', 'document_number', 'document_number_masked',
+            'id_document', 'ownership_document', 'has_id_document', 'has_ownership_document', 'status',
+            'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
+        ]
+        read_only_fields = [
+            'id', 'user', 'user_email', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
+            'resubmitted_at', 'reviewed_at',
+        ]
+
+    def get_document_number_masked(self, obj):
+        return _mask(obj.document_number)
+
+    def get_has_id_document(self, obj):
+        return bool(obj.id_document)
+
+    def get_has_ownership_document(self, obj):
+        return bool(obj.ownership_document)
+
+    def validate_id_document(self, value):
+        return _check_file(value)
+
+    def validate_ownership_document(self, value):
+        return _check_file(value)
+
+
+class DriverLicenseSerializer(serializers.ModelSerializer):
+    user_email = serializers.EmailField(source='user.email', read_only=True)
+    license_number = serializers.CharField(write_only=True, max_length=40)
+    license_number_masked = serializers.CharField(source='masked_number', read_only=True)
+    front_image = serializers.FileField(write_only=True, required=False)
+    back_image = serializers.FileField(write_only=True, required=False)
+    has_front_image = serializers.SerializerMethodField()
+
+    class Meta:
+        model = DriverLicense
+        fields = [
+            'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
+            'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
+            'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
+        ]
+        read_only_fields = [
+            'id', 'user', 'user_email', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
+            'resubmitted_at', 'reviewed_at',
+        ]
+
+    def get_has_front_image(self, obj):
+        return bool(obj.front_image)
+
+    def validate_front_image(self, value):
+        return _check_file(value)
+
+    def validate_back_image(self, value):
+        return _check_file(value)
+
+    def validate(self, attrs):
+        country = attrs.get('issuing_country', getattr(self.instance, 'issuing_country', '')).upper()
+        if country not in ('US', 'CA'):
+            raise serializers.ValidationError({'issuing_country': 'Licences from the US or Canada only.'})
+        attrs['issuing_country'] = country
+        region = attrs.get('issuing_region', getattr(self.instance, 'issuing_region', ''))
+        code = normalize_region(country, region)
+        if not code:
+            raise serializers.ValidationError({'issuing_region': 'Unknown issuing state or province.'})
+        attrs['issuing_region'] = code
+        dob = attrs.get('date_of_birth', getattr(self.instance, 'date_of_birth', None))
+        today = timezone.now().date()
+        if dob and (dob >= today or today.year - dob.year > 120):
+            raise serializers.ValidationError({'date_of_birth': 'Enter a valid date of birth.'})
+        expiry = attrs.get('expiry_date', getattr(self.instance, 'expiry_date', None))
+        if expiry and expiry < today:
+            raise serializers.ValidationError({'expiry_date': 'This licence has expired.'})
+        return attrs
+
+
+class ReviewDecisionSerializer(serializers.Serializer):
+    reason = serializers.CharField(required=False, allow_blank=True, max_length=2000)

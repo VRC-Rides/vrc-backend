@@ -1,0 +1,40 @@
+"""
+API server for browser end-to-end tests (Playwright): the normal app, with Stripe
+replaced by the in-memory FakeStripe from vrcrides.testing. Every PaymentIntent
+reports "succeeded" when checked, as if the test card was accepted.
+
+Dev/QA only: refuses unless DEBUG=True and E2E_FAKE_STRIPE=1. No Stripe call
+leaves the process, so no keys are needed.
+"""
+
+import os
+from unittest.mock import patch
+
+from django.conf import settings
+from django.core.management import call_command
+from django.core.management.base import BaseCommand, CommandError
+
+
+class Command(BaseCommand):
+    help = 'Run the API with a fake Stripe gateway for browser end-to-end tests (dev only).'
+
+    def add_arguments(self, parser):
+        parser.add_argument('addrport', nargs='?', default='0.0.0.0:8000')
+
+    def handle(self, *args, **options):
+        if not settings.DEBUG or os.getenv('E2E_FAKE_STRIPE') != '1':
+            raise CommandError('e2e_server runs only with DEBUG=True and E2E_FAKE_STRIPE=1.')
+        from vrcrides.testing import FakeStripe
+
+        class AcceptingStripe(FakeStripe):
+            def retrieve_intent(self, intent_id):
+                intent = super().retrieve_intent(intent_id)
+                if intent.get('status') == 'requires_payment_method':
+                    intent['status'] = 'succeeded'
+                    self.set_status(intent_id, 'succeeded')
+                return intent
+
+        fake = AcceptingStripe()
+        with patch('payments.services._get_gateway_adapter', return_value=fake):
+            self.stdout.write(self.style.WARNING('E2E server: Stripe is FAKE (no real charges).'))
+            call_command('runserver', options['addrport'], use_reloader=False)

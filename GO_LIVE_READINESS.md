@@ -1,75 +1,62 @@
-# Go Live Readiness Checklist
+# VRC Rides: go-live readiness
 
-This document tracks what is implemented and what to verify before going live.
+Status of marketplace v1 (`feat/marketplace-v1` in vrc-backend, vrc-web and vrc-mobile) and what must happen
+before real customers and real money. Everything below "Tested" was run; nothing here was tested with live keys.
 
-## Admin
+## Tested (all with Stripe mocked)
+- Backend: full Django suite on Postgres 16, `makemigrations --check`, and end-to-end API journeys
+  (`bookings/tests_e2e.py`): list a 1977 car, approve the owner, rent, pay, complete, pay out 24h later;
+  every cancellation policy window; the same account as owner and renter; a Canadian car priced and paid
+  out in CAD; sell a car with an offer, a counter-offer and acceptance.
+- Migrations: applied from `main` onto a database with existing rows.
+- Web: typecheck, lint, production build; Playwright (desktop 1280x800 and phone 390x844) against the real
+  API with seeded demo data and a fake Stripe: rent and pay, make an offer, admin queues, page screenshots.
+- Mobile: typecheck, lint, `expo install --check`, Android and iOS bundle export. Not run on a device.
 
-- [x] **Login** – Admin can sign in via `/api/auth/login/` (cookie-based).
-- [x] **View host profiles (KYC)** – Admin can list all KYC profiles at `/api/kyc/` and in the UI at **Admin → Host approval (KYC)**.
-- [x] **Approve / deny hosts** – Backend: `POST /api/kyc/{id}/approve/` and `POST /api/kyc/{id}/deny/`. Frontend: Admin KYC page with Approve/Deny buttons. Approving sets `user.is_kyc_verified` and `Organization.is_verified` for that user’s orgs.
+## Must do before launch
+1. **Stripe Connect, US and Canada.** Enable Connect (Express) in the live account, set the branding, and
+   register two webhook destinations, both pointing at `/api/webhooks/stripe/`: one for platform events
+   (`STRIPE_WEBHOOK_SECRET`) and one for connected-account events (`STRIPE_CONNECT_WEBHOOK_SECRET`).
+   The platform destination must include `charge.updated` (it delivers the settlement currency used for
+   payouts). Every owner account is created with the **full** service agreement, which is what US-Canada
+   cross-border payouts need; the `recipient` agreement does not apply here. No change needed.
+2. **Live-key test.** In Stripe test mode, then with a small live charge: onboard a US and a Canadian owner,
+   book, pay with 3-D Secure, cancel under each policy, refund from the admin screen, and confirm the 24h
+   payout and the transfer currency.
+3. **Insurance.** Commercial cover for peer-to-peer rentals of collector cars in each state and province
+   served. The app records the owner's policy and the renter's proof; it does not provide cover.
+4. **Tax.** `TAX_RATES_JSON` ships empty. A tax adviser must set the rates per state and province (rental
+   taxes, GST/HST/PST) and confirm who remits them. Consider Stripe Tax.
+5. **Legal review.** Terms, privacy policy, cancellation policy text, rental agreement and the sale-listing
+   disclaimer are drafts (flagged NEEDS LEGAL REVIEW in the PRs). Car sales are lead-gen only: no payment
+   or escrow passes through VRC Rides; the wording must say so.
+6. **Private storage.** Licences, insurance and KYC files are stored under `PRIVATE_MEDIA_ROOT` and served
+   only to authorised users. Put that on an encrypted volume or a private bucket with backups and a
+   retention rule.
+7. **Error reporting.** Sentry was removed from web (no Next 16 SDK at the time) and mobile (`sentry-expo`
+   is deprecated). Add `@sentry/nextjs` once it supports Next 16 and `@sentry/react-native` for mobile.
+8. **Home page photo.** The hero now uses a placeholder illustration; the old Unsplash link was dead.
+   Add a licensed photo.
+9. **Admin alerts and email.** Set `ADMIN_ALERT_EMAILS`, the email provider and the sender domain (SPF/DKIM).
 
-## Host
+## Production environment (carried over from the earlier checklist)
+- Production `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `COOKIE_SECURE=True`, HTTPS-only
+  `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS`; `RAZORPAY_ENABLED=false`. See `.env.example`.
+- Point the load balancer at `GET /health/live/` (liveness) and `GET /health/ready/` (readiness + DB).
+- Celery workers and beat running against Redis (`CELERY_TASK_ALWAYS_EAGER` off): payouts, request and
+  payment expiry, deposit holds and trip completion all run as scheduled jobs.
+- Public media on object storage; rate limiting or a WAF in front; database backups and monitoring.
+- Full architect checklist: [docs/architecture/go-live-production.md](docs/architecture/go-live-production.md).
 
-- [x] **Sign up** – Host can register via `/api/auth/register/` with `role: host_staff` and optional `organization_name` (creates org).
-- [x] **Sign in** – Same login as above; dashboard is role-gated.
-- [x] **Add car details** – Host can create vehicles at **Host → My vehicles → Add vehicle** (organization, name, category, city, state, registration number, capacity, active).
-- [x] **View listing** – **My vehicles** lists only vehicles belonging to the host’s organizations.
-- [x] **Edit / update / delete** – Edit at `/host/vehicles/[id]/edit`; delete from the list (with confirmation). Backend: `PATCH /api/vehicles/{id}/`, `DELETE /api/vehicles/{id}/`.
-- [x] **Vehicle images** – Implemented. `VehicleImage` model (vehicle FK, file upload, position). `GET /api/vehicles/` includes `images` (id, url, position). Host: `POST /api/vehicles/{id}/add_image/` (multipart), `POST /api/vehicles/{id}/images/{image_id}/remove/`. Frontend: host edit page has Images section; vehicle cards and detail show first image or placeholder.
-
-## Customer / User
-
-- [x] **Search and view cars** – Public vehicle list with optional city and date filters.
-- [x] **Sign up / sign in** – Register and login; booking flow can require auth (confirm step creates booking, then payment).
-- [x] **Booking flow** – Request → Confirm (creates booking) → Payment.
-- [x] **Payment** – Payment page with **Pay now** calls `POST /api/payments/` with `booking_id` and `Idempotency-Key`; on success redirects to customer booking detail. Backend charges via Stripe/Razorpay (server-side PaymentIntent with `confirm=True`; ensure gateway keys and webhooks are set).
-- [x] **Rental / insurance / compliance** – Backend has insurance and compliance models; frontend has no dedicated rental/insurance/compliance UI yet. Add as needed.
-- [x] **Booking confirmation** – After payment, user is redirected to `/customer/bookings/{id}`.
-- [x] **Unavailable dates → suggest alternatives** – Implemented. GET /api/vehicles/{id}/available_slots/. Frontend: Suggested periods on booking request.
-- [x] **Past / future bookings** – Customer dashboard and bookings list show bookings; filter by status as needed.
-- [x] **Transactions** – Payments are visible in booking context and via `GET /api/payments/` for the customer. Dedicated page at /customer/transactions.
-- [x] **Payment options** – Backend supports Stripe and Razorpay; frontend uses single “Pay now” that triggers backend charge.
-
-## Role gating and auth
-
-- [x] **Dashboard by role** – Dashboard layout shows only the relevant nav (Customer, Host + My vehicles, Admin + Host approval) and redirects if the path doesn’t match the user’s role (e.g. customer on `/admin` → `/customer`).
-- [x] **Protected routes** – Middleware redirects unauthenticated users from `/customer`, `/host`, `/admin` to login.
-
-## Backend APIs added / updated
-
-- `GET /api/organizations/` – List organizations (admin: all; host_staff: only orgs they belong to). Used for host vehicle create/edit.
-- `POST /api/kyc/{id}/approve/` – Approve KYC; sets user and org verified.
-- `POST /api/kyc/{id}/deny/` – Deny KYC (rejected status).
-- KYC serializer includes `user_email` for admin list.
-
-## Frontend routes
-
-- `/admin/kyc` – Admin host approval (KYC) page.
-- `/host/vehicles` – Host vehicle list.
-- `/host/vehicles/new` – Create vehicle.
-- `/host/vehicles/[id]/edit` – Edit vehicle.
-- `/booking/payment?bookingId=...` – Payment step with **Pay now** (creates payment via API).
-- `/customer/transactions` – My transactions (payment history).
-
-## Before go-live
-
-1. **Environment** – Set production `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, DB, Redis, Stripe/Razorpay keys and webhook secrets, `COOKIE_SECURE=True`, `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` (HTTPS frontend origins). See `.env.example` for TLS/HSTS toggles.
-2. **Health checks** – Point load balancers or orchestrators at `GET /health/live/` (liveness) and `GET /health/ready/` (readiness + DB).
-3. **Stripe / Razorpay** – Ensure live (or test) keys and webhooks point to this backend; test payment flow end-to-end.
-4. **KYC** – If hosts must submit KYC before listing, add host-side KYC submit flow and ensure admins use the KYC approval page.
-5. **Vehicle images** – Implemented; add upload size/MIME limits and production object storage before scale.
-6. Suggest available dates and My transactions – Implemented.
-7. **Architect review** – Full production checklist: [docs/architecture/go-live-production.md](docs/architecture/go-live-production.md).
-
-## Architect / production checklist (summary)
-
-| Area | Status |
-|------|--------|
-| Feature flows (admin / host / customer) | Covered above |
-| `DEBUG=False` + strong `SECRET_KEY` | Required; default key blocked at startup when `DEBUG=False` |
-| HTTPS cookies + CORS + CSRF trusted origins | Configure in prod |
-| Celery not eager + Redis | Required for reliable async work |
-| Media on object storage | Recommended for prod |
-| Rate limiting / WAF | Recommended |
-| Backups & monitoring | Ops responsibility |
-| Silent JWT refresh (web) | Implemented in frontend `api.ts` |
+## Known gaps (from the independent review; not blockers for a test launch)
+- A late payment on a cancelled booking is refunded automatically; if that Stripe refund call fails, it is
+  logged but not retried.
+- A payout retry after a partial refund reuses the same idempotency key with a different amount (Stripe
+  rejects it; an admin must retry by hand).
+- A failed refund reported by webhook does not roll back the booking's refund status.
+- A lost dispute does not reverse the owner's transfer automatically (admin action needed).
+- Deposit holds: re-authorising after 6 days can fail silently if the card was removed.
+- Cookie authentication relies on `SameSite=Lax`; there is no CSRF token on API writes.
+- Payout readiness checks `payouts_enabled` and `details_submitted` but not `capabilities.transfers`.
+- Playwright runs locally (`vrc-web/e2e/run-docker.sh`) but not in CI, because it needs the backend repo.
+- Mobile was not run on a physical device or simulator; longer forms open the web app.

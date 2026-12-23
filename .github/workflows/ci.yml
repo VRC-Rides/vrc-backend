@@ -59,6 +59,8 @@ jobs:
       RAZORPAY_KEY_SECRET: rzp_ci_secret
       RAZORPAY_ACCOUNT_NUMBER: 1234567890
       RAZORPAY_WEBHOOK_SECRET: rzp_whsec_ci
+      RAZORPAY_ENABLED: "False"
+      STRIPE_CONNECT_WEBHOOK_SECRET: whsec_connect_ci
 
     steps:
       - name: Checkout
@@ -128,6 +130,8 @@ jobs:
       RAZORPAY_KEY_SECRET: rzp_ci_secret
       RAZORPAY_ACCOUNT_NUMBER: 1234567890
       RAZORPAY_WEBHOOK_SECRET: rzp_whsec_ci
+      RAZORPAY_ENABLED: "False"
+      STRIPE_CONNECT_WEBHOOK_SECRET: whsec_connect_ci
 
     steps:
       - name: Checkout
@@ -148,8 +152,11 @@ jobs:
       - name: Run migrations
         run: python manage.py migrate
 
-      - name: Run payment tests
-        run: python manage.py test payments
+      - name: Migrations are complete
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Run all test suites (Postgres; Stripe is mocked)
+        run: python manage.py test --noinput
 
   coverage:
     runs-on: ubuntu-latest
@@ -197,6 +204,8 @@ jobs:
       RAZORPAY_KEY_SECRET: rzp_ci_secret
       RAZORPAY_ACCOUNT_NUMBER: 1234567890
       RAZORPAY_WEBHOOK_SECRET: rzp_whsec_ci
+      RAZORPAY_ENABLED: "False"
+      STRIPE_CONNECT_WEBHOOK_SECRET: whsec_connect_ci
 
     steps:
       - name: Checkout
@@ -254,7 +263,8 @@ jobs:
             python -m pip install -r requirements.txt
             python manage.py migrate
             coverage erase
-            coverage run --source=payments manage.py test payments
+            # Baseline for the delta comment only: a failing test on the base branch must not fail this PR.
+            coverage run --source=payments manage.py test payments || echo "::warning::base branch payments tests fail; baseline coverage is approximate"
             coverage json -o coverage-base.json
             BASE_COVERAGE=$(python - <<'PY'
           import json

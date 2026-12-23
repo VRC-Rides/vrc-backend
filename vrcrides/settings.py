@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.postgres',
     'rest_framework',
     'corsheaders',
     'django_filters',
@@ -65,6 +66,9 @@ INSTALLED_APPS = [
     'insurance',
     'notifications',
     'adminops',
+    'trips',
+    'marketplace',
+    'messaging',
 ]
 
 MIDDLEWARE = [
@@ -139,7 +143,7 @@ STORAGES = {
     },
 }
 MEDIA_URL = 'media/'
-MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'accounts.User'
 
@@ -164,6 +168,10 @@ REST_FRAMEWORK = {
         'auth_refresh': os.getenv('THROTTLE_AUTH_REFRESH', '60/min'),
         'payments_mutate': os.getenv('THROTTLE_PAYMENTS_MUTATE', '20/min'),
         'payments_read': os.getenv('THROTTLE_PAYMENTS_READ', '120/min'),
+        'messages': os.getenv('THROTTLE_MESSAGES', '20/min'),
+        'offers': os.getenv('THROTTLE_OFFERS', '20/hour'),
+        'reports': os.getenv('THROTTLE_REPORTS', '10/hour'),
+        'uploads': os.getenv('THROTTLE_UPLOADS', '60/hour'),
     },
 }
 
@@ -193,13 +201,64 @@ CELERY_RESULT_BACKEND = os.getenv('CELERY_RESULT_BACKEND', CELERY_BROKER_URL)
 CELERY_TASK_ALWAYS_EAGER = os.getenv('CELERY_TASK_ALWAYS_EAGER', 'True').strip().lower() in {'1', 'true', 'yes', 'on'}
 
 # Celery Beat schedule (periodic tasks). Requires a `celery beat` process in prod.
+def _seconds(name: str, default: str) -> float:
+    return float(os.getenv(name, default))
+
+
 CELERY_BEAT_SCHEDULE = {
-    'expire-abandoned-bookings': {
-        'task': 'bookings.tasks.expire_abandoned_bookings',
-        # Every 5 minutes. The task itself decides the cutoff age.
-        'schedule': float(os.getenv('BOOKING_EXPIRY_SWEEP_SECONDS', '300')),
+    # Booking lifecycle: expire requests (24h) and unpaid accepted bookings (60 min),
+    # start and complete trips, release payouts 24h after completion.
+    'expire-bookings': {
+        'task': 'bookings.tasks.expire_bookings',
+        'schedule': _seconds('BOOKING_EXPIRY_SWEEP_SECONDS', '120'),
+    },
+    'advance-trips': {
+        'task': 'bookings.tasks.advance_trips',
+        'schedule': _seconds('TRIP_ADVANCE_SWEEP_SECONDS', '300'),
+    },
+    'release-due-payouts': {
+        'task': 'payments.tasks.release_due_payouts',
+        'schedule': _seconds('PAYOUT_SWEEP_SECONDS', '600'),
+    },
+    'manage-deposits': {
+        'task': 'payments.tasks.manage_deposits',
+        'schedule': _seconds('DEPOSIT_SWEEP_SECONDS', '900'),
+    },
+    'expire-offers': {
+        'task': 'marketplace.tasks.expire_offers',
+        'schedule': _seconds('OFFER_SWEEP_SECONDS', '900'),
+    },
+    'saved-search-alerts': {
+        'task': 'marketplace.tasks.send_saved_search_alerts',
+        'schedule': _seconds('SAVED_SEARCH_SWEEP_SECONDS', '3600'),
     },
 }
+
+# ---------------------------------------------------------------------------
+# Marketplace business rules (all configurable; defaults are the v1 decisions)
+# ---------------------------------------------------------------------------
+def _flag(name: str, default: str) -> bool:
+    return os.getenv(name, default).strip().lower() in {'1', 'true', 'yes', 'on'}
+
+
+RAZORPAY_ENABLED = _flag('RAZORPAY_ENABLED', 'false')  # India is out of scope for v1
+BOOKINGS_REQUIRE_INSURANCE = _flag('BOOKINGS_REQUIRE_INSURANCE', 'true')
+BOOKING_REQUEST_EXPIRY_HOURS = int(os.getenv('BOOKING_REQUEST_EXPIRY_HOURS', '24'))
+BOOKING_PAYMENT_WINDOW_MINUTES = int(os.getenv('BOOKING_PAYMENT_WINDOW_MINUTES', '60'))
+PAYOUT_DELAY_HOURS = int(os.getenv('PAYOUT_DELAY_HOURS', '24'))
+DAMAGE_CLAIM_WINDOW_HOURS = int(os.getenv('DAMAGE_CLAIM_WINDOW_HOURS', '48'))
+DEPOSIT_AUTH_LEAD_HOURS = int(os.getenv('DEPOSIT_AUTH_LEAD_HOURS', '24'))
+# Card authorizations usually last ~7 days online; re-authorize before that.
+DEPOSIT_REAUTH_AFTER_HOURS = int(os.getenv('DEPOSIT_REAUTH_AFTER_HOURS', '144'))
+PICKUP_HOUR_LOCAL = int(os.getenv('PICKUP_HOUR_LOCAL', '10'))
+OFFER_EXPIRY_HOURS = int(os.getenv('OFFER_EXPIRY_HOURS', '72'))
+
+# Private documents (identity, ownership, insurance, sale paperwork, trip photos).
+# Stored outside MEDIA_ROOT so they are never served by the public media URL;
+# only the authenticated download endpoints return them.
+PRIVATE_MEDIA_ROOT = Path(os.getenv('PRIVATE_MEDIA_ROOT', str(BASE_DIR / 'private_media')))
+PRIVATE_UPLOAD_MAX_BYTES = int(os.getenv('PRIVATE_UPLOAD_MAX_BYTES', str(10 * 1024 * 1024)))
+ADMIN_ALERT_EMAILS = [e.strip() for e in os.getenv('ADMIN_ALERT_EMAILS', '').split(',') if e.strip()]
 
 # --- Email ---
 # Default to console backend (prints emails to stdout) so dev works with no SMTP.

@@ -55,7 +55,9 @@ class CookieAuthEndpointsTests(APITestCase):
         me = self.client.get("/api/auth/me/")
         self.assertEqual(me.status_code, status.HTTP_200_OK)
         self.assertEqual(me.data["email"], self.user.email)
-        self.assertEqual(me.data["role"], self.user.role)
+        # Changed: no customer/host roles; every non-admin account is a "member".
+        self.assertEqual(me.data["role"], "member")
+        self.assertTrue(me.data["is_owner"])
         self.assertEqual(me.data["country"], self.user.country)
         self.assertEqual(len(me.data["organizations"]), 1)
         self.assertEqual(me.data["organizations"][0]["organization_id"], self.organization.id)

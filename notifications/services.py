@@ -8,6 +8,8 @@ isolated — they never break the request that triggered them.
 
 import logging
 
+from django.db import transaction
+
 from .models import NotificationTask
 
 logger = logging.getLogger(__name__)
@@ -42,8 +44,38 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     # Import here to avoid a circular import at module load (tasks imports services).
     from .tasks import deliver_notification
 
-    try:
-        deliver_notification.delay(task.id)
-    except Exception:  # noqa: BLE001 - broker down etc.; task row remains QUEUED for retry/inspection
-        logger.exception("Failed to enqueue delivery for NotificationTask id=%s", task.id)
+    def _enqueue():
+        try:
+            deliver_notification.delay(task.id)
+        except Exception:  # noqa: BLE001 - broker down etc.; task row remains QUEUED for retry/inspection
+            logger.exception("Failed to enqueue delivery for NotificationTask id=%s", task.id)
+
+    # Send only after the surrounding transaction commits, so a rolled-back
+    # change never produces an email.
+    transaction.on_commit(_enqueue)
     return task
+
+
+def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> None:
+    """Email every admin (and ADMIN_ALERT_EMAILS) and keep an audit record."""
+    from django.conf import settings
+    from django.core.mail import send_mail
+
+    from accounts.models import User
+    from adminops.models import AuditLog
+
+    try:
+        AuditLog.objects.create(actor=None, action=f"alert: {subject}"[:200], metadata={"body": body, **(metadata or {})})
+    except Exception:  # noqa: BLE001
+        logger.exception("Failed to write admin alert audit log")
+    for admin in User.objects.filter(role=User.Role.ADMIN, is_active=True):
+        notify(user=admin, event="admin_alert", context={"subject": subject, "body": body})
+    extra = getattr(settings, "ADMIN_ALERT_EMAILS", [])
+    if extra:
+        def _send():
+            try:
+                send_mail(f"[VRC Rides alert] {subject}", body, settings.DEFAULT_FROM_EMAIL, extra, fail_silently=True)
+            except Exception:  # noqa: BLE001
+                logger.exception("Failed to send admin alert email")
+
+        transaction.on_commit(_send)

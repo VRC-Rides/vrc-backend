@@ -10,7 +10,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from organizations.models import Organization, OrganizationMember
+from organizations.models import OrganizationMember
 
 from .models import User
 from .register_serializer import RegisterSerializer
@@ -56,18 +56,26 @@ def _clear_auth_cookies(response: Response) -> None:
 
 
 def _user_response_payload(user):
+    """The signed-in user. No customer/host role: owner access comes from organizations."""
     memberships = OrganizationMember.objects.filter(user=user).values(
-        "organization_id", "organization__name", "role"
+        "organization_id", "organization__name", "organization__is_verified", "organization__country", "role"
     )
     return {
         "id": str(user.id),
         "email": user.email,
-        "role": user.role,
+        "first_name": user.first_name,
+        "last_name": user.last_name,
+        "phone_number": user.phone_number,
+        "role": "admin" if user.is_platform_admin else "member",
+        "is_admin": user.is_platform_admin,
         "country": user.country,
+        "is_owner": bool(memberships),
         "organizations": [
             {
                 "organization_id": m["organization_id"],
                 "organization_name": m["organization__name"],
+                "is_verified": m["organization__is_verified"],
+                "country": m["organization__country"],
                 "member_role": m["role"],
             }
             for m in memberships
@@ -91,18 +99,12 @@ class AuthRegisterView(APIView):
         user = get_user_model().objects.create_user(
             email=data["email"],
             password=data["password"],
-            role=data["role"],
+            role=User.Role.MEMBER,
             country=data["country"],
             first_name=(data.get("first_name") or "").strip(),
             last_name=(data.get("last_name") or "").strip(),
+            phone_number=(data.get("phone_number") or "").strip(),
         )
-
-        organization_name = (data.get("organization_name") or "").strip()
-        if data["role"] == User.Role.HOST_STAFF and organization_name:
-            org = Organization.objects.create(name=organization_name, owner=user, is_verified=False)
-            OrganizationMember.objects.create(
-                user=user, organization=org, role=OrganizationMember.Role.OWNER
-            )
 
         refresh = RefreshToken.for_user(user)
         response = Response(
@@ -179,22 +181,4 @@ class AuthMeView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        user = request.user
-        memberships = OrganizationMember.objects.filter(user=user).values(
-            "organization_id", "organization__name", "role"
-        )
-        payload = {
-            "id": str(user.id),
-            "email": user.email,
-            "role": user.role,
-            "country": user.country,
-            "organizations": [
-                {
-                    "organization_id": m["organization_id"],
-                    "organization_name": m["organization__name"],
-                    "member_role": m["role"],
-                }
-                for m in memberships
-            ],
-        }
-        return Response(payload, status=status.HTTP_200_OK)
+        return Response(_user_response_payload(request.user), status=status.HTTP_200_OK)

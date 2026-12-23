@@ -1,7 +1,7 @@
 """
 Host payout-account onboarding.
 
-Stripe Connect flow (US hosts):
+Stripe Connect flow (US and Canadian owners, Express accounts):
 1. Host clicks "Set up payouts" in the web/mobile UI.
 2. Frontend POSTs /api/org-payouts/{org_id}/connect_onboarding/.
 3. Backend creates a Stripe Express account if one doesn't exist, then a
@@ -16,10 +16,8 @@ Razorpay flow (IN hosts):
   Host pastes the resulting fund_account_id; we store it. No webhook.
 """
 
-import os
 from typing import Optional
 
-from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
 
 from organizations.models import Organization
@@ -27,18 +25,13 @@ from organizations.models import Organization
 from .models import OrganizationPaymentSettings
 
 
-def _require_stripe_secret() -> str:
-    key = os.getenv("STRIPE_SECRET_KEY", "")
-    if not key:
-        raise ImproperlyConfigured("STRIPE_SECRET_KEY is not configured.")
-    return key
+SUPPORTED_CONNECT_COUNTRIES = ('US', 'CA')
 
 
-def _stripe_module():
-    import stripe
+def _gateway():
+    from .services import _get_gateway_adapter
 
-    stripe.api_key = _require_stripe_secret()
-    return stripe
+    return _get_gateway_adapter('stripe')
 
 
 @transaction.atomic
@@ -48,45 +41,39 @@ def start_stripe_connect_onboarding(
     refresh_url: str,
     return_url: str,
     business_email: Optional[str] = None,
-    country: str = "US",
+    country: Optional[str] = None,
 ) -> dict:
     """
     Create (or reuse) the Stripe Express account for this organization, then
-    return a one-time AccountLink URL the host should be redirected to.
-
-    `refresh_url`: where Stripe sends the user if the link expires.
-    `return_url`: where Stripe sends the user after they complete onboarding.
-    Both should be HTTPS in production.
+    return a one-time AccountLink URL. The account country is the organization's
+    country (US or CA); it cannot change once the account exists.
     """
-    stripe = _stripe_module()
+    country = (country or organization.country or 'US').upper()
+    if country not in SUPPORTED_CONNECT_COUNTRIES:
+        raise ValueError('Payouts are available for owners in the United States and Canada only.')
+    gateway = _gateway()
     settings_obj, _ = OrganizationPaymentSettings.objects.select_for_update().get_or_create(
         organization=organization,
     )
-
     if not settings_obj.stripe_account_id:
-        account = stripe.Account.create(
-            type="express",
+        account = gateway.create_connected_account(
             country=country,
             email=business_email or (organization.owner.email if organization.owner else None),
-            capabilities={
-                "card_payments": {"requested": True},
-                "transfers": {"requested": True},
-            },
-            metadata={"organization_id": str(organization.id)},
+            organization_id=organization.id,
         )
-        settings_obj.stripe_account_id = account["id"]
-        settings_obj.save(update_fields=["stripe_account_id", "updated_at"])
+        settings_obj.stripe_account_id = account['id']
+        settings_obj.stripe_account_country = country
+        settings_obj.preferred_currency = 'CAD' if country == 'CA' else 'USD'
+        settings_obj.save(update_fields=['stripe_account_id', 'stripe_account_country', 'preferred_currency', 'updated_at'])
 
-    link = stripe.AccountLink.create(
-        account=settings_obj.stripe_account_id,
-        refresh_url=refresh_url,
-        return_url=return_url,
-        type="account_onboarding",
+    link = gateway.create_account_link(
+        account_id=settings_obj.stripe_account_id, refresh_url=refresh_url, return_url=return_url
     )
     return {
-        "url": link["url"],
-        "expires_at": link.get("expires_at"),
-        "stripe_account_id": settings_obj.stripe_account_id,
+        'url': link['url'],
+        'expires_at': link.get('expires_at'),
+        'stripe_account_id': settings_obj.stripe_account_id,
+        'country': settings_obj.stripe_account_country or country,
     }
 
 
