@@ -330,8 +330,12 @@ def refund_payment(*, payment: Payment, amount: Decimal | None = None, reason: s
 
         # Proportional transfer reversal if the owner has already been paid.
         if payment.payout_reference and payment.transfer_amount:
+            # The owner's share of *this* refund, in the transfer currency. (Scaling
+            # transfer_amount instead under-reverses after earlier partial refunds,
+            # because transfer_amount already excludes them.)
             available = _q(payment.transfer_amount - payment.transfer_reversed_amount)
-            reversal = min(available, _q(payment.transfer_amount * refund_amount / payment.amount))
+            owner_part = payment.host_payout_amount * refund_amount / payment.amount
+            reversal = min(available, _q(_to_transfer_currency(payment, owner_part)))
             if reversal > 0:
                 rev = adapter.reverse_transfer(payment.payout_reference, reversal, idempotency_key=f'{key}-reversal')
                 refund.reversal_amount = reversal
@@ -387,17 +391,19 @@ def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
     share = _q(payment.host_payout_amount * kept_ratio)
     currency = (payment.settlement_currency or payment.currency or 'USD').upper()
-    if currency != (payment.currency or '').upper():
-        if payment.exchange_rate:
-            rate = payment.exchange_rate
-        elif payment.settlement_amount:
-            rate = payment.settlement_amount / payment.amount
-        else:
-            raise PaymentError('Missing settlement data for currency conversion.')
-        transfer = _q(share * rate)
-    else:
-        transfer = share
-    return share, transfer, currency
+    return share, _q(_to_transfer_currency(payment, share)), currency
+
+
+def _to_transfer_currency(payment: Payment, amount: Decimal) -> Decimal:
+    """Convert an amount in the charge currency to the settlement (transfer) currency."""
+    currency = (payment.settlement_currency or payment.currency or 'USD').upper()
+    if currency == (payment.currency or '').upper():
+        return amount
+    if payment.exchange_rate:
+        return amount * payment.exchange_rate
+    if payment.settlement_amount:
+        return amount * payment.settlement_amount / payment.amount
+    raise PaymentError('Missing settlement data for currency conversion.')
 
 
 def schedule_payout_after_completion(booking: Booking) -> None:
@@ -442,42 +448,56 @@ def claim_payout(payment_id) -> bool:
 
 
 def execute_payout(payment_id) -> Payment:
-    payment = Payment.objects.select_related('organization__payment_settings', 'booking').get(pk=payment_id)
-    try:
-        share, amount, currency = payout_amounts(payment)
-        if amount <= 0:
-            Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE,
-                                                         updated_at=timezone.now())
-            return Payment.objects.get(pk=payment.pk)
-        settings_obj = getattr(payment.organization, 'payment_settings', None)
-        if not settings_obj or not settings_obj.stripe_account_id or not settings_obj.stripe_payouts_enabled:
-            raise PaymentError("Owner's payout account is not enabled.")
-        adapter = _get_gateway_adapter(payment.gateway)
-        result = adapter.transfer_to_host(
-            organization=payment.organization,
-            amount=amount,
-            currency=currency,
-            idempotency_key=f'payout-{payment.id}',
-            source_transaction=payment.charge_id or None,
-            transfer_group=f'booking-{payment.booking_id}',
-            metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
+    """Send one claimed payout. The payment row stays locked through the Stripe call,
+    so a refund arriving meanwhile waits, then sees the payout and reverses it
+    (instead of the transfer going out at the old, larger amount)."""
+    failure = None
+    with transaction.atomic():
+        payment = (
+            Payment.objects.select_for_update(of=('self',))
+            .select_related('organization__payment_settings', 'booking')
+            .get(pk=payment_id)
         )
-    except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries with the same key
+        if payment.payout_status != Payment.PayoutStatus.PROCESSING:
+            return payment  # a refund or another worker changed it after the claim
+        try:
+            share, amount, currency = payout_amounts(payment)
+            if amount <= 0:
+                Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE,
+                                                             updated_at=timezone.now())
+                return Payment.objects.get(pk=payment.pk)
+            settings_obj = getattr(payment.organization, 'payment_settings', None)
+            if not settings_obj or not settings_obj.stripe_account_id or not settings_obj.stripe_payouts_enabled:
+                raise PaymentError("Owner's payout account is not enabled.")
+            adapter = _get_gateway_adapter(payment.gateway)
+            result = adapter.transfer_to_host(
+                organization=payment.organization,
+                amount=amount,
+                currency=currency,
+                idempotency_key=f'payout-{payment.id}',
+                source_transaction=payment.charge_id or None,
+                transfer_group=f'booking-{payment.booking_id}',
+                metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
+            )
+        except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries with the same key
+            failure = exc
+        else:
+            Payment.objects.filter(pk=payment.pk).update(
+                payout_status=Payment.PayoutStatus.PAID,
+                payout_reference=result.get('id', ''),
+                transfer_amount=amount,
+                transfer_currency=currency,
+                payout_last_error='',
+                updated_at=timezone.now(),
+            )
+    if failure is not None:
         Payment.objects.filter(pk=payment.pk).update(
-            payout_status=Payment.PayoutStatus.FAILED, payout_last_error=str(exc)[:2000], updated_at=timezone.now()
+            payout_status=Payment.PayoutStatus.FAILED, payout_last_error=str(failure)[:2000], updated_at=timezone.now()
         )
         payment.refresh_from_db()
         if payment.payout_attempts >= 5:
-            alert_admins('Owner payout keeps failing', f'Payment {payment.id}: {exc}', payment_id=payment.id)
-        raise
-    Payment.objects.filter(pk=payment.pk).update(
-        payout_status=Payment.PayoutStatus.PAID,
-        payout_reference=result.get('id', ''),
-        transfer_amount=amount,
-        transfer_currency=currency,
-        payout_last_error='',
-        updated_at=timezone.now(),
-    )
+            alert_admins('Owner payout keeps failing', f'Payment {payment.id}: {failure}', payment_id=payment.id)
+        raise failure
     payment.refresh_from_db()
     org = payment.organization
     if org and org.owner_id:
@@ -801,6 +821,15 @@ def fetch_gateway_status(*, payment: Payment) -> dict:
     return adapter.fetch_status(payment.transaction_id)
 
 
+def sync_payment_with_gateway(payment: Payment) -> Payment:
+    """If a pending payment has succeeded at Stripe, record it now (same path as a
+    resumed checkout), so a late webhook never leaves a paid booking unconfirmed."""
+    if payment.status == Payment.Status.PENDING and payment.gateway == Payment.Gateway.STRIPE:
+        payment = _resume(payment)
+        payment.refresh_from_db()
+    return payment
+
+
 __all__ = [
     'IntegrityError',
     'PaymentError',
@@ -812,6 +841,7 @@ __all__ = [
     'complete_webhook_event',
     'create_booking_payment',
     'execute_payout',
+    'sync_payment_with_gateway',
     'hold_payout',
     'mark_payment_failed',
     'mark_payment_succeeded',

@@ -1,5 +1,6 @@
 import os
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Max, Q
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status
@@ -12,7 +13,7 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from vrcrides.access import is_admin, org_ids_for, personal_organization_for
-from vrcrides.storage import private_file_response
+from vrcrides.storage import EXTENSION_FOR_TYPE, private_file_response, validate_image_upload
 
 from . import services
 from .models import Favorite, Offer, SaleDocument, SaleListing, SaleListingImage, SavedSearch
@@ -28,7 +29,6 @@ from .serializers import (
     SavedSearchSerializer,
 )
 
-ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/avif'}
 
 
 def _err(exc):
@@ -154,10 +154,13 @@ class SaleListingViewSet(ModelViewSet):
         file = request.FILES.get('image')
         if not file:
             raise ValidationError('No image file provided. Use form field "image".')
-        if (getattr(file, 'content_type', '') or '') not in ALLOWED_IMAGE_TYPES:
-            raise ValidationError(f'Unsupported image type. Allowed: {", ".join(sorted(ALLOWED_IMAGE_TYPES))}.')
-        if file.size > int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024))):
-            raise ValidationError('Image is too large.')
+        try:  # judged by the bytes, not the name or the browser's claim
+            detected = validate_image_upload(
+                file, max_bytes=int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024)))
+            )
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.messages) from exc
+        file.name = f'photo{EXTENSION_FOR_TYPE[detected]}'  # name from the real type
         if listing.images.count() >= 30:
             raise ValidationError('A listing can have at most 30 photos.')
         position = (listing.images.aggregate(m=Max('position'))['m'] or 0) + 1

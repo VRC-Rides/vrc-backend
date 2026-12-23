@@ -202,54 +202,43 @@ COOKIE_SAMESITE=Lax
 
 ## Testing and QA
 
-Run payment-focused tests:
+Tests need Postgres (never SQLite). Stripe is always mocked; no keys are needed.
 
 ```bash
-python manage.py test payments
+python manage.py test --noinput                 # full suite
+python manage.py makemigrations --check --dry-run
+python manage.py test bookings.tests_e2e        # end-to-end API journeys
 ```
 
-Coverage report:
+`bookings/tests_e2e.py` walks the whole marketplace through the API: list a 1977 car, approve the
+owner, rent, pay, complete and pay out 24h later; every cancellation policy window; one account as
+both owner and renter; a Canadian car in CAD; selling a car with a counter-offer.
 
-```bash
-coverage run --source='.' manage.py test payments
-coverage report -m
-```
-
-Current baseline from local run:
-
-- `payments` tests: **8 passed**
-- overall line coverage: **85%**
+Browser tests (Playwright) live in vrc-web (`e2e/run-docker.sh`). They start this API with
+`python manage.py e2e_server 0.0.0.0:8000`, which needs `DEBUG=True` and `E2E_FAKE_STRIPE=1` and
+replaces Stripe with an in-process fake. Never use it outside local testing.
 
 ## Demo Seed Data
 
-Populate demo users, organizations, vehicles, packages, and sample bookings:
-
 ```bash
-make seed-demo
+DEBUG=True python manage.py seed_demo_data      # or ALLOW_DEMO_SEED=yes when DEBUG is off
 ```
 
-Seeded credentials:
+All demo logins use the password `Demo@1977`:
 
-- `admin@vrcrides.com / Admin@123`
-- `host@vrcrides.com / Host@123`
-- `customer@vrcrides.com / Customer@123`
+- `admin@example.com`: admin
+- `owner@example.com`: Boise, ID; 1977 Chevrolet Corvette Stingray ($250/day, flexible, instant
+  book) and 1977 Ford Bronco Ranger ($180/day, strict, request to book; also for sale at $38,000)
+- `owner.ca@example.com`: Toronto, ON; 1979 Mercury Cougar (CA$300/day) and a 1978 Pontiac
+  Firebird for sale (CA$29,500)
+- `renter@example.com`: approved driver's licence, ready to book
+
+Payout accounts in the seed are fake (`acct_demo_*`); they never reach Stripe.
 
 ## CI Pipeline
 
-GitHub Actions workflow added at:
-
-- `.github/workflows/ci.yml`
-
-Pipeline runs on push + pull request and includes:
-
-- three jobs: `lint-check` -> `tests` -> `coverage`
-- pip dependency caching enabled for faster runs
-- DB migrations per job
-- `python manage.py check`
-- `python manage.py test payments`
-- coverage gate with minimum **80%** on the **`payments`** package (not whole-repo `TOTAL`, which would always fail the gate)
-- coverage artifact upload (`coverage.xml`)
-- sticky PR comment with current coverage, base coverage, and delta
+`.github/workflows/ci.yml` runs on push and pull request: lint, `manage.py check`,
+`makemigrations --check`, the full test suite on Postgres, and a coverage gate on `payments`.
 
 ### Webhook Signature Test Vectors Included
 

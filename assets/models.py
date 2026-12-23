@@ -123,7 +123,12 @@ class Vehicle(models.Model):
 
 
 def vehicle_image_upload_to(instance, filename):
-    return f"vehicles/{instance.vehicle_id}/{filename}"
+    """Random name (the original may contain personal details) and a safe extension only."""
+    import uuid
+
+    from vrcrides.storage import safe_extension
+
+    return f"vehicles/{instance.vehicle_id}/{uuid.uuid4().hex}{safe_extension(filename) or '.jpg'}"
 
 
 class VehicleImage(models.Model):

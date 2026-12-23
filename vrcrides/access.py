@@ -44,8 +44,11 @@ def personal_organization_for(user) -> Organization:
     if org is None:
         name = f"{user.first_name} {user.last_name}".strip() or user.email.split('@')[0]
         country = user.country if user.country in ('US', 'CA') else 'US'
+        # An owner whose identity was approved before they had an organization
+        # starts verified (approval only marks organizations that exist then).
         org = Organization.objects.create(
-            name=f"{name}'s garage", owner=user, is_personal=True, country=country
+            name=f"{name}'s garage", owner=user, is_personal=True, country=country,
+            is_verified=bool(getattr(user, 'is_kyc_verified', False)),
         )
     OrganizationMember.objects.get_or_create(
         user=user, organization=org, defaults={'role': OrganizationMember.Role.OWNER}

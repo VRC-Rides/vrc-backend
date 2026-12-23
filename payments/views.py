@@ -43,6 +43,7 @@ from .services import (
     record_webhook_failure,
     refund_payment,
     register_webhook_event,
+    sync_payment_with_gateway,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,7 +105,7 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
 
     @action(detail=True, methods=['get'], url_path='status')
     def payment_status(self, request, pk=None):
-        payment = self.get_object()
+        payment = sync_payment_with_gateway(self.get_object())
         gateway_payload = fetch_gateway_status(payment=payment)
         return Response({
             'payment_id': payment.id,

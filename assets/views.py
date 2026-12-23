@@ -1,6 +1,7 @@
 import os
 from datetime import datetime, time, timedelta
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Max
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -19,13 +20,13 @@ from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
 from vrcrides.geo import regions_payload
+from vrcrides.storage import EXTENSION_FOR_TYPE, validate_image_upload
 
 from .listing import publicly_listed
 from .search import _int, search_vehicles
 from .models import Package, Vehicle, VehicleImage
 from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwnerSerializer, VehiclePublicSerializer
 
-ALLOWED_IMAGE_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/avif'}
 class VehicleViewSet(ModelViewSet):
     """Public search over listed cars; owners manage their own cars.
 
@@ -124,16 +125,13 @@ class VehicleViewSet(ModelViewSet):
         file = request.FILES.get('image') or request.data.get('image')
         if not file:
             raise ValidationError('No image file provided. Use form field "image".')
-        content_type = getattr(file, 'content_type', '') or ''
-        if content_type not in ALLOWED_IMAGE_TYPES:
-            raise ValidationError(
-                f'Unsupported image type "{content_type or "unknown"}". '
-                f'Allowed: {", ".join(sorted(ALLOWED_IMAGE_TYPES))}.'
+        try:  # judged by the bytes, not the name or the browser's claim
+            detected = validate_image_upload(
+                file, max_bytes=int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024)))
             )
-        max_bytes = int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024)))
-        size = getattr(file, 'size', None)
-        if size is not None and size > max_bytes:
-            raise ValidationError(f'Image is too large ({size} bytes). Maximum allowed is {max_bytes} bytes.')
+        except DjangoValidationError as exc:
+            raise ValidationError(exc.messages) from exc
+        file.name = f'photo{EXTENSION_FOR_TYPE[detected]}'  # name from the real type
         max_images = int(os.getenv('VEHICLE_IMAGE_MAX_COUNT', '20'))
         if vehicle.images.count() >= max_images:
             raise ValidationError(f'A vehicle can have at most {max_images} images.')

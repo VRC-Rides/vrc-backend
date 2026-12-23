@@ -16,7 +16,9 @@ def sale_image_upload_to(instance, filename):
     import os
     import uuid
 
-    ext = os.path.splitext(filename)[1].lower()[:10] or '.jpg'
+    from vrcrides.storage import safe_extension
+
+    ext = safe_extension(filename) or '.jpg'
     return f'sale-listings/{instance.listing_id}/{uuid.uuid4().hex}{ext}'
 
 

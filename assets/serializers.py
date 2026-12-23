@@ -134,6 +134,10 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
         return value
 
     def validate(self, attrs):
+        if not self.instance and 'country' not in attrs:
+            user = getattr(self.context.get('request'), 'user', None)
+            if getattr(user, 'country', '') in SUPPORTED_COUNTRIES:
+                attrs['country'] = user.country  # a Canadian owner's new car defaults to Canada
         country = attrs.get('country', getattr(self.instance, 'country', 'US'))
         if country not in SUPPORTED_COUNTRIES:
             raise serializers.ValidationError({'country': 'Cars must be in the United States or Canada.'})
