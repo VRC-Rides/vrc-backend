@@ -3,13 +3,16 @@ Payments: rental charge, refunds, payouts, disputes, webhooks.
 
 Rules that matter (each has a regression test in payments/tests_money.py):
 * Only a booking in `awaiting_payment` (inside its payment window) can be paid.
-* Re-opening checkout returns the existing usable PaymentIntent (no 400, no duplicate).
+* Re-opening checkout returns the existing usable PaymentIntent (no 400, no duplicate),
+  also after a declined card; a booking never has two payable intents.
 * A payment that lands after the booking stopped being payable is refunded in full
   automatically and never re-confirms the booking.
 * Only a successful payment confirms a booking.
 * Owner payout = owner share of what was kept (deposit is never included), sent
   24h after completion as a Transfer linked to the charge, in the charge's
   settlement currency, with a stable idempotency key.
+* The settlement currency is never guessed: until Stripe reports it (charge.updated,
+  or a re-fetch before payout) the payout is held and admins are alerted.
 * A refund after payout reverses the transfer proportionally.
 * Direct refunds are admin-only; everything else goes through the cancellation policy.
 """
@@ -36,6 +39,8 @@ logger = logging.getLogger(__name__)
 CENTS = Decimal('0.01')
 SUCCESS_STATUSES = {'succeeded', 'paid', 'captured'}
 PAID_STATUSES = (Payment.Status.SUCCEEDED, Payment.Status.REFUNDED)
+# FAILED stays "open": after a decline Stripe keeps the intent payable with another card.
+OPEN_STATUSES = (Payment.Status.PENDING, Payment.Status.FAILED)
 
 
 def _q(value) -> Decimal:
@@ -118,19 +123,36 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
                     raise PaymentError('Idempotency key is already used for a different booking.')
                 if existing.customer_id != customer.id:
                     raise PaymentError('Idempotency key is already used for a different customer.')
-                return _resume(existing)
+                if existing.status in PAID_STATUSES:
+                    return _resume(existing)
+                # Not paid (e.g. the card was declined): same checks and resume rules as a
+                # first attempt below, so the renter always gets a usable client_secret.
 
         if Payment.objects.filter(booking=booking, status__in=PAID_STATUSES).exists():
             raise PaymentError('This booking is already paid.')
 
         _check_payable(booking, customer)
 
-        pending = Payment.objects.filter(booking=booking, status=Payment.Status.PENDING).order_by('-id').first()
-        if pending is not None:
-            resumed = _resume(pending)
-            if resumed.status == Payment.Status.PENDING or resumed.status in PAID_STATUSES:
+        # At most one payable intent per booking: resume the newest open one (a declined
+        # card leaves the intent open at Stripe) and cancel any other.
+        keep = None
+        for open_payment in Payment.objects.filter(booking=booking, status__in=OPEN_STATUSES).order_by('-id'):
+            resumed = _resume(open_payment)
+            if resumed.status in PAID_STATUSES:
                 return resumed
-            # Intent was cancelled/failed at the gateway: fall through and create a new one.
+            if resumed.status != Payment.Status.PENDING:
+                continue  # cancelled at the gateway
+            if keep is None:
+                keep = resumed
+            elif _cancel_intent(resumed):
+                return mark_payment_succeeded(payment=resumed)
+        if keep is not None:
+            return keep
+
+        if idempotency_key:
+            # The key's earlier payment is closed (its intent was cancelled): move the key
+            # to the new attempt so the client can keep sending the same one.
+            Payment.objects.filter(idempotency_key=idempotency_key).update(idempotency_key=None)
 
         payment = Payment.objects.create(
             customer=customer,
@@ -181,8 +203,12 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
 
 
 def _resume(payment: Payment) -> Payment:
-    """Return a payment with a usable client_secret, syncing with the gateway."""
-    if payment.status != Payment.Status.PENDING or payment.transaction_id.startswith('pending-'):
+    """Return a payment with a usable client_secret, syncing with the gateway.
+
+    A FAILED payment whose intent is still open at Stripe (a declined card leaves it
+    in requires_payment_method) is reopened as PENDING: the renter retries on the
+    same intent instead of a second one being created."""
+    if payment.status not in OPEN_STATUSES or payment.transaction_id.startswith('pending-'):
         payment._provider_data = {'gateway': payment.gateway, 'transaction_id': payment.transaction_id,  # noqa: SLF001
                                   'status': payment.status, 'amount': str(payment.amount), 'currency': payment.currency}
         return payment
@@ -190,12 +216,17 @@ def _resume(payment: Payment) -> Payment:
     intent = adapter.retrieve_intent(payment.transaction_id)
     status = (intent.get('status') or '').lower()
     if status in USABLE_INTENT_STATUSES:
+        if payment.status == Payment.Status.FAILED:
+            Payment.objects.filter(pk=payment.pk, status=Payment.Status.FAILED).update(
+                status=Payment.Status.PENDING, updated_at=timezone.now()
+            )
+            payment.refresh_from_db()
         payment._provider_data = _provider_data(payment, intent)  # noqa: SLF001
         return payment
     if status in SUCCESS_STATUSES:
         payment = mark_payment_succeeded(payment=payment, transaction_id=payment.transaction_id)
     elif status == 'canceled':
-        Payment.objects.filter(pk=payment.pk, status=Payment.Status.PENDING).update(
+        Payment.objects.filter(pk=payment.pk, status__in=OPEN_STATUSES).update(
             status=Payment.Status.CANCELED, updated_at=timezone.now()
         )
         payment.refresh_from_db()
@@ -216,15 +247,22 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
         if transaction_id:
             payment.transaction_id = transaction_id
 
-        settlement = {}
         adapter = _get_gateway_adapter(payment.gateway)
-        if hasattr(adapter, 'get_charge_settlement') and not payment.transaction_id.startswith('pending-'):
-            settlement = adapter.get_charge_settlement(payment.transaction_id) or {}
-        payment.charge_id = settlement.get('charge_id') or payment.charge_id
-        payment.payment_method_id = settlement.get('payment_method_id') or payment.payment_method_id
-        payment.settlement_currency = settlement.get('settlement_currency') or payment.currency
-        payment.settlement_amount = settlement.get('settlement_amount') or payment.amount
-        payment.exchange_rate = settlement.get('exchange_rate')
+        if hasattr(adapter, 'get_charge_settlement'):
+            settlement = {}
+            if not payment.transaction_id.startswith('pending-'):
+                settlement = adapter.get_charge_settlement(payment.transaction_id) or {}
+            payment.charge_id = settlement.get('charge_id') or payment.charge_id
+            payment.payment_method_id = settlement.get('payment_method_id') or payment.payment_method_id
+            # Never guess: with async capture Stripe may not have settled the charge yet.
+            # Left blank, it is filled by charge.updated or re-fetched before payout.
+            payment.settlement_currency = settlement.get('settlement_currency') or ''
+            payment.settlement_amount = settlement.get('settlement_amount')
+            payment.exchange_rate = settlement.get('exchange_rate')
+        else:  # a gateway without FX settles in the charge currency
+            payment.settlement_currency = payment.currency
+            payment.settlement_amount = payment.amount
+            payment.exchange_rate = None
         payment.status = Payment.Status.SUCCEEDED
         payment.save()
 
@@ -268,32 +306,39 @@ def mark_payment_failed(*, payment: Payment, transaction_id: str | None = None) 
     return payment
 
 
+def _cancel_intent(payment: Payment) -> bool:
+    """Cancel one open payment's intent at the gateway and mark it CANCELED.
+    Returns True if the intent turned out to have succeeded instead (the caller
+    records it). Re-raises if the intent can be neither cancelled nor settled yet
+    (e.g. still processing)."""
+    if payment.transaction_id.startswith('pending-'):
+        Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.CANCELED, updated_at=timezone.now())
+        return False
+    adapter = _get_gateway_adapter(payment.gateway)
+    try:
+        adapter.cancel_intent(payment.transaction_id, idempotency_key=f'cancel-payment-{payment.id}')
+        Payment.objects.filter(pk=payment.pk, status__in=OPEN_STATUSES).update(
+            status=Payment.Status.CANCELED, updated_at=timezone.now()
+        )
+        return False
+    except Exception:  # noqa: BLE001 - cancel fails if the intent already succeeded/processing
+        intent = adapter.retrieve_intent(payment.transaction_id)
+        status = (intent.get('status') or '').lower()
+        if status in SUCCESS_STATUSES:
+            return True
+        if status == 'canceled':
+            Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.CANCELED, updated_at=timezone.now())
+            return False
+        raise
+
+
 def cancel_pending_payments(booking: Booking) -> list[Payment]:
-    """Cancel every pending PaymentIntent for a booking at the gateway.
+    """Cancel every open PaymentIntent for a booking at the gateway, including
+    declined ones (Stripe keeps those payable with another card).
 
     Returns payments found to have SUCCEEDED in the meantime (caller decides; they
     are refunded automatically once the booking is no longer payable)."""
-    succeeded = []
-    for payment in Payment.objects.filter(booking=booking, status=Payment.Status.PENDING):
-        if payment.transaction_id.startswith('pending-'):
-            Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.CANCELED, updated_at=timezone.now())
-            continue
-        adapter = _get_gateway_adapter(payment.gateway)
-        try:
-            adapter.cancel_intent(payment.transaction_id, idempotency_key=f'cancel-payment-{payment.id}')
-            Payment.objects.filter(pk=payment.pk, status=Payment.Status.PENDING).update(
-                status=Payment.Status.CANCELED, updated_at=timezone.now()
-            )
-        except Exception:  # noqa: BLE001 - cancel fails if the intent already succeeded/processing
-            intent = adapter.retrieve_intent(payment.transaction_id)
-            status = (intent.get('status') or '').lower()
-            if status in SUCCESS_STATUSES:
-                succeeded.append(payment)
-            elif status == 'canceled':
-                Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.CANCELED, updated_at=timezone.now())
-            else:
-                raise
-    return succeeded
+    return [p for p in Payment.objects.filter(booking=booking, status__in=OPEN_STATUSES) if _cancel_intent(p)]
 
 
 # ---------------------------------------------------------------------------
@@ -390,13 +435,15 @@ def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
         return Decimal('0'), Decimal('0'), payment.currency
     kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
     share = _q(payment.host_payout_amount * kept_ratio)
-    currency = (payment.settlement_currency or payment.currency or 'USD').upper()
-    return share, _q(_to_transfer_currency(payment, share)), currency
+    return share, _q(_to_transfer_currency(payment, share)), payment.settlement_currency.upper()
 
 
 def _to_transfer_currency(payment: Payment, amount: Decimal) -> Decimal:
-    """Convert an amount in the charge currency to the settlement (transfer) currency."""
-    currency = (payment.settlement_currency or payment.currency or 'USD').upper()
+    """Convert an amount in the charge currency to the settlement (transfer) currency.
+    Raises if the settlement is not known yet (never guessed)."""
+    if not payment.settlement_currency:
+        raise PaymentError('Settlement currency is not known yet.')
+    currency = payment.settlement_currency.upper()
     if currency == (payment.currency or '').upper():
         return amount
     if payment.exchange_rate:
@@ -447,11 +494,44 @@ def claim_payout(payment_id) -> bool:
     return updated == 1
 
 
+SETTLEMENT_HOLD_REASON = 'Waiting for Stripe settlement'
+
+
+def refresh_settlement(payment: Payment) -> bool:
+    """Make sure the charge's settlement (currency, amount, rate) is known, asking
+    Stripe if it is not. Returns True when known. Releases a settlement hold."""
+    if not payment.settlement_currency:
+        adapter = _get_gateway_adapter(payment.gateway)
+        if not hasattr(adapter, 'get_charge_settlement') or payment.transaction_id.startswith('pending-'):
+            return False
+        data = adapter.get_charge_settlement(payment.transaction_id) or {}
+        if not data.get('settlement_currency'):
+            return False
+        with transaction.atomic():
+            locked = Payment.objects.select_for_update(of=('self',)).get(pk=payment.pk)
+            if not locked.settlement_currency:
+                locked.settlement_currency = data['settlement_currency'].upper()
+                locked.settlement_amount = data.get('settlement_amount')
+                locked.exchange_rate = data.get('exchange_rate')
+                locked.charge_id = data.get('charge_id') or locked.charge_id
+                locked.save(update_fields=['settlement_currency', 'settlement_amount', 'exchange_rate', 'charge_id',
+                                           'updated_at'])
+        for field in ('settlement_currency', 'settlement_amount', 'exchange_rate', 'charge_id'):
+            setattr(payment, field, getattr(locked, field))
+    if payment.payout_hold and payment.payout_hold_reason == SETTLEMENT_HOLD_REASON:
+        Payment.objects.filter(pk=payment.pk, payout_hold_reason=SETTLEMENT_HOLD_REASON).update(
+            payout_hold=False, payout_hold_reason='', updated_at=timezone.now()
+        )
+        payment.payout_hold, payment.payout_hold_reason = False, ''
+    return True
+
+
 def execute_payout(payment_id) -> Payment:
     """Send one claimed payout. The payment row stays locked through the Stripe call,
     so a refund arriving meanwhile waits, then sees the payout and reverses it
     (instead of the transfer going out at the old, larger amount)."""
     failure = None
+    held = False
     with transaction.atomic():
         payment = (
             Payment.objects.select_for_update(of=('self',))
@@ -460,36 +540,53 @@ def execute_payout(payment_id) -> Payment:
         )
         if payment.payout_status != Payment.PayoutStatus.PROCESSING:
             return payment  # a refund or another worker changed it after the claim
-        try:
-            share, amount, currency = payout_amounts(payment)
-            if amount <= 0:
-                Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE,
-                                                             updated_at=timezone.now())
-                return Payment.objects.get(pk=payment.pk)
-            settings_obj = getattr(payment.organization, 'payment_settings', None)
-            if not settings_obj or not settings_obj.stripe_account_id or not settings_obj.stripe_payouts_enabled:
-                raise PaymentError("Owner's payout account is not enabled.")
-            adapter = _get_gateway_adapter(payment.gateway)
-            result = adapter.transfer_to_host(
-                organization=payment.organization,
-                amount=amount,
-                currency=currency,
-                idempotency_key=f'payout-{payment.id}',
-                source_transaction=payment.charge_id or None,
-                transfer_group=f'booking-{payment.booking_id}',
-                metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
-            )
-        except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries with the same key
-            failure = exc
-        else:
+        if not refresh_settlement(payment):
+            # Never guess the transfer currency: hold until Stripe reports the settlement.
             Payment.objects.filter(pk=payment.pk).update(
-                payout_status=Payment.PayoutStatus.PAID,
-                payout_reference=result.get('id', ''),
-                transfer_amount=amount,
-                transfer_currency=currency,
-                payout_last_error='',
-                updated_at=timezone.now(),
+                payout_status=Payment.PayoutStatus.PENDING, payout_hold=True,
+                payout_hold_reason=SETTLEMENT_HOLD_REASON, updated_at=timezone.now(),
             )
+            held = True
+        else:
+            try:
+                share, amount, currency = payout_amounts(payment)
+                if amount <= 0:
+                    Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE,
+                                                                 updated_at=timezone.now())
+                    return Payment.objects.get(pk=payment.pk)
+                settings_obj = getattr(payment.organization, 'payment_settings', None)
+                if not settings_obj or not settings_obj.stripe_account_id or not settings_obj.stripe_payouts_enabled:
+                    raise PaymentError("Owner's payout account is not enabled.")
+                adapter = _get_gateway_adapter(payment.gateway)
+                result = adapter.transfer_to_host(
+                    organization=payment.organization,
+                    amount=amount,
+                    currency=currency,
+                    idempotency_key=f'payout-{payment.id}',
+                    source_transaction=payment.charge_id or None,
+                    transfer_group=f'booking-{payment.booking_id}',
+                    metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
+                )
+            except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries with the same key
+                failure = exc
+            else:
+                Payment.objects.filter(pk=payment.pk).update(
+                    payout_status=Payment.PayoutStatus.PAID,
+                    payout_reference=result.get('id', ''),
+                    transfer_amount=amount,
+                    transfer_currency=currency,
+                    payout_last_error='',
+                    updated_at=timezone.now(),
+                )
+    if held:
+        alert_admins(
+            'Payout held: settlement unknown',
+            f'Payment {payment.id} (booking {payment.booking_id}, {payment.amount} {payment.currency}) has no '
+            'settlement currency from Stripe yet. The payout is held and goes out once charge.updated arrives; '
+            'check the charge in the Stripe dashboard if it does not.',
+            payment_id=payment.id,
+        )
+        return Payment.objects.get(pk=payment.pk)
     if failure is not None:
         Payment.objects.filter(pk=payment.pk).update(
             payout_status=Payment.PayoutStatus.FAILED, payout_last_error=str(failure)[:2000], updated_at=timezone.now()
@@ -717,6 +814,18 @@ def process_stripe_event(event: dict) -> tuple[str, Payment | None]:
             )
         return 'processed', payment
 
+    if event_type in ('charge.succeeded', 'charge.updated'):
+        # With async capture the balance transaction (settlement) arrives after
+        # payment_intent.succeeded; charge.updated reports it.
+        query = Q(charge_id=obj.get('id') or '-')
+        if obj.get('payment_intent'):
+            query |= Q(transaction_id=obj['payment_intent'])
+        payment = Payment.objects.filter(query, status__in=PAID_STATUSES).first()
+        if payment is None:
+            return 'not_found', None
+        refresh_settlement(payment)
+        return 'processed', payment
+
     if event_type == 'charge.failed':
         intent_id = obj.get('payment_intent')
         payment = Payment.objects.filter(transaction_id=intent_id).first() if intent_id else None
@@ -849,6 +958,7 @@ __all__ = [
     'process_stripe_event',
     'refund_for_cancellation',
     'refund_payment',
+    'refresh_settlement',
     'register_webhook_event',
     'release_deposit',
     'release_deposit_for_booking',

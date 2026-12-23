@@ -8,8 +8,10 @@ licence checks.
 
 Insurance (when BOOKINGS_REQUIRE_INSURANCE is on, the default): the booking must
 be covered by the owner's verified policy for the car on those dates, or the
-renter must have uploaded proof of their own insurance for this booking (not
-rejected). VRC Rides itself provides no coverage.
+renter's own insurance proof for this booking must be VERIFIED by an admin.
+Proof waiting for review does not count, but while it is under review the
+booking's payment window is paused (bookings.tasks.expire_bookings) and it
+restarts when the admin decides. VRC Rides itself provides no coverage.
 """
 
 from zoneinfo import ZoneInfo
@@ -42,11 +44,13 @@ def insurance_satisfied(booking) -> bool:
     from insurance.models import BookingInsurance
 
     record = BookingInsurance.objects.filter(booking=booking).first()
-    if record and record.status != BookingInsurance.Status.REJECTED:
+    if record and record.status == BookingInsurance.Status.VERIFIED:
         return True
     policy = owner_policy_for(booking)
     if policy is None:
         return False
+    if record and record.status == BookingInsurance.Status.SUBMITTED:
+        return True  # the owner's policy covers it; keep the renter's proof as submitted
     BookingInsurance.objects.update_or_create(
         booking=booking,
         defaults={'source': BookingInsurance.Source.OWNER_POLICY, 'policy': policy,
@@ -78,10 +82,26 @@ def licence_blockers(booking) -> list[str]:
 def renter_blockers(booking) -> list[str]:
     blockers = licence_blockers(booking)
     if settings.BOOKINGS_REQUIRE_INSURANCE and not insurance_satisfied(booking):
-        blockers.append(
-            'Insurance is required for this booking: upload proof of your own insurance on the booking page.'
-        )
+        status = insurance_status(booking)
+        if status == 'submitted':
+            blockers.append(
+                'Your insurance proof is waiting for review. We will email you when it is checked; '
+                'your booking is held until then.'
+            )
+        elif status == 'rejected':
+            blockers.append('Your insurance proof was not accepted. Upload a valid proof on the booking page.')
+        else:
+            blockers.append(
+                'Insurance is required for this booking: upload proof of your own insurance on the booking page.'
+            )
     return blockers
+
+
+def insurance_status(booking) -> str | None:
+    """submitted / verified / rejected for the booking's insurance record, else None."""
+    from insurance.models import BookingInsurance
+
+    return BookingInsurance.objects.filter(booking=booking).values_list('status', flat=True).first()
 
 
 def requirements(booking) -> dict:
@@ -94,5 +114,6 @@ def requirements(booking) -> dict:
         'licence_status': licence.status if licence else None,
         'insurance_required': bool(settings.BOOKINGS_REQUIRE_INSURANCE),
         'insurance_ok': insurance_satisfied(booking) if settings.BOOKINGS_REQUIRE_INSURANCE else True,
+        'insurance_status': insurance_status(booking),
         'blockers': renter_blockers(booking),
     }

@@ -11,6 +11,20 @@ logger = logging.getLogger(__name__)
 
 
 @shared_task
+def _waiting_for_insurance_review(booking, now) -> bool:
+    """The payment window is paused while the renter's insurance proof is under
+    review (the renter cannot pay until it is verified), but never past pickup."""
+    from insurance.models import BookingInsurance
+    from trips.eligibility import insurance_satisfied
+
+    if booking.start_at <= now:
+        return False
+    under_review = BookingInsurance.objects.filter(
+        booking=booking, source=BookingInsurance.Source.RENTER_PROOF, status=BookingInsurance.Status.SUBMITTED,
+    ).exists()
+    return under_review and not insurance_satisfied(booking)
+
+
 def expire_bookings() -> dict:
     """Expire requests the owner did not answer (24h) and accepted bookings left
     unpaid (60 min). For unpaid ones, the PaymentIntent is cancelled at Stripe
@@ -19,7 +33,7 @@ def expire_bookings() -> dict:
     from payments.services import cancel_pending_payments, mark_payment_succeeded
 
     now = timezone.now()
-    stats = {'requests_expired': 0, 'unpaid_expired': 0, 'confirmed_by_race': 0}
+    stats = {'requests_expired': 0, 'unpaid_expired': 0, 'confirmed_by_race': 0, 'held_for_review': 0}
 
     for booking_id in list(
         Booking.objects.filter(status=Booking.Status.REQUESTED, expires_at__lte=now).values_list('id', flat=True)
@@ -37,6 +51,9 @@ def expire_bookings() -> dict:
         ).values_list('id', flat=True)
     ):
         booking = Booking.objects.get(pk=booking_id)
+        if _waiting_for_insurance_review(booking, now):
+            stats['held_for_review'] += 1
+            continue
         try:
             raced = cancel_pending_payments(booking)
         except Exception:  # noqa: BLE001 - e.g. intent still processing; try next sweep

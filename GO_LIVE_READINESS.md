@@ -16,10 +16,10 @@ before real customers and real money. Everything below "Tested" was run; nothing
 ## Must do before launch
 1. **Stripe Connect, US and Canada.** Enable Connect (Express) in the live account, set the branding, and
    register two webhook destinations, both pointing at `/api/webhooks/stripe/`: one for platform events
-   (`STRIPE_WEBHOOK_SECRET`) and one for connected-account events (`STRIPE_CONNECT_WEBHOOK_SECRET`). The code creates every owner account with the full service agreement.
-   **Check with Stripe whether owners outside the platform's country need the `recipient` service agreement
-   for cross-border transfers** (for example a US platform paying a Canadian owner). If so, Canadian owners
-   need `tos_acceptance.service_agreement = recipient`; this is a small change in `payments/connect.py`.
+   (`STRIPE_WEBHOOK_SECRET`) and one for connected-account events (`STRIPE_CONNECT_WEBHOOK_SECRET`).
+   The platform destination must include `charge.updated` (it delivers the settlement currency used for
+   payouts). Every owner account is created with the **full** service agreement, which is what US-Canada
+   cross-border payouts need; the `recipient` agreement does not apply here. No change needed.
 2. **Live-key test.** In Stripe test mode, then with a small live charge: onboard a US and a Canadian owner,
    book, pay with 3-D Secure, cancel under each policy, refund from the admin screen, and confirm the 24h
    payout and the transfer currency.

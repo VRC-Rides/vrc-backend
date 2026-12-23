@@ -251,33 +251,46 @@ def cancel_booking(booking: Booking, *, user, reason: str = '', as_role: str | N
 
     from .policy import preview_refund
 
+    from payments.models import Payment
+
     role = role_for(user, booking, as_role)
     if role is None:
         raise BookingError('You cannot cancel this booking.')
-    _check_cancellable(booking, role)
 
-    if booking.status in (S.REQUESTED, S.AWAITING_PAYMENT, S.CREATED):
-        raced = cancel_pending_payments(booking)
-        booking = transition(
-            booking.id, S.CANCELLED, actor=user, actor_role=role, reason=reason,
-            cancelled_by=role, cancellation_reason=reason,
-        )
-        # A payment that completed while cancelling is refunded in full automatically,
-        # because the booking is no longer payable.
-        from payments.services import mark_payment_succeeded
-
-        for payment in raced:
-            mark_payment_succeeded(payment=payment)
-    else:
-        preview = preview_refund(booking, cancelled_by=role)
-        with transaction.atomic():
+    raced = []
+    with transaction.atomic():
+        # Decide from the locked, current row, never from the caller's copy: a payment
+        # may have confirmed the booking (or the trip started) since it was read.
+        # mark_payment_succeeded locks this row too, so it either finished before
+        # this point (we see CONFIRMED and refund under the policy) or runs after the
+        # cancel (it sees CANCELLED and refunds in full as a late payment).
+        booking = Booking.objects.select_for_update(of=('self',)).select_related('vehicle').get(pk=booking.pk)
+        _check_cancellable(booking, role)
+        paid = Payment.objects.filter(
+            booking=booking, status__in=(Payment.Status.SUCCEEDED, Payment.Status.REFUNDED)
+        ).exists()
+        if booking.status in (S.REQUESTED, S.AWAITING_PAYMENT, S.CREATED) and not paid:
+            raced = cancel_pending_payments(booking)
+            booking = transition(
+                booking.id, S.CANCELLED, actor=user, actor_role=role, reason=reason,
+                cancelled_by=role, cancellation_reason=reason,
+            )
+        else:
+            preview = preview_refund(booking, cancelled_by=role)
             booking = transition(
                 booking.id, S.CANCELLED, actor=user, actor_role=role, reason=reason,
                 cancelled_by=role, cancellation_reason=reason,
                 metadata={'refund_percent': str(preview.percent), 'refund_amount': str(preview.amount)},
             )
             refund_for_cancellation(booking, amount=preview.amount, actor=user)
-        release_deposit_for_booking(booking)
+
+    # A payment that completed at Stripe while its intent was being cancelled is
+    # recorded now; the booking is no longer payable, so it is refunded in full.
+    from payments.services import mark_payment_succeeded
+
+    for payment in raced:
+        mark_payment_succeeded(payment=payment)
+    release_deposit_for_booking(booking)
 
     booking.refresh_from_db()
     _notify(booking.user, 'booking_cancelled', booking, reason=reason or 'cancelled', refund_amount=str(booking.refund_amount))

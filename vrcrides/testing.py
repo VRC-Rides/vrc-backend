@@ -106,6 +106,7 @@ class FakeStripe:
         self.fail_transfer = False
         self.fail_hold = False
         self.cancel_raises_status = None  # e.g. 'succeeded' to simulate the race
+        self.settlement_pending = False  # True: charge has no balance_transaction yet (async capture)
         self._n = count(1)
 
     def _record(self, name, **kwargs):
@@ -153,6 +154,9 @@ class FakeStripe:
     def get_charge_settlement(self, intent_id):
         self._record('get_charge_settlement', intent_id=intent_id)
         intent = self.intents.get(intent_id, {})
+        if self.settlement_pending:
+            return {'charge_id': f'ch_{intent_id}', 'payment_method_id': 'pm_card', 'settlement_currency': '',
+                    'settlement_amount': None, 'exchange_rate': None}
         amount = Decimal(str(intent.get('amount') or 0))
         currency = (intent.get('currency') or 'USD').upper()
         settle = (self.settle_currency or currency).upper()

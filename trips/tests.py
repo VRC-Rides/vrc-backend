@@ -204,7 +204,7 @@ class InsuranceTests(TrustBase):
         super().setUp()
         self.bare_car = make_car(self.org, insured=False, make='Ford', model='Bronco')
 
-    def test_uninsured_booking_cannot_pay_until_renter_uploads_proof(self):
+    def test_uninsured_booking_cannot_pay_until_renter_proof_is_verified(self):
         booking = self.book(car=self.bare_car)
         with self.assertRaisesMessage(PaymentError, 'Insurance is required'):
             create_booking_payment(booking=booking, customer=self.renter)
@@ -213,9 +213,16 @@ class InsuranceTests(TrustBase):
                                {'provider_name': 'My Insurer', 'policy_number': 'P1', 'proof_document': pdf()},
                                format='multipart')
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+        # Uploaded proof is not enough: an admin must verify it first.
+        with self.assertRaisesMessage(PaymentError, 'waiting for review'):
+            create_booking_payment(booking=booking, customer=self.renter)
 
         record = BookingInsurance.objects.get(booking=booking)
+        self.client.force_authenticate(self.admin)
+        res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('booking-insurance-reject', args=[record.id]), {'reason': 'Expired card'})
         self.assertEqual(res.status_code, 200)
