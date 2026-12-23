@@ -41,7 +41,7 @@ def payment_succeeded(ctx: dict) -> tuple[str, str]:
         f"We've received your payment of {ctx.get('currency', 'USD')} "
         f"{ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
         f"Your booking is now confirmed. See the details here:\n"
-        f"{_frontend('/customer/bookings/' + str(ctx['booking_id']))}\n\n"
+        f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
         f"— VRC Rides"
     )
     return subject, body
@@ -88,9 +88,9 @@ def kyc_approved(ctx: dict) -> tuple[str, str]:
     body = (
         f"{_greeting(ctx)}\n\n"
         f"Your identity has been verified. You can now add vehicles and start hosting:\n"
-        f"{_frontend('/host/vehicles/new')}\n\n"
+        f"{_frontend('/dashboard/my-cars/new')}\n\n"
         f"Don't forget to set up payouts so you can get paid:\n"
-        f"{_frontend('/host/payouts')}\n\n"
+        f"{_frontend('/dashboard/payouts')}\n\n"
         f"— VRC Rides"
     )
     return subject, body
@@ -122,17 +122,17 @@ BUILDERS = {
 # Simple events: event -> (subject, body, link path). Values are str.format'ed
 # with the context; missing keys render as blank.
 SIMPLE = {
-    "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have 24 hours to respond. You pay only after they accept.", "/dashboard/renting/{booking_id}"),
-    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within 24 hours.", "/dashboard/my-cars/bookings/{booking_id}"),
+    "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have 24 hours to respond. You pay only after they accept.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within 24 hours.", "/dashboard/bookings/{booking_id}"),
     "booking_accepted": ("Request accepted: pay within 60 minutes", "The owner accepted your request for {vehicle_name}. Complete payment within 60 minutes to confirm.", "/booking/payment?bookingId={booking_id}"),
     "booking_declined": ("Request declined", "The owner declined your request for {vehicle_name}. You were not charged.", "/vehicles"),
     "booking_expired": ("Booking expired", "Your booking for {vehicle_name} expired before it was confirmed. You were not charged.", "/vehicles"),
-    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}. Your payout of {currency} {amount} is sent 24 hours after the trip is completed.", "/dashboard/my-cars/bookings/{booking_id}"),
-    "owner_booking_cancelled": ("Booking #{booking_id} cancelled", "Booking #{booking_id} for {vehicle_name} was cancelled by the {cancelled_by}.", "/dashboard/my-cars/bookings/{booking_id}"),
+    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}. Your payout of {currency} {amount} is sent 24 hours after the trip is completed.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_cancelled": ("Booking #{booking_id} cancelled", "Booking #{booking_id} for {vehicle_name} was cancelled by the {cancelled_by}.", "/dashboard/bookings/{booking_id}"),
     "payout_sent": ("Payout sent: {currency} {amount}", "We sent {currency} {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank: {reason}. Update your details in Stripe.", "/dashboard/payouts"),
-    "deposit_declined": ("Your deposit hold was declined", "We could not place the {currency} {amount} security deposit hold for booking #{booking_id}. Please contact the owner or support before pickup.", "/dashboard/renting/{booking_id}"),
-    "owner_deposit_declined": ("Renter's deposit hold was declined", "The security deposit hold for booking #{booking_id} was declined. You may cancel with a full refund to the renter.", "/dashboard/my-cars/bookings/{booking_id}"),
+    "deposit_declined": ("Your deposit hold was declined", "We could not place the {currency} {amount} security deposit hold for booking #{booking_id}. Please contact the owner or support before pickup.", "/dashboard/bookings/{booking_id}"),
+    "owner_deposit_declined": ("Renter's deposit hold was declined", "The security deposit hold for booking #{booking_id} was declined. You may cancel with a full refund to the renter.", "/dashboard/bookings/{booking_id}"),
     "admin_alert": ("[Admin] {subject}", "{body}", "/admin"),
     "verification_submitted": ("We received your documents", "Thanks. An admin will review your {kind} documents soon.", "/dashboard/identity"),
     "verification_approved": ("You're approved", "Your {kind} verification was approved.", "/dashboard/identity"),
@@ -147,9 +147,9 @@ SIMPLE = {
     "offer_expired": ("Offer expired: {listing_title}", "An offer expired without a response.", "/dashboard"),
     "offer_declined": ("Offer declined: {listing_title}", "Your offer was declined.", "/dashboard/buying"),
     "saved_search_match": ("New cars match your saved search", "{count} new car(s) match \"{name}\".", "{path}"),
-    "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim. Payout and deposit release are paused while an admin reviews it.", "/dashboard/renting/{booking_id}"),
+    "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim. Payout and deposit release are paused while an admin reviews it.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
-    "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document before paying.", "/dashboard/renting/{booking_id}"),
+    "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document before paying.", "/dashboard/bookings/{booking_id}"),
 }
 
 

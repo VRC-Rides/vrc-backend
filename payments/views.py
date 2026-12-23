@@ -73,7 +73,11 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         return super().get_throttles()
 
     def get_queryset(self):
-        return _scoped_payments(self.request.user)
+        queryset = _scoped_payments(self.request.user)
+        booking_id = self.request.query_params.get('booking')
+        if booking_id and booking_id.isdigit():
+            queryset = queryset.filter(booking_id=int(booking_id))
+        return queryset
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), 'viewer': self.request.user}

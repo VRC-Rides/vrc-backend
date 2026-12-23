@@ -139,6 +139,27 @@ class PaymentsFlowTests(StripeMixin, APITestCase):
         self._auth_as(make_user())
         self.assertEqual(len(self.client.get(url).data), 0)
 
+    def test_payment_list_filters_by_booking_within_scope(self):
+        mine = Payment.objects.create(
+            customer=self.customer, organization=self.organization, booking=self.booking,
+            amount=Decimal('100.00'), currency='USD', status=Payment.Status.SUCCEEDED,
+            gateway=Payment.Gateway.STRIPE, transaction_id='pi_filter_1',
+        )
+        Payment.objects.create(
+            customer=self.other_customer, organization=self.organization, booking=self.other_booking,
+            amount=Decimal('120.00'), currency='USD', status=Payment.Status.SUCCEEDED,
+            gateway=Payment.Gateway.STRIPE, transaction_id='pi_filter_2',
+        )
+        url = reverse('payment-list')
+        self._auth_as(self.host_staff)
+        res = self.client.get(url, {'booking': self.booking.id})
+        self.assertEqual([p['id'] for p in res.data], [mine.id])
+        # The filter never widens scope: another renter's booking id returns nothing.
+        self._auth_as(self.customer)
+        self.assertEqual(self.client.get(url, {'booking': self.other_booking.id}).data, [])
+        # A non-numeric value is ignored rather than raising.
+        self.assertEqual(len(self.client.get(url, {'booking': 'abc'}).data), 1)
+
     def _pending_payment(self, intent_id):
         payment = Payment.objects.create(
             customer=self.customer, organization=self.organization, booking=self.booking,

@@ -56,14 +56,9 @@ def owner_summary(org) -> dict | None:
     if org is None:
         return None
     owner = org.owner
-    rating = None
-    count = 0
-    try:
-        from trips.services import rating_summary
+    from trips.services import rating_summary
 
-        rating, count = rating_summary(owner)
-    except Exception:  # noqa: BLE001 - reviews not available yet
-        pass
+    rating, count = rating_summary(owner)
     return {
         'name': owner.display_name if owner else org.name,
         'organization_name': org.name,
