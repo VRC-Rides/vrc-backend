@@ -10,7 +10,6 @@ from .services import BookingError, mark_completed, transition
 logger = logging.getLogger(__name__)
 
 
-@shared_task
 def _waiting_for_insurance_review(booking, now) -> bool:
     """The payment window is paused while the renter's insurance proof is under
     review (the renter cannot pay until it is verified), but never past pickup."""
@@ -25,6 +24,7 @@ def _waiting_for_insurance_review(booking, now) -> bool:
     return under_review and not insurance_satisfied(booking)
 
 
+@shared_task
 def expire_bookings() -> dict:
     """Expire requests the owner did not answer (24h) and accepted bookings left
     unpaid (60 min). For unpaid ones, the PaymentIntent is cancelled at Stripe
