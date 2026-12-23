@@ -23,10 +23,8 @@ CHECKS = [
 
 
 def _sale_blocked_vehicle_ids():
-    try:
-        from marketplace.models import SaleListing
-    except Exception:  # noqa: BLE001 - marketplace app not migrated yet
-        return []
+    from marketplace.models import SaleListing
+
     return SaleListing.objects.filter(
         vehicle__isnull=False, status__in=[SaleListing.Status.UNDER_OFFER, SaleListing.Status.SOLD]
     ).values('vehicle_id')

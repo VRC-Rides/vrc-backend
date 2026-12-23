@@ -96,10 +96,8 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
         return PackageSerializer(obj.addons.filter(is_active=True), many=True).data
 
     def get_for_sale_listing_id(self, obj):
-        try:
-            from marketplace.models import SaleListing
-        except Exception:  # noqa: BLE001
-            return None
+        from marketplace.models import SaleListing
+
         listing = SaleListing.objects.filter(vehicle=obj, status=SaleListing.Status.ACTIVE).only('id').first()
         return listing.id if listing else None
 

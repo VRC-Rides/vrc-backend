@@ -17,6 +17,8 @@ from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeWebhookView
 from insurance.views import BookingInsuranceViewSet, ClaimViewSet, InsurancePolicyViewSet
 from notifications.views import NotificationTaskViewSet
+from marketplace.views import FavoriteViewSet, OfferViewSet, SaleListingViewSet, SavedSearchViewSet
+from messaging.views import ConversationViewSet, ReportViewSet
 from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet
 
 router = DefaultRouter()
@@ -37,6 +39,12 @@ router.register('booking-insurance', BookingInsuranceViewSet, basename='booking-
 router.register('damage-claims', DamageClaimViewSet, basename='damage-claim')
 router.register('reviews', ReviewViewSet, basename='review')
 router.register('claims', ClaimViewSet)
+router.register('sale-listings', SaleListingViewSet, basename='sale-listing')
+router.register('offers', OfferViewSet, basename='offer')
+router.register('favorites', FavoriteViewSet, basename='favorite')
+router.register('saved-searches', SavedSearchViewSet, basename='saved-search')
+router.register('conversations', ConversationViewSet, basename='conversation')
+router.register('reports', ReportViewSet, basename='report')
 router.register('notifications', NotificationTaskViewSet)
 router.register('analytics', AnalyticsSnapshotViewSet)
 router.register('audit-logs', AuditLogViewSet)
