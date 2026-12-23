@@ -1,71 +1,92 @@
 import logging
-import os
-from datetime import timedelta
 
 from celery import shared_task
 from django.db import transaction
 from django.utils import timezone
 
-from payments.models import Payment
-
 from .models import Booking
+from .services import BookingError, mark_completed, transition
 
 logger = logging.getLogger(__name__)
 
 
 @shared_task
-def expire_abandoned_bookings() -> int:
-    """
-    Cancel CREATED bookings older than BOOKING_EXPIRY_MINUTES (default 15) that
-    have no successful payment, freeing the held inventory window.
+def expire_bookings() -> dict:
+    """Expire requests the owner did not answer (24h) and accepted bookings left
+    unpaid (60 min). For unpaid ones, the PaymentIntent is cancelled at Stripe
+    FIRST; if it turns out the payment already succeeded, the booking is confirmed
+    instead of expired (race handled)."""
+    from payments.services import cancel_pending_payments, mark_payment_succeeded
 
-    Runs on a Celery Beat schedule (see CELERY_BEAT_SCHEDULE in settings).
-    Returns the number of bookings cancelled (handy for tests/logging).
-    """
-    minutes = int(os.getenv("BOOKING_EXPIRY_MINUTES", "15"))
-    cutoff = timezone.now() - timedelta(minutes=minutes)
+    now = timezone.now()
+    stats = {'requests_expired': 0, 'unpaid_expired': 0, 'confirmed_by_race': 0}
 
-    # Candidate bookings: still CREATED, created before the cutoff.
-    candidates = Booking.objects.filter(
-        status=Booking.Status.CREATED,
-        created_at__lt=cutoff,
-    ).values_list("id", flat=True)
-
-    cancelled = 0
-    for booking_id in list(candidates):
-        with transaction.atomic():
-            booking = (
-                Booking.objects.select_for_update()
-                .filter(id=booking_id, status=Booking.Status.CREATED)
-                .first()
-            )
-            if not booking:
-                continue
-            # Don't cancel if a payment is succeeded (race: webhook landed late) or
-            # still pending (customer may be mid-3DS). Only abandon when there's
-            # no in-flight or completed payment.
-            has_active_payment = Payment.objects.filter(
-                booking=booking,
-                status__in=(Payment.Status.PENDING, Payment.Status.SUCCEEDED),
-            ).exists()
-            if has_active_payment:
-                continue
-            booking.status = Booking.Status.CANCELLED
-            booking.save(update_fields=["status"])
-            cancelled += 1
-
-        # Notify outside the lock; best-effort.
+    for booking_id in list(
+        Booking.objects.filter(status=Booking.Status.REQUESTED, expires_at__lte=now).values_list('id', flat=True)
+    ):
         try:
-            from notifications.services import notify
+            booking = transition(booking_id, Booking.Status.EXPIRED, actor_role='system', reason='owner did not respond')
+        except BookingError:
+            continue
+        stats['requests_expired'] += 1
+        _notify(booking, 'booking_expired')
 
-            notify(
-                user=booking.user,
-                event="booking_cancelled",
-                context={"booking_id": booking.id, "reason": "expired"},
-            )
-        except Exception:  # noqa: BLE001
-            logger.exception("Failed to notify on abandoned booking %s", booking_id)
+    for booking_id in list(
+        Booking.objects.filter(
+            status__in=[Booking.Status.AWAITING_PAYMENT, Booking.Status.CREATED], expires_at__lte=now
+        ).values_list('id', flat=True)
+    ):
+        booking = Booking.objects.get(pk=booking_id)
+        try:
+            raced = cancel_pending_payments(booking)
+        except Exception:  # noqa: BLE001 - e.g. intent still processing; try next sweep
+            logger.exception('Could not cancel pending payment for booking %s', booking_id)
+            continue
+        if raced:
+            for payment in raced:
+                mark_payment_succeeded(payment=payment)
+            stats['confirmed_by_race'] += 1
+            continue
+        with transaction.atomic():
+            locked = Booking.objects.select_for_update().get(pk=booking_id)
+            if locked.status not in (Booking.Status.AWAITING_PAYMENT, Booking.Status.CREATED):
+                continue
+            transition(booking_id, Booking.Status.EXPIRED, actor_role='system', reason='not paid in time')
+        stats['unpaid_expired'] += 1
+        _notify(booking, 'booking_expired')
+    return stats
 
-    if cancelled:
-        logger.info("expire_abandoned_bookings cancelled %s booking(s)", cancelled)
-    return cancelled
+
+@shared_task
+def advance_trips() -> dict:
+    """confirmed -> in_progress at pickup time; in_progress -> completed after return time."""
+    now = timezone.now()
+    stats = {'started': 0, 'completed': 0}
+    for booking_id in list(
+        Booking.objects.filter(status=Booking.Status.CONFIRMED, start_at__lte=now).values_list('id', flat=True)
+    ):
+        try:
+            transition(booking_id, Booking.Status.IN_PROGRESS, actor_role='system', reason='pickup time reached')
+            stats['started'] += 1
+        except BookingError:
+            continue
+    for booking in Booking.objects.filter(status=Booking.Status.IN_PROGRESS, end_at__lte=now):
+        try:
+            mark_completed(booking)
+            stats['completed'] += 1
+        except BookingError:
+            continue
+    return stats
+
+
+# Backwards-compatible name for the old beat entry.
+expire_abandoned_bookings = expire_bookings
+
+
+def _notify(booking, event):
+    try:
+        from notifications.services import notify
+
+        notify(user=booking.user, event=event, context={'booking_id': booking.id, 'vehicle_name': booking.vehicle.name})
+    except Exception:  # noqa: BLE001
+        logger.exception('notify failed for booking %s', booking.id)

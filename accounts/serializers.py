@@ -20,6 +20,8 @@ class UserSerializer(serializers.ModelSerializer):
             'created_at',
         ]
         read_only_fields = [
+            'email',
+            'country',
             'id',
             'role',
             'is_kyc_verified',

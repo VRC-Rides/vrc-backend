@@ -1,0 +1,204 @@
+"""
+Test helpers: factories for an approved owner with a bookable car, and an
+in-memory fake Stripe gateway (no network, records every call and key).
+"""
+
+from datetime import timedelta
+from decimal import Decimal
+from itertools import count
+from unittest.mock import patch
+
+from django.utils import timezone
+
+from accounts.models import User
+from assets.models import Vehicle, VehicleImage
+from organizations.models import Organization, OrganizationMember
+from payments.models import OrganizationPaymentSettings
+
+_seq = count(1)
+
+
+def make_user(email=None, *, admin=False, country='US', password='Pass@12345', **extra):
+    n = next(_seq)
+    return User.objects.create_user(
+        email=email or f'user{n}@test.com',
+        password=password,
+        role=User.Role.ADMIN if admin else User.Role.MEMBER,
+        country=country,
+        is_staff=admin,
+        first_name=extra.pop('first_name', f'User{n}'),
+        last_name=extra.pop('last_name', 'Test'),
+        **extra,
+    )
+
+
+def make_org(owner, *, approved=True, payouts=True, country='US'):
+    org = Organization.objects.create(name=f'{owner.email} garage', owner=owner, is_verified=approved,
+                                      country=country)
+    OrganizationMember.objects.create(user=owner, organization=org, role=OrganizationMember.Role.OWNER)
+    OrganizationPaymentSettings.objects.create(
+        organization=org,
+        stripe_account_id=f'acct_{org.id}' if payouts else '',
+        stripe_account_country=country if payouts else '',
+        stripe_payouts_enabled=payouts,
+        stripe_details_submitted=payouts,
+        stripe_charges_enabled=payouts,
+    )
+    return org
+
+
+def make_car(org, *, year=1977, make='Chevrolet', model='Corvette', daily_rate='200.00', weekend_rate=None,
+             deposit='0', instant=True, policy='flexible', country=None, state=None, photo=True, **extra):
+    n = next(_seq)
+    country = country or org.country
+    vehicle = Vehicle.objects.create(
+        organization=org,
+        name='',
+        year=year,
+        make=make,
+        model=model,
+        country=country,
+        state=state or ('ON' if country == 'CA' else 'ID'),
+        city=extra.pop('city', 'Toronto' if country == 'CA' else 'Boise'),
+        registration_number=f'REG-{n}',
+        daily_rate=Decimal(daily_rate) if daily_rate is not None else None,
+        weekend_rate=Decimal(weekend_rate) if weekend_rate else None,
+        security_deposit=Decimal(deposit),
+        instant_book=instant,
+        cancellation_policy=policy,
+        drive_mode=extra.pop('drive_mode', Vehicle.DriveMode.CHAUFFEUR_ONLY),
+        **extra,
+    )
+    if photo:
+        VehicleImage.objects.create(vehicle=vehicle, image=f'vehicles/{vehicle.id}/photo.jpg', position=1)
+    return vehicle
+
+
+def owner_with_car(**car_kwargs):
+    country = car_kwargs.pop('org_country', car_kwargs.get('country') or 'US')
+    owner = make_user(country=country)
+    org = make_org(owner, country=country)
+    return owner, org, make_car(org, **car_kwargs)
+
+
+def days_from_now(days, hours=0):
+    return timezone.now() + timedelta(days=days, hours=hours)
+
+
+class FakeStripe:
+    """Stand-in for payments.gateways.stripe.StripeGateway."""
+
+    def __init__(self, *, settle_currency=None, exchange_rate=None):
+        self.calls = []
+        self.intents = {}
+        self.settle_currency = settle_currency
+        self.exchange_rate = exchange_rate
+        self.fail_transfer = False
+        self.fail_hold = False
+        self.cancel_raises_status = None  # e.g. 'succeeded' to simulate the race
+        self._n = count(1)
+
+    def _record(self, name, **kwargs):
+        self.calls.append((name, kwargs))
+
+    def keys(self, name):
+        return [kw.get('idempotency_key') for n, kw in self.calls if n == name]
+
+    def count(self, name):
+        return sum(1 for n, _ in self.calls if n == name)
+
+    def ensure_customer(self, *, user):
+        self._record('ensure_customer', user=user.id)
+        return user.stripe_customer_id or f'cus_{user.id.hex[:8]}'
+
+    def charge_customer(self, amount, currency, metadata, *, idempotency_key=None, customer_id=None):
+        self._record('charge_customer', amount=amount, currency=currency, metadata=metadata,
+                     idempotency_key=idempotency_key, customer_id=customer_id)
+        for intent in self.intents.values():
+            if intent.get('idempotency_key') == idempotency_key and idempotency_key:
+                return dict(intent)
+        intent_id = f'pi_{next(self._n)}'
+        intent = {'id': intent_id, 'status': 'requires_payment_method', 'client_secret': f'{intent_id}_secret',
+                  'amount': amount, 'currency': currency, 'idempotency_key': idempotency_key}
+        self.intents[intent_id] = intent
+        return dict(intent)
+
+    def set_status(self, intent_id, status):
+        self.intents.setdefault(intent_id, {'id': intent_id, 'client_secret': f'{intent_id}_secret'})['status'] = status
+
+    def retrieve_intent(self, intent_id):
+        self._record('retrieve_intent', intent_id=intent_id)
+        intent = self.intents.get(intent_id) or {'id': intent_id, 'status': 'requires_payment_method',
+                                                 'client_secret': f'{intent_id}_secret'}
+        return dict(intent)
+
+    def cancel_intent(self, intent_id, *, idempotency_key):
+        self._record('cancel_intent', intent_id=intent_id, idempotency_key=idempotency_key)
+        if self.cancel_raises_status:
+            self.set_status(intent_id, self.cancel_raises_status)
+            raise RuntimeError('This PaymentIntent cannot be canceled.')
+        self.set_status(intent_id, 'canceled')
+        return {'id': intent_id, 'status': 'canceled'}
+
+    def get_charge_settlement(self, intent_id):
+        self._record('get_charge_settlement', intent_id=intent_id)
+        intent = self.intents.get(intent_id, {})
+        amount = Decimal(str(intent.get('amount') or 0))
+        currency = (intent.get('currency') or 'USD').upper()
+        settle = (self.settle_currency or currency).upper()
+        rate = self.exchange_rate if settle != currency else None
+        settled = (amount * Decimal(str(rate))).quantize(Decimal('0.01')) if rate else amount
+        return {'charge_id': f'ch_{intent_id}', 'payment_method_id': 'pm_card', 'settlement_currency': settle,
+                'settlement_amount': settled, 'exchange_rate': Decimal(str(rate)) if rate else None}
+
+    def transfer_to_host(self, organization, amount, currency, *, idempotency_key=None, source_transaction=None,
+                         transfer_group=None, metadata=None):
+        self._record('transfer_to_host', organization=organization.id, amount=amount, currency=currency,
+                     idempotency_key=idempotency_key, source_transaction=source_transaction)
+        if self.fail_transfer:
+            raise RuntimeError('Stripe transfer failed')
+        return {'id': f'tr_{idempotency_key}', 'status': 'succeeded'}
+
+    def reverse_transfer(self, transfer_id, amount, *, idempotency_key):
+        self._record('reverse_transfer', transfer_id=transfer_id, amount=amount, idempotency_key=idempotency_key)
+        return {'id': f'trr_{next(self._n)}'}
+
+    def refund_payment(self, payment_id, amount=None, *, idempotency_key=None, metadata=None):
+        self._record('refund_payment', payment_id=payment_id, amount=amount, idempotency_key=idempotency_key)
+        return {'id': f're_{idempotency_key}', 'status': 'succeeded'}
+
+    def fetch_status(self, payment_id):
+        return {'id': payment_id, 'status': self.intents.get(payment_id, {}).get('status', 'unknown')}
+
+    def place_hold(self, *, amount, currency, customer_id, payment_method_id, idempotency_key, metadata):
+        self._record('place_hold', amount=amount, currency=currency, idempotency_key=idempotency_key)
+        if self.fail_hold:
+            raise RuntimeError('Your card was declined.')
+        intent_id = f'pi_hold_{next(self._n)}'
+        self.intents[intent_id] = {'id': intent_id, 'status': 'requires_capture'}
+        return {'id': intent_id, 'status': 'requires_capture'}
+
+    def capture_hold(self, intent_id, *, amount, idempotency_key):
+        self._record('capture_hold', intent_id=intent_id, amount=amount, idempotency_key=idempotency_key)
+        return {'id': intent_id, 'status': 'succeeded'}
+
+    def create_connected_account(self, *, country, email, organization_id):
+        self._record('create_connected_account', country=country, organization_id=organization_id)
+        return {'id': f'acct_new_{organization_id}'}
+
+    def create_account_link(self, *, account_id, refresh_url, return_url):
+        self._record('create_account_link', account_id=account_id)
+        return {'url': f'https://connect.stripe.test/{account_id}', 'expires_at': 0}
+
+
+class StripeMixin:
+    """Patch the gateway for a TestCase: self.stripe is the FakeStripe."""
+
+    stripe_kwargs = {}
+
+    def setUp(self):
+        super().setUp()
+        self.stripe = FakeStripe(**self.stripe_kwargs)
+        patcher = patch('payments.services._get_gateway_adapter', return_value=self.stripe)
+        patcher.start()
+        self.addCleanup(patcher.stop)

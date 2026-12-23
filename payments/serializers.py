@@ -3,39 +3,49 @@ from rest_framework import serializers
 from .models import Deposit, Payment
 
 
+OWNER_ONLY_FIELDS = (
+    'commission_amount', 'host_payout_amount', 'payout_status', 'payout_reference', 'payout_attempts',
+    'payout_last_error', 'payout_due_at', 'payout_hold', 'payout_hold_reason', 'transfer_amount',
+    'transfer_currency', 'transfer_reversed_amount', 'settlement_currency', 'settlement_amount', 'exchange_rate',
+)
+ADMIN_ONLY_FIELDS = ('idempotency_key', 'payment_method_id', 'charge_id', 'payout_started_at')
+
+
 class PaymentSerializer(serializers.ModelSerializer):
-    # Transient, non-persistent gateway data needed by the frontend to complete
-    # the charge (Stripe client_secret, Razorpay order_id+key_id). Only populated
-    # immediately after create_booking_payment(); always null on list/retrieve.
+    # Transient gateway data the client needs to complete the charge (Stripe
+    # client_secret). Populated on create/resume only; null on list/retrieve.
     provider_data = serializers.SerializerMethodField()
 
     class Meta:
         model = Payment
-        fields = '__all__'
-        read_only_fields = [
-            'id',
-            'customer',
-            'organization',
-            'amount',
-            'currency',
-            'status',
-            'gateway',
-            'transaction_id',
-            'idempotency_key',
-            'commission_amount',
-            'host_payout_amount',
-            'refunded_amount',
-            'payout_status',
-            'payout_reference',
-            'payout_attempts',
-            'payout_last_error',
-            'created_at',
-            'updated_at',
-            'provider_data',
+        fields = [
+            'id', 'customer', 'organization', 'booking', 'amount', 'currency', 'status', 'gateway',
+            'transaction_id', 'idempotency_key', 'commission_amount', 'host_payout_amount', 'refunded_amount',
+            'charge_id', 'payment_method_id', 'settlement_currency', 'settlement_amount', 'exchange_rate',
+            'payout_status', 'payout_reference', 'payout_attempts', 'payout_last_error', 'payout_due_at',
+            'payout_hold', 'payout_hold_reason', 'payout_started_at', 'transfer_amount', 'transfer_currency',
+            'transfer_reversed_amount', 'dispute_status', 'created_at', 'updated_at', 'provider_data',
         ]
+        read_only_fields = fields
 
     def get_provider_data(self, obj):
         return getattr(obj, '_provider_data', None)
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        viewer = self.context.get('viewer')
+        if viewer is None:
+            return data
+        from vrcrides.access import is_admin, is_org_member
+
+        if is_admin(viewer):
+            return data
+        for key in ADMIN_ONLY_FIELDS:
+            data.pop(key, None)
+        if not is_org_member(viewer, instance.organization_id):
+            for key in OWNER_ONLY_FIELDS:
+                data.pop(key, None)
+        return data
 
 
 class PaymentCreateSerializer(serializers.Serializer):
@@ -43,17 +53,23 @@ class PaymentCreateSerializer(serializers.Serializer):
 
 
 class RefundSerializer(serializers.Serializer):
-    amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False)
+    amount = serializers.DecimalField(max_digits=12, decimal_places=2, required=False, min_value=0)
+    note = serializers.CharField(required=False, allow_blank=True, max_length=1000)
 
 
 class DepositSerializer(serializers.ModelSerializer):
     class Meta:
         model = Deposit
-        fields = '__all__'
-        read_only_fields = ['id', 'created_at']
+        fields = [
+            'id', 'booking', 'amount', 'currency', 'status', 'authorized_at', 'authorize_after', 'release_after',
+            'captured_amount', 'last_error', 'is_released', 'created_at',
+        ]
+        read_only_fields = fields
 
 
 class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
+    payouts_ready = serializers.BooleanField(read_only=True)
+
     """Read-only on most fields; razorpay_account_id is writable via PATCH for
     hosts that complete Razorpay onboarding out-of-band."""
 
@@ -68,8 +84,10 @@ class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
             "stripe_charges_enabled",
             "stripe_payouts_enabled",
             "stripe_details_submitted",
-            "razorpay_account_id",
+            "stripe_account_country",
+            "last_payout_failure",
             "preferred_currency",
+            "payouts_ready",
             "updated_at",
         ]
         read_only_fields = [

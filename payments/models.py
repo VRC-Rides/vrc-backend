@@ -2,12 +2,15 @@ from django.db import models
 
 
 class Payment(models.Model):
+    """The renter's charge for one booking (rental only; the deposit is a separate hold)."""
+
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
         SUCCEEDED = 'succeeded', 'Succeeded'
         SUCCESS = 'success', 'Success (Legacy)'
         FAILED = 'failed', 'Failed'
         REFUNDED = 'refunded', 'Refunded'
+        CANCELED = 'canceled', 'Canceled'
 
     class Gateway(models.TextChoices):
         STRIPE = 'stripe', 'Stripe'
@@ -18,6 +21,13 @@ class Payment(models.Model):
         PROCESSING = 'processing', 'Processing'
         PAID = 'paid', 'Paid'
         FAILED = 'failed', 'Failed'
+        NOT_DUE = 'not_due', 'Nothing to pay'
+
+    class DisputeStatus(models.TextChoices):
+        NONE = '', 'None'
+        OPEN = 'open', 'Open'
+        WON = 'won', 'Won'
+        LOST = 'lost', 'Lost'
 
     customer = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='payments', null=True, blank=True)
     organization = models.ForeignKey(
@@ -37,15 +47,82 @@ class Payment(models.Model):
     commission_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     host_payout_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     refunded_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    # Stripe charge + settlement (a CAD charge may settle in USD on the platform balance).
+    charge_id = models.CharField(max_length=120, blank=True)
+    payment_method_id = models.CharField(max_length=120, blank=True)
+    settlement_currency = models.CharField(max_length=3, blank=True)
+    settlement_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    exchange_rate = models.DecimalField(max_digits=14, decimal_places=8, null=True, blank=True)
+
+    # Owner payout (transfer to the connected account), due 24h after trip completion.
     payout_status = models.CharField(max_length=20, choices=PayoutStatus.choices, default=PayoutStatus.PENDING)
-    payout_reference = models.CharField(max_length=120, blank=True)
+    payout_reference = models.CharField(max_length=120, blank=True)  # Stripe transfer id
     payout_attempts = models.PositiveIntegerField(default=0)
     payout_last_error = models.TextField(blank=True)
+    payout_due_at = models.DateTimeField(null=True, blank=True)
+    payout_hold = models.BooleanField(default=False)
+    payout_hold_reason = models.CharField(max_length=200, blank=True)
+    payout_started_at = models.DateTimeField(null=True, blank=True)
+    transfer_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    transfer_currency = models.CharField(max_length=3, blank=True)
+    transfer_reversed_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+
+    dispute_status = models.CharField(max_length=10, choices=DisputeStatus.choices, blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['payout_status', 'payout_due_at'])]
+
+    def __str__(self) -> str:
+        return f'Payment<{self.transaction_id}:{self.status}>'
+
+
+class Refund(models.Model):
+    """One refund of a Payment, plus the proportional transfer reversal if the owner was paid."""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Pending'
+        SUCCEEDED = 'succeeded', 'Succeeded'
+        FAILED = 'failed', 'Failed'
+
+    class Reason(models.TextChoices):
+        CANCELLATION = 'cancellation', 'Cancellation policy'
+        ADMIN = 'admin', 'Admin refund'
+        LATE_PAYMENT = 'late_payment', 'Payment arrived after booking ended'
+        LISTING_SOLD = 'listing_sold', 'Car sold'
+
+    payment = models.ForeignKey(Payment, on_delete=models.CASCADE, related_name='refunds')
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    reason = models.CharField(max_length=20, choices=Reason.choices)
+    note = models.TextField(blank=True)
+    status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
+    idempotency_key = models.CharField(max_length=120, unique=True)
+    stripe_refund_id = models.CharField(max_length=120, blank=True)
+    reversal_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    reversal_id = models.CharField(max_length=120, blank=True)
+    created_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    last_error = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f'Refund<{self.payment_id}:{self.amount}:{self.status}>'
+
+
+class Dispute(models.Model):
+    payment = models.ForeignKey(Payment, on_delete=models.CASCADE, related_name='disputes')
+    stripe_dispute_id = models.CharField(max_length=120, unique=True)
+    amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    currency = models.CharField(max_length=3, blank=True)
+    reason = models.CharField(max_length=60, blank=True)
+    status = models.CharField(max_length=40, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     def __str__(self) -> str:
-        return f'Payment<{self.transaction_id}:{self.status}>'
+        return f'Dispute<{self.stripe_dispute_id}:{self.status}>'
 
 
 class OrganizationPaymentSettings(models.Model):
@@ -55,12 +132,14 @@ class OrganizationPaymentSettings(models.Model):
         related_name='payment_settings',
     )
     stripe_account_id = models.CharField(max_length=120, blank=True)
-    # Stripe-Connect onboarding state. `stripe_charges_enabled` flips True only
-    # after Stripe confirms the connected account can accept charges (driven by
-    # the `account.updated` webhook). Until then, payment create is blocked.
+    stripe_account_country = models.CharField(max_length=2, blank=True)
+    # Connect onboarding state, driven by the `account.updated` webhook. Owners are
+    # paid by transfer (separate charges and transfers), so payouts_enabled is the
+    # flag that gates listing; charges happen on the platform account.
     stripe_charges_enabled = models.BooleanField(default=False)
     stripe_payouts_enabled = models.BooleanField(default=False)
     stripe_details_submitted = models.BooleanField(default=False)
+    last_payout_failure = models.TextField(blank=True)
     razorpay_account_id = models.CharField(max_length=120, blank=True)
     preferred_currency = models.CharField(max_length=3, default='USD')
     updated_at = models.DateTimeField(auto_now=True)
@@ -68,16 +147,46 @@ class OrganizationPaymentSettings(models.Model):
     def __str__(self) -> str:
         return f'OrgPaymentSettings<{self.organization_id}>'
 
+    @property
+    def payouts_ready(self) -> bool:
+        return bool(self.stripe_account_id and self.stripe_payouts_enabled and self.stripe_details_submitted)
+
 
 class Deposit(models.Model):
+    """Security deposit: a separate card authorization (manual capture), never part of the rental charge."""
+
+    class Status(models.TextChoices):
+        SCHEDULED = 'scheduled', 'Scheduled'
+        AUTHORIZED = 'authorized', 'Authorized'
+        RELEASED = 'released', 'Released'
+        CAPTURED = 'captured', 'Captured'
+        FAILED = 'failed', 'Declined'
+        CANCELED = 'canceled', 'Not needed'
+
     user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='deposits')
+    booking = models.OneToOneField(
+        'bookings.Booking', on_delete=models.CASCADE, related_name='deposit', null=True, blank=True
+    )
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3, default='USD')
     payment = models.OneToOneField('payments.Payment', on_delete=models.SET_NULL, null=True, blank=True, related_name='deposit')
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.SCHEDULED)
+    payment_intent_id = models.CharField(max_length=120, blank=True)
+    authorized_at = models.DateTimeField(null=True, blank=True)
+    authorize_after = models.DateTimeField(null=True, blank=True)
+    release_after = models.DateTimeField(null=True, blank=True)
+    captured_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    capture_approved_by = models.ForeignKey(
+        'accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+'
+    )
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
     is_released = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     def __str__(self) -> str:
-        return f'Deposit<{self.user_id}:{self.amount}>'
+        return f'Deposit<{self.user_id}:{self.amount}:{self.status}>'
 
 
 class PaymentWebhookEvent(models.Model):
@@ -92,6 +201,8 @@ class PaymentWebhookEvent(models.Model):
     payload = models.JSONField(default=dict, blank=True)
     processed = models.BooleanField(default=False)
     processed_at = models.DateTimeField(null=True, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

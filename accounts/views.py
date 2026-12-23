@@ -1,5 +1,7 @@
 from rest_framework.viewsets import ModelViewSet
 
+from vrcrides.access import is_admin
+
 from .models import User
 from .permissions import IsAdminOrSelfForUserViewSet
 from .serializers import UserSerializer
@@ -13,6 +15,6 @@ class UserViewSet(ModelViewSet):
     def get_queryset(self):
         user = self.request.user
         queryset = User.objects.all().order_by('-created_at')
-        if user.is_superuser or user.role == User.Role.ADMIN:
+        if is_admin(user):
             return queryset
         return queryset.filter(id=user.id)

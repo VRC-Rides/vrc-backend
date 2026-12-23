@@ -1,7 +1,51 @@
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+
+from vrcrides.geo import currency_for_country, default_timezone_for, era_for_year
 
 
 class Vehicle(models.Model):
+    class Country(models.TextChoices):
+        US = 'US', 'United States'
+        CA = 'CA', 'Canada'
+
+    class Era(models.TextChoices):
+        VINTAGE = 'vintage', 'Vintage'
+        CLASSIC = 'classic', 'Classic'
+        RETRO = 'retro', 'Retro'
+        MODERN = 'modern', 'Modern'
+
+    class DistanceUnit(models.TextChoices):
+        MILES = 'mi', 'Miles'
+        KM = 'km', 'Kilometres'
+
+    class Transmission(models.TextChoices):
+        MANUAL = 'manual', 'Manual'
+        AUTOMATIC = 'automatic', 'Automatic'
+        OTHER = 'other', 'Other'
+
+    class Fuel(models.TextChoices):
+        GASOLINE = 'gasoline', 'Gasoline'
+        DIESEL = 'diesel', 'Diesel'
+        ELECTRIC = 'electric', 'Electric'
+        HYBRID = 'hybrid', 'Hybrid'
+        OTHER = 'other', 'Other'
+
+    class Condition(models.TextChoices):
+        CONCOURS = 'concours', 'Concours'
+        EXCELLENT = 'excellent', 'Excellent'
+        GOOD = 'good', 'Good'
+        FAIR = 'fair', 'Fair'
+        PROJECT = 'project', 'Project'
+
+    class DriveMode(models.TextChoices):
+        SELF_DRIVE = 'self_drive', 'Self-drive'
+        CHAUFFEUR_ONLY = 'chauffeur_only', 'Chauffeur only'
+
+    class CancellationPolicy(models.TextChoices):
+        FLEXIBLE = 'flexible', 'Flexible'
+        STRICT = 'strict', 'Strict'
+
     name = models.CharField(max_length=120)
     organization = models.ForeignKey(
         'organizations.Organization',
@@ -10,16 +54,72 @@ class Vehicle(models.Model):
         null=True,
         blank=True,
     )
-    category = models.CharField(max_length=80)
+    # Legacy free-text category; kept in sync with `era` for old clients.
+    category = models.CharField(max_length=80, blank=True)
+
+    # Collector-car details
+    year = models.PositiveIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1886), MaxValueValidator(2100)]
+    )
+    make = models.CharField(max_length=80, blank=True)
+    model = models.CharField(max_length=80, blank=True)
+    trim = models.CharField(max_length=80, blank=True)
+    era = models.CharField(max_length=10, choices=Era.choices, blank=True, db_index=True)
+    description = models.TextField(blank=True)
+    mileage = models.PositiveIntegerField(null=True, blank=True)
+    distance_unit = models.CharField(max_length=2, choices=DistanceUnit.choices, default=DistanceUnit.MILES)
+    transmission = models.CharField(max_length=10, choices=Transmission.choices, blank=True)
+    fuel = models.CharField(max_length=10, choices=Fuel.choices, blank=True)
+    condition = models.CharField(max_length=10, choices=Condition.choices, blank=True)
+    capacity = models.PositiveIntegerField(default=1)  # seats
+
+    # Location (exact address and pickup instructions are private)
+    country = models.CharField(max_length=2, choices=Country.choices, default=Country.US, db_index=True)
+    state = models.CharField(max_length=120, blank=True)  # state or province code/name
     city = models.CharField(max_length=120, blank=True, db_index=True)
-    state = models.CharField(max_length=120, blank=True)
+    postal_code = models.CharField(max_length=12, blank=True)
+    address_line = models.CharField(max_length=200, blank=True)
+    pickup_instructions = models.TextField(blank=True)
+    timezone = models.CharField(max_length=64, blank=True)
     registration_number = models.CharField(max_length=40, unique=True)
-    capacity = models.PositiveIntegerField(default=1)
+
+    # Rules
+    min_renter_age = models.PositiveIntegerField(default=25, validators=[MinValueValidator(18), MaxValueValidator(99)])
+    daily_distance_limit = models.PositiveIntegerField(null=True, blank=True)
+    drive_mode = models.CharField(max_length=15, choices=DriveMode.choices, default=DriveMode.SELF_DRIVE)
+
+    # Pricing (currency comes from the car's country, never from the user)
+    currency = models.CharField(max_length=3, default='USD')
+    daily_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    weekend_rate = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True)
+    min_days = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1), MaxValueValidator(60)])
+    security_deposit = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    cancellation_policy = models.CharField(
+        max_length=10, choices=CancellationPolicy.choices, default=CancellationPolicy.FLEXIBLE
+    )
+    instant_book = models.BooleanField(default=False)
+
+    # Owner's intent to list for rent; public visibility also requires the listing gate.
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True)
 
     def __str__(self) -> str:
         return self.name
+
+    def save(self, *args, **kwargs):
+        self.era = era_for_year(self.year) or self.era or ''
+        if self.era:
+            self.category = self.era
+        self.currency = currency_for_country(self.country)
+        if not self.timezone:
+            self.timezone = default_timezone_for(self.country, self.state)
+        if not self.name and (self.year or self.make or self.model):
+            self.name = ' '.join(str(p) for p in (self.year, self.make, self.model) if p)
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            kwargs['update_fields'] = set(update_fields) | {'era', 'category', 'currency', 'timezone', 'name'}
+        super().save(*args, **kwargs)
 
 
 def vehicle_image_upload_to(instance, filename):
@@ -44,9 +144,17 @@ class VehicleImage(models.Model):
 
 
 class Package(models.Model):
+    """Optional add-on for a booking (e.g. decorated car for a wedding).
+
+    New add-ons belong to one vehicle and use its currency. Legacy global
+    packages (vehicle is null) are kept so old bookings still load, but they
+    cannot be added to new bookings.
+    """
+
     name = models.CharField(max_length=120)
     description = models.TextField(blank=True)
-    duration_minutes = models.PositiveIntegerField()
+    vehicle = models.ForeignKey(Vehicle, on_delete=models.CASCADE, related_name='addons', null=True, blank=True)
+    duration_minutes = models.PositiveIntegerField(default=0)
     base_price = models.DecimalField(max_digits=10, decimal_places=2)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)

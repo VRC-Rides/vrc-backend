@@ -9,7 +9,11 @@ class Organization(models.Model):
         on_delete=models.CASCADE,
         related_name="owned_organizations",
     )
+    # Approval of the owner (identity + ownership docs). Set by admin review.
     is_verified = models.BooleanField(default=False)
+    country = models.CharField(max_length=2, default="US")
+    # A personal organization is created automatically by "List my car".
+    is_personal = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:

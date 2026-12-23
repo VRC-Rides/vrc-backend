@@ -9,8 +9,11 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ReadOnlyModelViewSet
 
-from accounts.models import User
+from django.conf import settings
+from django.http import Http404
+
 from organizations.models import Organization
+from vrcrides.access import can_manage_org, is_admin, org_ids_for
 
 from .connect import (
     set_razorpay_account_id,
@@ -25,11 +28,7 @@ from .serializers import (
 
 
 def _user_can_manage_org(user, organization: Organization) -> bool:
-    if user.is_superuser or user.role == User.Role.ADMIN:
-        return True
-    if user.role != User.Role.HOST_STAFF:
-        return False
-    return organization.members.filter(user=user).exists()
+    return can_manage_org(user, organization)
 
 
 class OrganizationPayoutViewSet(ReadOnlyModelViewSet):
@@ -49,15 +48,10 @@ class OrganizationPayoutViewSet(ReadOnlyModelViewSet):
 
     def get_queryset(self):
         user = self.request.user
-        if user.is_superuser or user.role == User.Role.ADMIN:
-            return OrganizationPaymentSettings.objects.select_related("organization").all()
-        if user.role == User.Role.HOST_STAFF:
-            return (
-                OrganizationPaymentSettings.objects.select_related("organization")
-                .filter(organization__members__user=user)
-                .distinct()
-            )
-        return self.queryset
+        queryset = OrganizationPaymentSettings.objects.select_related("organization")
+        if is_admin(user):
+            return queryset.all()
+        return queryset.filter(organization_id__in=org_ids_for(user))
 
     def _resolve_org(self, organization_id) -> Organization:
         org = get_object_or_404(Organization, pk=organization_id)
@@ -82,15 +76,16 @@ class OrganizationPayoutViewSet(ReadOnlyModelViewSet):
                 refresh_url=serializer.validated_data["refresh_url"],
                 return_url=serializer.validated_data["return_url"],
                 business_email=getattr(request.user, "email", None),
-                country=getattr(org.owner, "country", "US") or "US",
             )
-        except ImproperlyConfigured as exc:
+        except (ImproperlyConfigured, ValueError) as exc:
             raise ValidationError(str(exc)) from exc
         return Response(payload, status=status.HTTP_200_OK)
 
     @action(detail=True, methods=["post"], url_path="razorpay_account")
     def razorpay_account(self, request, organization_id=None):
         """Set the Razorpay fund_account_id for this org (manual, host pastes it in)."""
+        if not settings.RAZORPAY_ENABLED:
+            raise Http404()
         org = self._resolve_org(organization_id)
         serializer = RazorpayAccountSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

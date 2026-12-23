@@ -1,6 +1,6 @@
 from rest_framework.permissions import BasePermission
 
-from .models import User
+from vrcrides.access import is_admin
 
 
 class IsAdminOrSelfForUserViewSet(BasePermission):
@@ -11,7 +11,7 @@ class IsAdminOrSelfForUserViewSet(BasePermission):
         if not user or not user.is_authenticated:
             return False
 
-        if user.is_superuser or user.role == User.Role.ADMIN:
+        if is_admin(user):
             return True
 
         if view.action in {"retrieve", "update", "partial_update"}:
@@ -20,6 +20,6 @@ class IsAdminOrSelfForUserViewSet(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         user = request.user
-        if user.is_superuser or user.role == User.Role.ADMIN:
+        if is_admin(user):
             return True
         return obj.id == user.id

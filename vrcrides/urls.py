@@ -10,7 +10,7 @@ from .views import health_live, health_ready
 from accounts.views import UserViewSet
 from users.views import KYCProfileViewSet
 from organizations.views import OrganizationViewSet
-from assets.views import PackageViewSet, VehicleViewSet
+from assets.views import PackageViewSet, RegionsView, VehicleViewSet
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeWebhookView
@@ -21,12 +21,12 @@ from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet
 router = DefaultRouter()
 router.register('users', UserViewSet)
 router.register('kyc', KYCProfileViewSet)
-router.register('organizations', OrganizationViewSet)
-router.register('vehicles', VehicleViewSet)
-router.register('packages', PackageViewSet)
-router.register('bookings', BookingViewSet)
-router.register('payments', PaymentViewSet)
-router.register('deposits', DepositViewSet)
+router.register('organizations', OrganizationViewSet, basename='organization')
+router.register('vehicles', VehicleViewSet, basename='vehicle')
+router.register('packages', PackageViewSet, basename='package')
+router.register('bookings', BookingViewSet, basename='booking')
+router.register('payments', PaymentViewSet, basename='payment')
+router.register('deposits', DepositViewSet, basename='deposit')
 router.register('org-payouts', OrganizationPayoutViewSet, basename='org-payouts')
 router.register('policies', InsurancePolicyViewSet)
 router.register('claims', ClaimViewSet)
@@ -42,8 +42,10 @@ urlpatterns = [
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),
-    path('api/webhooks/razorpay/', RazorpayWebhookView.as_view(), name='razorpay_webhook'),
+    path('api/meta/regions/', RegionsView.as_view(), name='regions'),
     path('api/', include(router.urls)),
 ]
+if settings.RAZORPAY_ENABLED:  # legacy India gateway; off for the US/Canada launch
+    urlpatterns.insert(0, path('api/webhooks/razorpay/', RazorpayWebhookView.as_view(), name='razorpay_webhook'))
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

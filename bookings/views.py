@@ -1,175 +1,179 @@
-from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
-from django.utils.dateparse import parse_datetime
-from rest_framework import status
+from django.utils.dateparse import parse_date, parse_datetime
+from rest_framework import mixins, status
 from rest_framework.decorators import action
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
-from rest_framework.viewsets import ModelViewSet
 from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.viewsets import GenericViewSet
 
-from accounts.models import User
-from assets.models import Package
-from vrcrides.permissions import IsAdminOrCustomerCreateHostStaffReadOnly
+from assets.models import Package, Vehicle
+from vrcrides.access import is_admin, org_ids_for
+
 from .models import Booking
-from .pricing import compute_quote, compute_total_amount
-from .serializers import BookingSerializer
+from .pricing import PricingError, compute_quote, local_window
+from .serializers import BookingCreateSerializer, BookingEventSerializer, BookingSerializer
+from .services import (
+    BookingError,
+    accept_request,
+    cancel_booking,
+    cancellation_preview,
+    create_booking,
+    decline_request,
+)
 
 
-class BookingViewSet(ModelViewSet):
-    queryset = Booking.objects.none()
+def _resolve_window(vehicle, data):
+    start_at, end_at = data.get('start_at'), data.get('end_at')
+    if isinstance(start_at, str):
+        start_at = parse_datetime(start_at)
+    if isinstance(end_at, str):
+        end_at = parse_datetime(end_at)
+    if start_at and end_at:
+        return start_at, end_at
+    start_date, end_date = data.get('start_date'), data.get('end_date')
+    if isinstance(start_date, str):
+        start_date = parse_date(start_date)
+    if isinstance(end_date, str):
+        end_date = parse_date(end_date)
+    if not (start_date and end_date):
+        raise ValidationError('Provide start_date and end_date.')
+    if end_date <= start_date:
+        raise ValidationError('Return date must be after pickup date.')
+    return local_window(vehicle, start_date, end_date)
+
+
+class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, GenericViewSet):
+    """One account, two sides: `?as=renter` (my trips) or `?as=owner` (bookings of
+    my cars). Without `as`, both. Admins see everything with `?scope=all`."""
+
     serializer_class = BookingSerializer
-    permission_classes = [IsAdminOrCustomerCreateHostStaffReadOnly]
+    permission_classes = [IsAuthenticated]
 
     def get_queryset(self):
-        queryset = Booking.objects.select_related(
-            'user',
-            'package',
-            'vehicle',
-            'vehicle__organization',
-        ).all().order_by('-id')
-
         user = self.request.user
-        if not user.is_authenticated:
-            return Booking.objects.none()
+        queryset = Booking.objects.select_related('vehicle', 'vehicle__organization', 'user', 'package').prefetch_related(
+            'vehicle__images'
+        ).order_by('-start_at', '-id')
+        as_role = self.request.query_params.get('as')
+        renter_q = Q(user=user)
+        owner_q = Q(vehicle__organization_id__in=org_ids_for(user))
+        if is_admin(user) and (self.request.query_params.get('scope') == 'all' or as_role is None and self.action != 'list'):
+            scoped = queryset
+        elif as_role == 'renter':
+            scoped = queryset.filter(renter_q)
+        elif as_role == 'owner':
+            scoped = queryset.filter(owner_q)
+        else:
+            scoped = queryset.filter(renter_q | owner_q)
+        status_filter = self.request.query_params.get('status')
+        if status_filter:
+            scoped = scoped.filter(status__in=[s.strip() for s in status_filter.split(',') if s.strip()])
+        when = self.request.query_params.get('when')
+        from django.utils import timezone
 
-        if user.is_superuser or user.role == User.Role.ADMIN:
-            return queryset
+        if when == 'upcoming':
+            scoped = scoped.filter(end_at__gte=timezone.now())
+        elif when == 'past':
+            scoped = scoped.filter(end_at__lt=timezone.now())
+        return scoped.distinct()
 
-        if user.role == User.Role.CUSTOMER:
-            return queryset.filter(user=user)
+    def get_serializer_context(self):
+        return {**super().get_serializer_context(), 'viewer': self.request.user}
 
-        if user.role == User.Role.HOST_STAFF:
-            return queryset.filter(
-                vehicle__organization__members__user=user
-            ).distinct()
-
-        return Booking.objects.none()
-
-    def perform_create(self, serializer):
-        user = self.request.user
-
-        vehicle = serializer.validated_data.get('vehicle')
-        package = serializer.validated_data.get('package')
-        if vehicle is None or package is None:
-            raise ValidationError('Vehicle and package are required.')
-
-        if not vehicle.is_active:
-            raise ValidationError('Selected vehicle is not available.')
-        if not package.is_active:
-            raise ValidationError('Selected package is not available.')
-
-        start_at = serializer.validated_data.get('start_at')
-        end_at = serializer.validated_data.get('end_at')
-        if not start_at or not end_at or start_at >= end_at:
-            raise ValidationError('Booking start/end time is invalid.')
-
-        is_admin = user.is_superuser or user.role == User.Role.ADMIN
-        if not is_admin and user.role != User.Role.CUSTOMER:
-            raise PermissionDenied('Only customers can create bookings.')
-
-        # Server-authoritative pricing — ignore any total_amount sent by the client.
-        total_amount = compute_total_amount(package=package, start_at=start_at, end_at=end_at)
-
-        # Atomic conflict check: lock the vehicle row and re-check for overlapping
-        # active bookings before insert. Without this, two concurrent customers can
-        # both pass an availability check and both create bookings for the same range.
-        with transaction.atomic():
-            from assets.models import Vehicle  # local import to avoid cycle
-            Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
-
-            conflict = Booking.objects.filter(
-                vehicle=vehicle,
-                status__in=[Booking.Status.CREATED, Booking.Status.CONFIRMED],
-                start_at__lt=end_at,
-                end_at__gt=start_at,
-            ).exists()
-            if conflict:
-                raise ValidationError(
-                    'This vehicle is already booked for the requested dates.'
-                )
-
-            save_kwargs = {'total_amount': total_amount}
-            if is_admin:
-                save_kwargs['user'] = serializer.validated_data.get('user', user)
-            else:
-                save_kwargs['user'] = user
-            booking = serializer.save(**save_kwargs)
-
-        # Best-effort confirmation email (outside the lock).
-        from notifications.services import notify
-        notify(
-            user=booking.user,
-            event='booking_created',
-            context={
-                'booking_id': booking.id,
-                'vehicle_name': getattr(booking.vehicle, 'name', ''),
-                'start_date': booking.start_at.date().isoformat(),
-                'end_date': booking.end_at.date().isoformat(),
-                'total_amount': str(booking.total_amount),
-                'currency': 'USD',
-            },
-        )
+    def create(self, request, *args, **kwargs):
+        serializer = BookingCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        vehicle = get_object_or_404(Vehicle.objects.select_related('organization'), pk=data['vehicle'])
+        package = None
+        if data.get('package'):
+            package = get_object_or_404(Package, pk=data['package'])
+        start_at, end_at = _resolve_window(vehicle, data)
+        try:
+            booking = create_booking(
+                user=request.user, vehicle=vehicle, start_at=start_at, end_at=end_at, package=package,
+                message=data.get('message', ''),
+            )
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(BookingSerializer(booking, context=self.get_serializer_context()).data,
+                        status=status.HTTP_201_CREATED)
 
     @action(detail=False, methods=['get'], permission_classes=[AllowAny])
     def quote(self, request):
-        """
-        Public pricing quote so the UI can show an authoritative breakdown
-        before a booking is created. Query params: package, start_at, end_at.
-        Returns the same numbers the server will charge.
-        """
-        package_id = request.query_params.get('package')
-        start_raw = request.query_params.get('start_at')
-        end_raw = request.query_params.get('end_at')
-        if not (package_id and start_raw and end_raw):
-            raise ValidationError('package, start_at and end_at are required.')
+        """Public price breakdown for a car and dates (same calculation as booking)."""
+        vehicle_id = request.query_params.get('vehicle')
+        if not vehicle_id:
+            raise ValidationError('vehicle is required.')
+        vehicle = get_object_or_404(Vehicle, pk=vehicle_id)
+        package = None
+        if request.query_params.get('package'):
+            package = get_object_or_404(Package, pk=request.query_params['package'])
+        start_at, end_at = _resolve_window(vehicle, request.query_params)
+        try:
+            quote = compute_quote(vehicle=vehicle, start_at=start_at, end_at=end_at, package=package)
+        except PricingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(quote.public_dict())
 
-        package = get_object_or_404(Package, pk=package_id)
-        start_at = parse_datetime(start_raw)
-        end_at = parse_datetime(end_raw)
-        if not start_at or not end_at:
-            raise ValidationError('start_at and end_at must be ISO datetimes.')
-        if start_at >= end_at:
-            raise ValidationError('start_at must be before end_at.')
-
-        quote = compute_quote(package=package, start_at=start_at, end_at=end_at)
-        return Response(quote.as_dict(), status=status.HTTP_200_OK)
+    def _get_for_action(self, pk):
+        booking = get_object_or_404(Booking.objects.select_related('vehicle', 'vehicle__organization', 'user'), pk=pk)
+        if self.get_queryset().filter(pk=booking.pk).exists() or is_admin(self.request.user):
+            return booking
+        raise PermissionDenied('Not your booking.')
 
     @action(detail=True, methods=['post'])
-    def cancel(self, request, pk=None):
-        booking = self.get_object()
-        user = request.user
+    def accept(self, request, pk=None):
+        booking = self._get_for_action(pk)
+        try:
+            booking = accept_request(booking, actor=request.user)
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(BookingSerializer(booking, context=self.get_serializer_context()).data)
 
-        if not (user.is_superuser or user.role == User.Role.ADMIN or booking.user_id == user.id):
-            raise PermissionDenied('You can only cancel your own booking.')
-
-        if booking.status in {Booking.Status.CANCELLED, Booking.Status.COMPLETED}:
-            raise ValidationError('This booking cannot be cancelled.')
-
-        booking.status = Booking.Status.CANCELLED
-        booking.save(update_fields=['status'])
-        return Response({'ok': True, 'status': booking.status}, status=status.HTTP_200_OK)
+    @action(detail=True, methods=['post'])
+    def decline(self, request, pk=None):
+        booking = self._get_for_action(pk)
+        try:
+            booking = decline_request(booking, actor=request.user, reason=request.data.get('reason', '')[:1000])
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(BookingSerializer(booking, context=self.get_serializer_context()).data)
 
     @action(detail=True, methods=['post'])
     def confirm(self, request, pk=None):
-        booking = self.get_object()
-        user = request.user
+        """Removed: only a successful payment confirms a booking."""
+        raise ValidationError('Bookings are confirmed automatically when payment succeeds.')
 
-        if user.is_superuser or user.role == User.Role.ADMIN:
-            pass
-        elif user.role == User.Role.HOST_STAFF:
-            organization = booking.vehicle.organization
-            if organization is None:
-                raise PermissionDenied('This booking is not associated with an organization.')
-            is_member = organization.members.filter(user=user).exists()
-            if not is_member:
-                raise PermissionDenied('You are not allowed to confirm this booking.')
-        else:
-            raise PermissionDenied('You are not allowed to confirm this booking.')
+    @action(detail=True, methods=['get'], url_path='cancel_preview')
+    def cancel_preview(self, request, pk=None):
+        booking = self._get_for_action(pk)
+        try:
+            data = cancellation_preview(booking, user=request.user, as_role=request.query_params.get('as'))
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(data)
 
-        if booking.status != Booking.Status.CREATED:
-            raise ValidationError('Only newly created bookings can be confirmed.')
+    @action(detail=True, methods=['post'])
+    def cancel(self, request, pk=None):
+        booking = self._get_for_action(pk)
+        try:
+            booking = cancel_booking(
+                booking, user=request.user, reason=(request.data.get('reason') or '')[:1000],
+                as_role=request.data.get('as'),
+            )
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response({
+            'ok': True,
+            'status': booking.status,
+            'refund_amount': str(booking.refund_amount),
+            'booking': BookingSerializer(booking, context=self.get_serializer_context()).data,
+        })
 
-        booking.status = Booking.Status.CONFIRMED
-        booking.save(update_fields=['status'])
-        return Response({'ok': True, 'status': booking.status}, status=status.HTTP_200_OK)
+    @action(detail=True, methods=['get'])
+    def events(self, request, pk=None):
+        booking = self._get_for_action(pk)
+        return Response(BookingEventSerializer(booking.events.all(), many=True).data)

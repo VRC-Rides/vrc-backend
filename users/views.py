@@ -6,7 +6,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
-from accounts.models import User
+from vrcrides.access import is_admin
 from organizations.models import Organization
 from vrcrides.permissions import IsAdminOnly
 from .models import KYCProfile
@@ -24,7 +24,7 @@ class KYCProfileViewSet(ModelViewSet):
     def get_permissions(self):
         # Submission and reading own profile are open to any authenticated user;
         # everything else (list across users, approve/deny) is admin-only.
-        if self.action in {'create', 'me'}:
+        if self.action in {'create', 'me', 'list', 'retrieve'}:
             return [IsAuthenticated()]
         return [IsAdminOnly()]
 
@@ -32,7 +32,7 @@ class KYCProfileViewSet(ModelViewSet):
         user = self.request.user
         if not user.is_authenticated:
             return KYCProfile.objects.none()
-        if user.is_superuser or user.role == User.Role.ADMIN:
+        if is_admin(user):
             return self.queryset
         return self.queryset.filter(user=user)
 
