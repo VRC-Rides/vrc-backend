@@ -5,7 +5,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
-from .views import health_live, health_ready
+from .views import health_jobs, health_live, health_ready
 
 from accounts.views import UserViewSet
 from users.views import DriverLicenseViewSet, KYCProfileViewSet
@@ -52,6 +52,7 @@ router.register('audit-logs', AuditLogViewSet)
 urlpatterns = [
     path('health/live/', health_live, name='health_live'),
     path('health/ready/', health_ready, name='health_ready'),
+    path('health/jobs/', health_jobs, name='health_jobs'),
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.auth_urls')),
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),

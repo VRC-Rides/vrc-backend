@@ -131,6 +131,26 @@ class StripeGateway(PaymentGateway):
         transfer = self._stripe.Transfer.create(**params, idempotency_key=idempotency_key)
         return {'id': transfer['id'], 'status': 'succeeded'}
 
+    def list_transfers(self, *, transfer_group: str) -> list[dict]:
+        """Transfers already made for one booking (to find one whose response was lost)."""
+        page = self._stripe.Transfer.list(transfer_group=transfer_group, limit=100)
+        return [
+            {
+                'id': t['id'], 'amount': from_minor(t['amount']), 'currency': (t['currency'] or '').upper(),
+                'amount_reversed': from_minor(_get(t, 'amount_reversed') or 0),
+                'metadata': dict(_get(t, 'metadata') or {}), 'transfer_group': _get(t, 'transfer_group'),
+            }
+            for t in page.auto_paging_iter()
+        ]
+
+    def retrieve_account(self, account_id: str) -> dict:
+        account = self._stripe.Account.retrieve(account_id)
+        return {
+            'id': account['id'], 'charges_enabled': _get(account, 'charges_enabled'),
+            'payouts_enabled': _get(account, 'payouts_enabled'), 'details_submitted': _get(account, 'details_submitted'),
+            'capabilities': dict(_get(account, 'capabilities') or {}),
+        }
+
     def reverse_transfer(self, transfer_id: str, amount: Decimal, *, idempotency_key: str) -> dict:
         reversal = self._stripe.Transfer.create_reversal(
             transfer_id, amount=to_minor(amount), idempotency_key=idempotency_key

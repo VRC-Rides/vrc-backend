@@ -31,7 +31,7 @@ from django.utils import timezone
 
 from bookings.models import Booking
 
-from .gateways.stripe import USABLE_INTENT_STATUSES, StripeGateway
+from .gateways.stripe import USABLE_INTENT_STATUSES, StripeGateway, to_minor
 from .models import Deposit, Dispute, OrganizationPaymentSettings, Payment, PaymentWebhookEvent, Refund
 
 logger = logging.getLogger(__name__)
@@ -280,9 +280,11 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
         payment = refund_payment(payment=payment, amount=None, reason=Refund.Reason.LATE_PAYMENT,
                                  idempotency_key=f'refund-payment-{payment.id}-late')
         Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE)
-        _notify(payment.customer, 'refund_issued', booking_id=booking.id, amount=str(payment.amount),
-                currency=payment.currency)
-        return Payment.objects.get(pk=payment.pk)
+        payment = Payment.objects.get(pk=payment.pk)
+        if payment.refunded_amount >= payment.amount:  # else it is retried and the renter told then
+            _notify(payment.customer, 'refund_issued', booking_id=booking.id, amount=str(payment.amount),
+                    currency=payment.currency)
+        return payment
 
     _notify(payment.customer, 'payment_succeeded', booking_id=payment.booking_id, amount=str(payment.amount),
             currency=payment.currency)
@@ -344,18 +346,136 @@ def cancel_pending_payments(booking: Booking) -> list[Payment]:
 # ---------------------------------------------------------------------------
 # Refunds
 # ---------------------------------------------------------------------------
+# Refunds the platform issues on its own (not an admin at the keyboard): a failure
+# at Stripe must not lose them, so they are recorded and retried.
+AUTOMATIC_REFUND_REASONS = {Refund.Reason.CANCELLATION, Refund.Reason.LATE_PAYMENT, Refund.Reason.LISTING_SOLD}
+REFUND_RETRY_DELAYS_MINUTES = (5, 15, 30, 60)  # then hourly
+REFUND_ALERT_AFTER_ATTEMPTS = 3
+# Stripe keeps idempotency keys for 24 hours; retrying with the same key after that
+# could refund twice, so automatic retries stop and an admin takes over.
+REFUND_RETRY_WINDOW = timedelta(hours=23)
+
+
+def _outstanding_refunds(payment: Payment, exclude_pk=None) -> Decimal:
+    """Automatic refunds recorded but not yet through at Stripe (waiting for a retry)."""
+    queryset = Refund.objects.filter(payment=payment, status=Refund.Status.FAILED, next_retry_at__isnull=False)
+    if exclude_pk:
+        queryset = queryset.exclude(pk=exclude_pk)
+    return sum((r.amount for r in queryset), Decimal('0'))
+
+
+def _send_refund(payment: Payment, refund: Refund) -> None:
+    """Refund at Stripe and reverse the owner's share if they were already paid, then
+    record it. Raises on a gateway error. Safe to repeat: both Stripe calls use keys
+    derived from the refund's own idempotency key."""
+    adapter = _get_gateway_adapter(payment.gateway)
+    result = adapter.refund_payment(
+        payment.transaction_id, refund.amount, idempotency_key=refund.idempotency_key,
+        metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id), 'reason': refund.reason},
+    )
+    if (result.get('status') or '').lower() in ('failed', 'canceled'):
+        raise PaymentError(f"Stripe refund {result.get('id', '')} {result.get('status')}")
+    refund.stripe_refund_id = result.get('id', '')
+
+    fully_refunded = payment.refunded_amount + refund.amount >= payment.amount
+    if fully_refunded and not payment.payout_reference and payment.payout_attempts:
+        # An earlier payout attempt may have created a transfer we never heard back
+        # about. The payout will not run again (nothing is left to pay), so find that
+        # transfer now and take all of it back.
+        existing = _existing_transfer(adapter, payment)
+        if existing is not None:
+            adopted = _adopt_transfer(adapter, payment, existing, Decimal('0'),
+                                      (existing.get('currency') or '').upper())
+            for field, value in adopted.items():
+                setattr(payment, field, value)
+            payment.payout_status = Payment.PayoutStatus.PAID
+
+    # Proportional transfer reversal if the owner has already been paid.
+    if payment.payout_reference and payment.transfer_amount:
+        # The owner's share of *this* refund, in the transfer currency. (Scaling
+        # transfer_amount instead under-reverses after earlier partial refunds,
+        # because transfer_amount already excludes them.)
+        available = _q(payment.transfer_amount - payment.transfer_reversed_amount)
+        owner_part = payment.host_payout_amount * refund.amount / payment.amount
+        reversal = min(available, _q(_to_transfer_currency(payment, owner_part)))
+        if reversal > 0:
+            rev = adapter.reverse_transfer(payment.payout_reference, reversal,
+                                           idempotency_key=f'{refund.idempotency_key}-reversal')
+            refund.reversal_amount = reversal
+            refund.reversal_id = rev.get('id', '')
+            payment.transfer_reversed_amount = _q(payment.transfer_reversed_amount + reversal)
+
+    refund.status = Refund.Status.SUCCEEDED
+    refund.last_error = ''
+    refund.next_retry_at = None
+    refund.save()
+    payment.refunded_amount = _q(payment.refunded_amount + refund.amount)
+    payment.status = Payment.Status.REFUNDED if payment.refunded_amount >= payment.amount else Payment.Status.SUCCEEDED
+    if payment.refunded_amount >= payment.amount and payment.payout_status != Payment.PayoutStatus.PAID:
+        payment.payout_status = Payment.PayoutStatus.NOT_DUE
+    payment.save()
+    Booking.objects.filter(pk=payment.booking_id).update(refund_amount=payment.refunded_amount, updated_at=timezone.now())
+
+
+def _record_refund_failure(refund: Refund, exc: Exception) -> bool:
+    """Schedule the next retry (same key). Returns True when admins should be alerted."""
+    refund.attempts += 1
+    refund.status = Refund.Status.FAILED
+    refund.last_error = str(exc)[:2000]
+    created = refund.created_at or timezone.now()
+    delays = REFUND_RETRY_DELAYS_MINUTES
+    delay = delays[refund.attempts - 1] if refund.attempts <= len(delays) else 60
+    next_at = timezone.now() + timedelta(minutes=delay)
+    gave_up = next_at - created > REFUND_RETRY_WINDOW
+    refund.next_retry_at = None if gave_up else next_at
+    refund.save(update_fields=['attempts', 'status', 'last_error', 'next_retry_at'])
+    return gave_up or refund.attempts == REFUND_ALERT_AFTER_ATTEMPTS
+
+
+def _past_retry_window(refund: Refund) -> bool:
+    """Stripe keeps idempotency keys for 24h; we stop retrying at 23h."""
+    return bool(refund.created_at) and timezone.now() - refund.created_at >= REFUND_RETRY_WINDOW
+
+
+def _alert_refund_failure(refund: Refund) -> None:
+    if refund.next_retry_at is None:
+        subject = 'Automatic refund failed: needs manual review'
+        tail = ('Automatic retries have stopped. Check the payment in the Stripe dashboard first: an earlier '
+                'attempt may have gone through. Only if no refund exists there, refund it from Admin > Bookings.')
+    else:
+        subject = 'Automatic refund keeps failing'
+        tail = f'It is retried automatically (next try {refund.next_retry_at:%Y-%m-%d %H:%M} UTC).'
+    alert_admins(
+        subject,
+        f'Refund {refund.id} of {refund.amount} {refund.currency} on payment {refund.payment_id} '
+        f'({refund.get_reason_display()}) failed {refund.attempts} times: {refund.last_error}. {tail}',
+        refund_id=refund.id, payment_id=refund.payment_id,
+    )
+
+
 def refund_payment(*, payment: Payment, amount: Decimal | None = None, reason: str = Refund.Reason.ADMIN,
                    actor=None, note: str = '', idempotency_key: str | None = None) -> Payment:
-    """Refund part or all of a payment and reverse the owner's transfer proportionally."""
+    """Refund part or all of a payment and reverse the owner's transfer proportionally.
+
+    Admin refunds raise if Stripe fails (nothing is recorded; the admin retries).
+    Automatic refunds (cancellation, late payment, sold car) never raise for a Stripe
+    failure: the refund is recorded as FAILED and retried by retry_failed_refunds with
+    the same idempotency key."""
     key = idempotency_key or f'refund-{uuid4()}'
+    automatic = reason in AUTOMATIC_REFUND_REASONS
+    alert = False
     with transaction.atomic():
         payment = Payment.objects.select_for_update().get(pk=payment.pk)
         existing = Refund.objects.filter(idempotency_key=key).first()
         if existing and existing.status == Refund.Status.SUCCEEDED:
             return payment
+        if existing and existing.status == Refund.Status.FAILED and existing.next_retry_at is not None:
+            return payment  # already recorded and scheduled for retry
+        if existing and existing.status == Refund.Status.FAILED and _past_retry_window(existing):
+            return payment  # Stripe may have dropped the key: never resend (admins were alerted)
         if payment.status not in PAID_STATUSES:
             raise PaymentError('Only succeeded payments can be refunded.')
-        remaining = _q(payment.amount - payment.refunded_amount)
+        remaining = _q(payment.amount - payment.refunded_amount - _outstanding_refunds(payment))
         if remaining <= 0:
             raise PaymentError('Cannot refund beyond booking amount.')
         refund_amount = remaining if amount is None else _q(amount)
@@ -366,41 +486,51 @@ def refund_payment(*, payment: Payment, amount: Decimal | None = None, reason: s
             payment=payment, amount=refund_amount, currency=payment.currency, reason=reason, note=note,
             idempotency_key=key, created_by=actor if getattr(actor, 'is_authenticated', False) else None,
         )
-        adapter = _get_gateway_adapter(payment.gateway)
-        result = adapter.refund_payment(
-            payment.transaction_id, refund_amount, idempotency_key=key,
-            metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id), 'reason': reason},
-        )
-        refund.stripe_refund_id = result.get('id', '')
-
-        # Proportional transfer reversal if the owner has already been paid.
-        if payment.payout_reference and payment.transfer_amount:
-            # The owner's share of *this* refund, in the transfer currency. (Scaling
-            # transfer_amount instead under-reverses after earlier partial refunds,
-            # because transfer_amount already excludes them.)
-            available = _q(payment.transfer_amount - payment.transfer_reversed_amount)
-            owner_part = payment.host_payout_amount * refund_amount / payment.amount
-            reversal = min(available, _q(_to_transfer_currency(payment, owner_part)))
-            if reversal > 0:
-                rev = adapter.reverse_transfer(payment.payout_reference, reversal, idempotency_key=f'{key}-reversal')
-                refund.reversal_amount = reversal
-                refund.reversal_id = rev.get('id', '')
-                payment.transfer_reversed_amount = _q(payment.transfer_reversed_amount + reversal)
-
-        refund.status = Refund.Status.SUCCEEDED
-        refund.save()
-        payment.refunded_amount = _q(payment.refunded_amount + refund_amount)
-        payment.status = Payment.Status.REFUNDED if payment.refunded_amount >= payment.amount else Payment.Status.SUCCEEDED
-        if payment.refunded_amount >= payment.amount and payment.payout_status != Payment.PayoutStatus.PAID:
-            payment.payout_status = Payment.PayoutStatus.NOT_DUE
-        payment.save()
-        Booking.objects.filter(pk=payment.booking_id).update(
-            refund_amount=payment.refunded_amount, updated_at=timezone.now()
-        )
+        try:
+            with transaction.atomic():
+                _send_refund(payment, refund)
+        except Exception as exc:  # noqa: BLE001 - automatic refunds are kept and retried
+            if not automatic:
+                raise
+            logger.exception('Automatic refund %s failed; will retry', refund.id)
+            payment.refresh_from_db()
+            alert = _record_refund_failure(refund, exc)
+    if alert:
+        _alert_refund_failure(refund)
     if reason == Refund.Reason.ADMIN:
         _notify(payment.customer, 'refund_issued', booking_id=payment.booking_id, amount=str(refund_amount),
                 currency=payment.currency)
     return payment
+
+
+def retry_refund(refund_id) -> Refund:
+    """One scheduled retry of a failed automatic refund, with its original key."""
+    alert = False
+    payment = None
+    with transaction.atomic():
+        refund = Refund.objects.select_for_update().get(pk=refund_id)
+        if refund.status != Refund.Status.FAILED or refund.next_retry_at is None:
+            return refund
+        if _past_retry_window(refund):
+            # Late run (workers were down): Stripe may have dropped the key, and a resend
+            # could refund twice if an earlier call went through. Stop and hand to admins.
+            refund.next_retry_at = None
+            refund.save(update_fields=['next_retry_at'])
+            alert = True
+        else:
+            payment = Payment.objects.select_for_update().get(pk=refund.payment_id)
+            try:
+                with transaction.atomic():
+                    _send_refund(payment, refund)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning('Retry of refund %s failed: %s', refund.id, exc)
+                alert = _record_refund_failure(refund, exc)
+    if alert:
+        _alert_refund_failure(refund)
+    elif refund.status == Refund.Status.SUCCEEDED:
+        _notify(payment.customer, 'refund_issued', booking_id=payment.booking_id, amount=str(refund.amount),
+                currency=payment.currency)
+    return refund
 
 
 def refund_for_cancellation(booking: Booking, *, amount: Decimal, actor=None) -> Payment | None:
@@ -433,6 +563,8 @@ def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     charge's own exchange rate)."""
     if not payment.amount:
         return Decimal('0'), Decimal('0'), payment.currency
+    # Payouts never run while a refund is being retried (see payout_eligible_q), so
+    # only refunds that went through reduce the share.
     kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
     share = _q(payment.host_payout_amount * kept_ratio)
     return share, _q(_to_transfer_currency(payment, share)), payment.settlement_currency.upper()
@@ -473,6 +605,9 @@ def payout_eligible_q():
         & Q(payout_hold=False)
         & ~Q(dispute_status=Payment.DisputeStatus.OPEN)
         & (Q(booking__status=Booking.Status.COMPLETED) | Q(booking__status=Booking.Status.CANCELLED))
+        # Wait while a refund is being retried: the owner's share depends on it.
+        & ~Q(pk__in=Refund.objects.filter(status=Refund.Status.FAILED, next_retry_at__isnull=False)
+             .values('payment_id'))
     )
 
 
@@ -495,6 +630,48 @@ def claim_payout(payment_id) -> bool:
 
 
 SETTLEMENT_HOLD_REASON = 'Waiting for Stripe settlement'
+
+
+def _payout_key(payment: Payment, share: Decimal) -> str:
+    """Stable while the amount is unchanged; a new key once a refund changes it
+    (Stripe rejects a reused key with a different amount). A retry looks up any
+    existing transfer before a new key is ever used."""
+    if share == _q(payment.host_payout_amount):
+        return f'payout-{payment.id}'
+    return f'payout-{payment.id}-{to_minor(share)}'
+
+
+def _existing_transfer(adapter, payment: Payment) -> dict | None:
+    if not hasattr(adapter, 'list_transfers'):
+        return None
+    found = [t for t in adapter.list_transfers(transfer_group=f'booking-{payment.booking_id}')
+             if str((t.get('metadata') or {}).get('payment_id')) == str(payment.id)]
+    if len(found) > 1:
+        raise PaymentError(f'{len(found)} transfers already exist for payment {payment.id}; check Stripe.')
+    return found[0] if found else None
+
+
+def _adopt_transfer(adapter, payment: Payment, transfer: dict, amount: Decimal, currency: str) -> dict:
+    """Record a transfer an earlier attempt created, and reverse what it overpaid
+    (the owner's share dropped after a refund). Never sends another transfer."""
+    sent = _q(transfer['amount'])
+    sent_currency = (transfer.get('currency') or '').upper()
+    already_reversed = _q(transfer.get('amount_reversed') or 0)
+    if sent_currency != currency:
+        alert_admins('Payout currency mismatch', f'Payment {payment.id}: transfer {transfer["id"]} was sent in '
+                     f'{sent_currency}, expected {currency}. Recorded as is; check it in Stripe.', payment_id=payment.id)
+        excess = Decimal('0')
+    else:
+        excess = _q(sent - already_reversed - amount)
+    if excess > 0:
+        adapter.reverse_transfer(transfer['id'], excess, idempotency_key=f'payout-{payment.id}-adjust-{to_minor(amount)}')
+        already_reversed = _q(already_reversed + excess)
+    elif excess < 0:
+        alert_admins('Owner underpaid', f'Payment {payment.id}: transfer {transfer["id"]} sent {sent} {sent_currency}, '
+                     f'owner is owed {amount} {currency}. No second transfer was sent; settle it by hand.',
+                     payment_id=payment.id)
+    return {'payout_reference': transfer['id'], 'transfer_amount': sent, 'transfer_currency': sent_currency,
+            'transfer_reversed_amount': already_reversed}
 
 
 def refresh_settlement(payment: Payment) -> bool:
@@ -549,34 +726,42 @@ def execute_payout(payment_id) -> Payment:
             held = True
         else:
             try:
+                if _outstanding_refunds(payment) > 0:
+                    # A refund started failing after the claim: wait for it (not a failure).
+                    Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.PENDING,
+                                                                 updated_at=timezone.now())
+                    return Payment.objects.get(pk=payment.pk)
                 share, amount, currency = payout_amounts(payment)
-                if amount <= 0:
+                adapter = _get_gateway_adapter(payment.gateway)
+                # A retry first looks for a transfer an earlier attempt may have created
+                # (e.g. Stripe made it but the response was lost): never send a second one.
+                existing = _existing_transfer(adapter, payment) if payment.payout_attempts > 1 else None
+                if amount <= 0 and existing is None:
                     Payment.objects.filter(pk=payment.pk).update(payout_status=Payment.PayoutStatus.NOT_DUE,
                                                                  updated_at=timezone.now())
                     return Payment.objects.get(pk=payment.pk)
-                settings_obj = getattr(payment.organization, 'payment_settings', None)
-                if not settings_obj or not settings_obj.stripe_account_id or not settings_obj.stripe_payouts_enabled:
-                    raise PaymentError("Owner's payout account is not enabled.")
-                adapter = _get_gateway_adapter(payment.gateway)
-                result = adapter.transfer_to_host(
-                    organization=payment.organization,
-                    amount=amount,
-                    currency=currency,
-                    idempotency_key=f'payout-{payment.id}',
-                    source_transaction=payment.charge_id or None,
-                    transfer_group=f'booking-{payment.booking_id}',
-                    metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
-                )
-            except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries with the same key
+                if existing is not None:
+                    paid = _adopt_transfer(adapter, payment, existing, max(amount, Decimal('0')), currency)
+                else:
+                    settings_obj = getattr(payment.organization, 'payment_settings', None)
+                    if not settings_obj or not settings_obj.payouts_ready:
+                        raise PaymentError("Owner's payout account is not enabled.")
+                    result = adapter.transfer_to_host(
+                        organization=payment.organization,
+                        amount=amount,
+                        currency=currency,
+                        idempotency_key=_payout_key(payment, share),
+                        source_transaction=payment.charge_id or None,
+                        transfer_group=f'booking-{payment.booking_id}',
+                        metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
+                    )
+                    paid = {'payout_reference': result.get('id', ''), 'transfer_amount': amount,
+                            'transfer_currency': currency}
+            except Exception as exc:  # noqa: BLE001 - persist failure; the sweep retries
                 failure = exc
             else:
                 Payment.objects.filter(pk=payment.pk).update(
-                    payout_status=Payment.PayoutStatus.PAID,
-                    payout_reference=result.get('id', ''),
-                    transfer_amount=amount,
-                    transfer_currency=currency,
-                    payout_last_error='',
-                    updated_at=timezone.now(),
+                    payout_status=Payment.PayoutStatus.PAID, payout_last_error='', updated_at=timezone.now(), **paid,
                 )
     if held:
         alert_admins(
@@ -680,12 +865,22 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
 
 
 def _deposit_declined(deposit: Deposit) -> None:
+    """A hold (first or re-authorization) failed: tell the renter, the owner and the admins."""
     booking = deposit.booking
+    reauth = bool(deposit.authorized_at)
     _notify(booking.user, 'deposit_declined', booking_id=booking.id, amount=str(deposit.amount),
             currency=deposit.currency)
     org = booking.vehicle.organization
     if org and org.owner_id:
         _notify(org.owner, 'owner_deposit_declined', booking_id=booking.id)
+    what = 'Deposit re-authorization failed' if reauth else 'Deposit hold declined'
+    alert_admins(
+        what,
+        f'Booking {booking.id} ({booking.status}): the {deposit.amount} {deposit.currency} deposit hold could not be '
+        f'{"renewed" if reauth else "placed"}: {deposit.last_error or "declined"}. '
+        f'{"The car may be out without a valid hold. " if reauth else ""}Contact the renter and owner.',
+        deposit_id=deposit.id, booking_id=booking.id,
+    )
 
 
 def release_deposit(deposit: Deposit) -> Deposit:
@@ -695,6 +890,13 @@ def release_deposit(deposit: Deposit) -> Deposit:
         deposit.status = Deposit.Status.RELEASED
         deposit.is_released = True
     elif deposit.status in (Deposit.Status.SCHEDULED, Deposit.Status.FAILED):
+        if deposit.status == Deposit.Status.FAILED and deposit.payment_intent_id:
+            # A failed re-authorization can leave the earlier hold in place: let it go.
+            try:
+                adapter = _get_gateway_adapter(deposit.payment.gateway if deposit.payment else Payment.Gateway.STRIPE)
+                adapter.cancel_intent(deposit.payment_intent_id, idempotency_key=f'deposit-{deposit.id}-release')
+            except Exception:  # noqa: BLE001 - it may already have expired
+                logger.info('Earlier deposit hold %s could not be cancelled.', deposit.payment_intent_id)
         deposit.status = Deposit.Status.CANCELED
     deposit.save()
     return deposit
@@ -887,6 +1089,46 @@ def _handle_dispute(event_type: str, obj: dict):
         payment.save(update_fields=['dispute_status', 'payout_hold', 'payout_hold_reason', 'updated_at'])
         alert_admins(f'Dispute closed: {dispute.status}', f'Payment {payment.id}', payment_id=payment.id)
     return 'processed', payment
+
+
+def reverse_owner_transfer_for_dispute(dispute: Dispute, *, actor, note: str = '') -> Dispute:
+    """Admin action after a lost dispute: take back what is left of the owner's
+    transfer. Never automatic; audited; at most once per dispute."""
+    from adminops.models import AuditLog
+
+    with transaction.atomic():
+        dispute = Dispute.objects.select_for_update().get(pk=dispute.pk)
+        payment = Payment.objects.select_for_update().get(pk=dispute.payment_id)
+        if dispute.status != 'lost':
+            raise PaymentError('Only a lost dispute can be charged back to the owner.')
+        if dispute.owner_reversed_at:
+            raise PaymentError("The owner's transfer was already reversed for this dispute.")
+        if not payment.payout_reference:
+            raise PaymentError('The owner has not been paid for this booking, so there is nothing to reverse.')
+        available = _q(payment.transfer_amount - payment.transfer_reversed_amount)
+        if available <= 0:
+            raise PaymentError("Nothing is left of the owner's transfer to reverse.")
+        adapter = _get_gateway_adapter(payment.gateway)
+        reversal = adapter.reverse_transfer(payment.payout_reference, available,
+                                            idempotency_key=f'dispute-{dispute.id}-owner-reversal')
+        payment.transfer_reversed_amount = _q(payment.transfer_reversed_amount + available)
+        payment.save(update_fields=['transfer_reversed_amount', 'updated_at'])
+        dispute.owner_reversal_amount = available
+        dispute.owner_reversal_id = reversal.get('id', '')
+        dispute.owner_reversed_at = timezone.now()
+        dispute.owner_reversed_by = actor
+        dispute.save(update_fields=['owner_reversal_amount', 'owner_reversal_id', 'owner_reversed_at',
+                                    'owner_reversed_by', 'updated_at'])
+        AuditLog.objects.create(actor=actor, action='dispute: owner transfer reversed', metadata={
+            'dispute_id': dispute.id, 'payment_id': payment.id, 'booking_id': payment.booking_id,
+            'amount': str(available), 'currency': payment.transfer_currency, 'reversal_id': dispute.owner_reversal_id,
+            'note': note[:2000],
+        })
+    org = payment.organization
+    if org and org.owner_id:
+        _notify(org.owner, 'owner_transfer_reversed', booking_id=payment.booking_id, amount=str(available),
+                currency=payment.transfer_currency)
+    return dispute
 
 
 def _handle_refund_update(obj: dict):

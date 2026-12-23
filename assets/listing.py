@@ -60,6 +60,7 @@ def publicly_listed(queryset=None):
         & Q(organization__is_verified=True)
         & Q(organization__payment_settings__stripe_payouts_enabled=True)
         & Q(organization__payment_settings__stripe_details_submitted=True)
+        & Q(organization__payment_settings__stripe_transfers_active=True)
         & ~Q(organization__payment_settings__stripe_account_id='')
     ).filter(
         Exists(VehicleImage.objects.filter(vehicle=OuterRef('pk')))

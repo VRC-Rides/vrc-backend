@@ -282,3 +282,15 @@ class AdminDisputeViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
         queryset = Dispute.objects.select_related('payment').order_by('-id')
         status_filter = self.request.query_params.get('status')
         return queryset.filter(status=status_filter) if status_filter else queryset
+
+    @action(detail=True, methods=['post'], url_path='reverse-owner-transfer')
+    def reverse_owner_transfer(self, request, pk=None):
+        """Lost dispute: take the money back from the owner's transfer (audited)."""
+        from .services import reverse_owner_transfer_for_dispute
+
+        try:
+            dispute = reverse_owner_transfer_for_dispute(self.get_object(), actor=request.user,
+                                                         note=str(request.data.get('note') or ''))
+        except PaymentError as exc:
+            raise ValidationError({'detail': str(exc)}) from exc
+        return Response(self.get_serializer(dispute).data)

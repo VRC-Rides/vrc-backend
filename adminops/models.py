@@ -18,3 +18,16 @@ class AuditLog(models.Model):
 
     def __str__(self) -> str:
         return f'AuditLog<{self.id}:{self.action}>'
+
+
+class ScheduledJobRun(models.Model):
+    """Heartbeat for each Celery Beat job: when it last finished, and when admins
+    were last alerted that it had stopped."""
+
+    name = models.CharField(max_length=200, unique=True)
+    last_run_at = models.DateTimeField(null=True, blank=True)
+    alerted_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self) -> str:
+        return f'ScheduledJobRun<{self.name}:{self.last_run_at}>'

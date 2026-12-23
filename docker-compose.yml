@@ -1,4 +1,4 @@
-# Local prod-like stack: API + Celery worker + Postgres + Redis.
+# Local prod-like stack: API + Celery worker + Celery Beat + Postgres + Redis.
 # Boot: docker compose up --build
 # Migrate (one-off):  docker compose run --rm api python manage.py migrate
 # Seed:              docker compose run --rm api python manage.py seed_demo_data
@@ -67,6 +67,27 @@ services:
       redis:
         condition: service_healthy
     command: celery -A vrcrides worker -l info --concurrency=2
+
+  # Scheduler for expiries, payouts, refund retries, deposits and settlement re-checks.
+  # Run EXACTLY ONE instance (never scale it): two schedulers would queue every job twice.
+  # If it stops, /health/jobs/ turns 503 and admins are emailed (adminops/scheduler.py).
+  beat:
+    build: .
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://redis:6379/0
+      CELERY_RESULT_BACKEND: redis://redis:6379/0
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+    command: celery -A vrcrides beat -l info --schedule /tmp/celerybeat-schedule
 
 volumes:
   postgres_data:

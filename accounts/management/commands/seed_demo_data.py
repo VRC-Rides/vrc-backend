@@ -111,6 +111,7 @@ class Command(BaseCommand):
         OrganizationPaymentSettings.objects.update_or_create(organization=org, defaults={
             'stripe_account_id': f'acct_demo_{org.id}', 'stripe_account_country': country,
             'stripe_payouts_enabled': True, 'stripe_details_submitted': True, 'stripe_charges_enabled': True,
+            'stripe_transfers_active': True,
         })
         org.refresh_from_db()
         return org

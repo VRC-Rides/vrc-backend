@@ -43,6 +43,7 @@ def make_org(owner, *, approved=True, payouts=True, country='US'):
         stripe_payouts_enabled=payouts,
         stripe_details_submitted=payouts,
         stripe_charges_enabled=payouts,
+        stripe_transfers_active=payouts,
     )
     return org
 
@@ -107,6 +108,9 @@ class FakeStripe:
         self.fail_hold = False
         self.cancel_raises_status = None  # e.g. 'succeeded' to simulate the race
         self.settlement_pending = False  # True: charge has no balance_transaction yet (async capture)
+        self.fail_refund = False
+        self.transfers = {}  # idempotency key -> transfer, as Stripe stores them
+        self.transfer_lost_response = False  # True: transfer is created but the response never arrives
         self._n = count(1)
 
     def _record(self, name, **kwargs):
@@ -171,7 +175,22 @@ class FakeStripe:
                      idempotency_key=idempotency_key, source_transaction=source_transaction)
         if self.fail_transfer:
             raise RuntimeError('Stripe transfer failed')
+        existing = self.transfers.get(idempotency_key)
+        if existing:
+            if (existing['amount'], existing['currency']) != (amount, currency):
+                raise RuntimeError('Keys for idempotent requests can only be used with the same parameters.')
+            return {'id': existing['id'], 'status': 'succeeded'}
+        self.transfers[idempotency_key] = {
+            'id': f'tr_{idempotency_key}', 'amount': amount, 'currency': currency, 'transfer_group': transfer_group,
+            'metadata': dict(metadata or {}), 'amount_reversed': Decimal('0'),
+        }
+        if self.transfer_lost_response:
+            raise RuntimeError('Network error: no response from Stripe')
         return {'id': f'tr_{idempotency_key}', 'status': 'succeeded'}
+
+    def list_transfers(self, *, transfer_group):
+        self._record('list_transfers', transfer_group=transfer_group)
+        return [dict(t) for t in self.transfers.values() if t['transfer_group'] == transfer_group]
 
     def reverse_transfer(self, transfer_id, amount, *, idempotency_key):
         self._record('reverse_transfer', transfer_id=transfer_id, amount=amount, idempotency_key=idempotency_key)
@@ -179,6 +198,8 @@ class FakeStripe:
 
     def refund_payment(self, payment_id, amount=None, *, idempotency_key=None, metadata=None):
         self._record('refund_payment', payment_id=payment_id, amount=amount, idempotency_key=idempotency_key)
+        if self.fail_refund:
+            raise RuntimeError('Stripe refund failed')
         return {'id': f're_{idempotency_key}', 'status': 'succeeded'}
 
     def fetch_status(self, payment_id):

@@ -4,6 +4,8 @@ from django.db import connection
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 
+from adminops.scheduler import check_scheduled_jobs, check_scheduled_jobs_throttled
+
 
 @require_GET
 def health_live(request):
@@ -23,4 +25,15 @@ def health_ready(request):
         connection.ensure_connection()
     except Exception:
         return JsonResponse({"status": "unavailable", "check": "ready", "database": "down"}, status=503)
+    # The load balancer polls this endpoint, so it doubles as the Celery Beat watchdog
+    # (throttled; never changes the readiness answer).
+    check_scheduled_jobs_throttled()
     return JsonResponse({"status": "ok", "check": "ready", "database": "up"})
+
+
+@require_GET
+def health_jobs(request):
+    """Scheduled jobs (Celery Beat) are running: 503 if any is overdue. For an uptime monitor."""
+    stale = check_scheduled_jobs()
+    status = 503 if stale else 200
+    return JsonResponse({"status": "stale" if stale else "ok", "check": "jobs", "stale": stale}, status=status)
