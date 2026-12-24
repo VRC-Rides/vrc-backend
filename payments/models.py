@@ -59,6 +59,7 @@ class Payment(models.Model):
     payout_status = models.CharField(max_length=20, choices=PayoutStatus.choices, default=PayoutStatus.PENDING)
     payout_reference = models.CharField(max_length=120, blank=True)  # Stripe transfer id
     payout_attempts = models.PositiveIntegerField(default=0)
+    payout_key_version = models.PositiveIntegerField(default=0)  # bumped after a definite Stripe error
     payout_last_error = models.TextField(blank=True)
     payout_due_at = models.DateTimeField(null=True, blank=True)
     payout_hold = models.BooleanField(default=False)
@@ -86,12 +87,14 @@ class Refund(models.Model):
         PENDING = 'pending', 'Pending'
         SUCCEEDED = 'succeeded', 'Succeeded'
         FAILED = 'failed', 'Failed'
+        REPLACED = 'replaced', 'Replaced by another Stripe refund'
 
     class Reason(models.TextChoices):
         CANCELLATION = 'cancellation', 'Cancellation policy'
         ADMIN = 'admin', 'Admin refund'
         LATE_PAYMENT = 'late_payment', 'Payment arrived after booking ended'
         LISTING_SOLD = 'listing_sold', 'Car sold'
+        STRIPE_DASHBOARD = 'stripe_dashboard', 'Refunded in the Stripe dashboard'
 
     payment = models.ForeignKey(Payment, on_delete=models.CASCADE, related_name='refunds')
     amount = models.DecimalField(max_digits=12, decimal_places=2)
@@ -108,6 +111,9 @@ class Refund(models.Model):
     # Automatic refunds that fail at Stripe are retried with the same idempotency key.
     attempts = models.PositiveIntegerField(default=0)
     next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Bumped after a definite Stripe error: Stripe replays a saved error for the same key, so
+    # the next try looks for an existing refund/reversal first, then uses a new key.
+    key_version = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
@@ -127,6 +133,7 @@ class Dispute(models.Model):
     owner_reversed_at = models.DateTimeField(null=True, blank=True)
     owner_reversed_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                           related_name='+')
+    reversal_key_version = models.PositiveIntegerField(default=0)  # bumped after a definite Stripe error
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -142,14 +149,26 @@ class OrganizationPaymentSettings(models.Model):
     )
     stripe_account_id = models.CharField(max_length=120, blank=True)
     stripe_account_country = models.CharField(max_length=2, blank=True)
-    # Connect onboarding state, driven by the `account.updated` webhook. Owners are
-    # paid by transfer (separate charges and transfers), so payouts_enabled is the
-    # flag that gates listing; charges happen on the platform account.
+    # Connect onboarding state of the owner's Accounts v2 account, always re-read from Stripe
+    # (owner returns from onboarding, account events, hourly refresh). Owners are paid by
+    # transfer (separate charges and transfers); charges happen on the platform account.
     stripe_charges_enabled = models.BooleanField(default=False)
+    # configuration.recipient.capabilities.stripe_balance.payouts.status == 'active'
     stripe_payouts_enabled = models.BooleanField(default=False)
+    # Stripe's requirements are known and nothing is waiting on the owner (currently or past due).
     stripe_details_submitted = models.BooleanField(default=False)
-    # capabilities.transfers == 'active' on the connected account (needed to receive transfers).
+    # configuration.recipient.capabilities.stripe_balance.stripe_transfers.status == 'active'
     stripe_transfers_active = models.BooleanField(default=False)
+    # requirements.summary.minimum_deadline.status ('none' when nothing is due, '' when unknown).
+    stripe_requirements_status = models.CharField(max_length=20, blank=True)
+    stripe_requirements_due = models.JSONField(default=list, blank=True)  # what the owner must provide
+    stripe_action_needed = models.BooleanField(default=False)  # past due or rejected details
+    stripe_status_checked_at = models.DateTimeField(null=True, blank=True)
+    # Bumped after a definite Stripe error on account creation, so the next try uses a new key.
+    stripe_account_key_version = models.PositiveIntegerField(default=0)
+    # Stripe refused to create the account for a platform reason (error code), and when.
+    stripe_onboarding_blocked = models.CharField(max_length=80, blank=True)
+    stripe_onboarding_blocked_at = models.DateTimeField(null=True, blank=True)
     last_payout_failure = models.TextField(blank=True)
     razorpay_account_id = models.CharField(max_length=120, blank=True)
     preferred_currency = models.CharField(max_length=3, default='USD')
@@ -162,6 +181,29 @@ class OrganizationPaymentSettings(models.Model):
     def payouts_ready(self) -> bool:
         return bool(self.stripe_account_id and self.stripe_payouts_enabled and self.stripe_details_submitted
                     and self.stripe_transfers_active)
+
+    @property
+    def onboarding_status(self) -> str:
+        """not_started | in_progress | action_needed | ready | unavailable (Stripe refused the platform)."""
+        if not self.stripe_account_id:
+            if self.onboarding_blocked_now:
+                return 'unavailable'
+            return 'not_started'
+        if self.payouts_ready:
+            return 'ready'
+        if self.stripe_action_needed:
+            return 'action_needed'
+        return 'in_progress'
+
+    @property
+    def onboarding_blocked_now(self) -> bool:
+        from django.conf import settings
+        from django.utils import timezone
+
+        if not (self.stripe_onboarding_blocked and self.stripe_onboarding_blocked_at):
+            return False
+        wait = timezone.timedelta(minutes=settings.CONNECT_BLOCKED_RETRY_MINUTES)
+        return timezone.now() - self.stripe_onboarding_blocked_at < wait
 
 
 class Deposit(models.Model):

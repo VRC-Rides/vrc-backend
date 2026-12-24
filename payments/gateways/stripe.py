@@ -28,13 +28,22 @@ def from_minor(value: int | None) -> Decimal:
     return (Decimal(value or 0) / Decimal(100)).quantize(CENTS)
 
 
+def _plain(obj):
+    """A Stripe response as plain Python data. stripe-python 13+ objects are not dicts
+    (.get() and dict() raise), so every response is converted here, once."""
+    if obj is None or isinstance(obj, (str, int, float, bool)):
+        return obj
+    if hasattr(obj, 'to_dict'):
+        return obj.to_dict()  # recursive
+    return dict(obj)
+
+
 def _get(obj, key, default=None):
-    if obj is None:
+    """Read a field from plain data (or a nested id string)."""
+    if not isinstance(obj, dict):
         return default
-    try:
-        return obj[key]
-    except (KeyError, TypeError, AttributeError):
-        return getattr(obj, key, default)
+    value = obj.get(key, default)
+    return default if value is None else value
 
 
 class StripeGateway(PaymentGateway):
@@ -48,11 +57,11 @@ class StripeGateway(PaymentGateway):
     def ensure_customer(self, *, user) -> str:
         if user.stripe_customer_id:
             return user.stripe_customer_id
-        customer = self._stripe.Customer.create(
+        customer = _plain(self._stripe.Customer.create(
             email=user.email,
             metadata={'user_id': str(user.id)},
             idempotency_key=f'customer-{user.id}',
-        )
+        ))
         return customer['id']
 
     # ---- rental charge ---------------------------------------------------
@@ -79,35 +88,38 @@ class StripeGateway(PaymentGateway):
         return self._intent_dict(intent)
 
     def _intent_dict(self, intent) -> dict:
+        intent = _plain(intent)
+        latest_charge = intent.get('latest_charge')
+        payment_method = intent.get('payment_method')
         return {
             'id': _get(intent, 'id'),
             'status': _get(intent, 'status'),
             'client_secret': _get(intent, 'client_secret'),
             'publishable_key': os.getenv('STRIPE_PUBLISHABLE_KEY', ''),
-            'latest_charge': _get(intent, 'latest_charge'),
-            'payment_method': _get(intent, 'payment_method'),
+            'latest_charge': _get(latest_charge, 'id') if isinstance(latest_charge, dict) else latest_charge,
+            'payment_method': _get(payment_method, 'id') if isinstance(payment_method, dict) else payment_method,
             'amount': _get(intent, 'amount'),
             'currency': _get(intent, 'currency'),
         }
 
     def get_charge_settlement(self, intent_id: str) -> dict:
         """Charge id + what actually landed on the platform balance (currency, amount, rate)."""
-        intent = self._stripe.PaymentIntent.retrieve(
+        intent = _plain(self._stripe.PaymentIntent.retrieve(
             intent_id, expand=['latest_charge.balance_transaction']
-        )
-        charge = _get(intent, 'latest_charge')
-        bt = _get(charge, 'balance_transaction') if charge else None
-        payment_method = _get(intent, 'payment_method')
-        if isinstance(payment_method, dict) or (payment_method and not isinstance(payment_method, str)):
-            payment_method = _get(payment_method, 'id')
+        ))
+        charge = intent.get('latest_charge')
+        bt = _get(charge, 'balance_transaction')
+        payment_method = intent.get('payment_method')
+        if isinstance(payment_method, dict):
+            payment_method = payment_method.get('id')
         result = {
-            'charge_id': _get(charge, 'id') if charge and not isinstance(charge, str) else (charge or ''),
+            'charge_id': _get(charge, 'id', '') if isinstance(charge, dict) else (charge or ''),
             'payment_method_id': payment_method or '',
             'settlement_currency': '',
             'settlement_amount': None,
             'exchange_rate': None,
         }
-        if bt and not isinstance(bt, str):
+        if isinstance(bt, dict):
             result['settlement_currency'] = (_get(bt, 'currency') or '').upper()
             result['settlement_amount'] = from_minor(_get(bt, 'amount'))
             rate = _get(bt, 'exchange_rate')
@@ -128,33 +140,70 @@ class StripeGateway(PaymentGateway):
             params['source_transaction'] = source_transaction
         if transfer_group:
             params['transfer_group'] = transfer_group
-        transfer = self._stripe.Transfer.create(**params, idempotency_key=idempotency_key)
+        transfer = _plain(self._stripe.Transfer.create(**params, idempotency_key=idempotency_key))
         return {'id': transfer['id'], 'status': 'succeeded'}
 
     def list_transfers(self, *, transfer_group: str) -> list[dict]:
         """Transfers already made for one booking (to find one whose response was lost)."""
         page = self._stripe.Transfer.list(transfer_group=transfer_group, limit=100)
-        return [
-            {
-                'id': t['id'], 'amount': from_minor(t['amount']), 'currency': (t['currency'] or '').upper(),
-                'amount_reversed': from_minor(_get(t, 'amount_reversed') or 0),
-                'metadata': dict(_get(t, 'metadata') or {}), 'transfer_group': _get(t, 'transfer_group'),
-            }
-            for t in page.auto_paging_iter()
-        ]
+        found = []
+        for item in page.auto_paging_iter():
+            t = _plain(item)
+            found.append({
+                'id': t['id'], 'amount': from_minor(t.get('amount')), 'currency': (t.get('currency') or '').upper(),
+                'amount_reversed': from_minor(t.get('amount_reversed') or 0),
+                'metadata': dict(t.get('metadata') or {}), 'transfer_group': t.get('transfer_group'),
+            })
+        return found
+
+    def list_transfer_reversals(self, transfer_id: str) -> list[dict]:
+        """Reversals already made on a transfer (checked before any new reversal key is used)."""
+        page = self._stripe.Transfer.list_reversals(transfer_id, limit=100)
+        found = []
+        for item in page.auto_paging_iter():
+            r = _plain(item)
+            found.append({'id': r['id'], 'amount': from_minor(r.get('amount')), 'metadata': dict(r.get('metadata') or {})})
+        return found
+
+    # Owner accounts are Accounts v2: read readiness from the recipient configuration and the
+    # requirements, never from v1 fields. Anything missing or unrecognised stays None (not ready).
+    ACCOUNT_INCLUDE = ['configuration.recipient', 'requirements']
+
+    def _v2(self):
+        return self._stripe.StripeClient(os.getenv('STRIPE_SECRET_KEY', '')).v2.core
+
+    @staticmethod
+    def _readiness(account: dict) -> dict:
+        balance = (((account.get('configuration') or {}).get('recipient') or {}).get('capabilities') or {}) \
+            .get('stripe_balance') or {}
+
+        def status(name):
+            return (balance.get(name) or {}).get('status')
+
+        requirements = account.get('requirements')
+        due, errors, req_status = [], False, None
+        if isinstance(requirements, dict):
+            summary = (requirements.get('summary') or {}).get('minimum_deadline') or {}
+            entries = requirements.get('entries') or []
+            req_status = summary.get('status') or ('none' if not entries else None)
+            for entry in entries:
+                deadline = (entry.get('minimum_deadline') or {}).get('status')
+                if entry.get('awaiting_action_from') == 'user' and deadline in ('currently_due', 'past_due'):
+                    due.append(entry.get('description') or 'More information')
+                    errors = errors or bool(entry.get('errors'))
+        return {'id': account.get('id'), 'transfers': status('stripe_transfers'), 'payouts': status('payouts'),
+                'requirements_status': req_status, 'requirements_due': due, 'requirements_errors': errors}
 
     def retrieve_account(self, account_id: str) -> dict:
-        account = self._stripe.Account.retrieve(account_id)
-        return {
-            'id': account['id'], 'charges_enabled': _get(account, 'charges_enabled'),
-            'payouts_enabled': _get(account, 'payouts_enabled'), 'details_submitted': _get(account, 'details_submitted'),
-            'capabilities': dict(_get(account, 'capabilities') or {}),
-        }
+        account = _plain(self._v2().accounts.retrieve(account_id, {'include': self.ACCOUNT_INCLUDE}))
+        return self._readiness(account)
 
-    def reverse_transfer(self, transfer_id: str, amount: Decimal, *, idempotency_key: str) -> dict:
-        reversal = self._stripe.Transfer.create_reversal(
-            transfer_id, amount=to_minor(amount), idempotency_key=idempotency_key
-        )
+    def reverse_transfer(self, transfer_id: str, amount: Decimal, *, idempotency_key: str,
+                         metadata: dict | None = None) -> dict:
+        params = {'amount': to_minor(amount)}
+        if metadata:
+            params['metadata'] = metadata
+        reversal = _plain(self._stripe.Transfer.create_reversal(transfer_id, **params, idempotency_key=idempotency_key))
         return {'id': reversal['id']}
 
     # ---- refunds ---------------------------------------------------------
@@ -165,12 +214,26 @@ class StripeGateway(PaymentGateway):
             params['amount'] = to_minor(amount)
         if metadata:
             params['metadata'] = metadata
-        refund = self._stripe.Refund.create(**params, idempotency_key=idempotency_key)
-        return {'id': refund['id'], 'status': refund['status']}
+        refund = _plain(self._stripe.Refund.create(**params, idempotency_key=idempotency_key))
+        return {'id': refund['id'], 'status': refund.get('status')}
+
+    @staticmethod
+    def _refund_dict(r: dict) -> dict:
+        return {'id': r['id'], 'amount': from_minor(r.get('amount')), 'currency': (r.get('currency') or '').upper(),
+                'status': r.get('status'), 'payment_intent': r.get('payment_intent'),
+                'metadata': dict(r.get('metadata') or {})}
+
+    def list_refunds(self, *, payment_intent: str) -> list[dict]:
+        """Refunds already made on a payment (checked before any new refund key is used)."""
+        page = self._stripe.Refund.list(payment_intent=payment_intent, limit=100)
+        return [self._refund_dict(_plain(item)) for item in page.auto_paging_iter()]
+
+    def retrieve_refund(self, refund_id: str) -> dict:
+        return self._refund_dict(_plain(self._stripe.Refund.retrieve(refund_id)))
 
     def fetch_status(self, payment_id: str) -> dict:
-        intent = self._stripe.PaymentIntent.retrieve(payment_id)
-        return {'id': intent['id'], 'status': intent['status']}
+        intent = _plain(self._stripe.PaymentIntent.retrieve(payment_id))
+        return {'id': intent['id'], 'status': intent.get('status')}
 
     # ---- deposit holds ---------------------------------------------------
     def place_hold(self, *, amount: Decimal, currency: str, customer_id: str, payment_method_id: str,
@@ -195,27 +258,36 @@ class StripeGateway(PaymentGateway):
         return self._intent_dict(intent)
 
     # ---- Connect accounts ------------------------------------------------
-    def create_connected_account(self, *, country: str, email: str | None, organization_id: int) -> dict:
-        # Express dashboard, platform-controlled fees and losses (controller params replace
-        # the deprecated `type`). Owners only receive transfers, and cross-border
-        # US<->CA payouts require the full service agreement, so we request
-        # `transfers` and keep the default (full) agreement.
-        account = self._stripe.Account.create(
-            country=country,
-            email=email,
-            controller={
-                'stripe_dashboard': {'type': 'express'},
-                'fees': {'payer': 'application'},
-                'losses': {'payments': 'application'},
-            },
-            capabilities={'transfers': {'requested': True}},
-            metadata={'organization_id': str(organization_id)},
-            idempotency_key=f'connect-account-{organization_id}-{country}',
-        )
+    def create_connected_account(self, *, country: str, email: str, organization_id, idempotency_key: str,
+                                 metadata: dict | None = None) -> dict:
+        """POST /v2/core/accounts: Express dashboard, the platform collects fees and carries losses,
+        and the owner only receives transfers (recipient stripe_balance.stripe_transfers).
+        v2 replays a successful create for the same key (30 days) and does not replay errors."""
+        account = _plain(self._v2().accounts.create({
+            'contact_email': email,
+            'identity': {'country': country},
+            'dashboard': 'express',
+            'defaults': {'responsibilities': {'fees_collector': 'application', 'losses_collector': 'application'}},
+            'configuration': {'recipient': {'capabilities': {'stripe_balance': {'stripe_transfers': {'requested': True}}}}},
+            'metadata': metadata or {'organization_id': str(organization_id)},
+            'include': self.ACCOUNT_INCLUDE,
+        }, {'idempotency_key': idempotency_key}))
         return {'id': account['id']}
 
-    def create_account_link(self, *, account_id: str, refresh_url: str, return_url: str) -> dict:
-        link = self._stripe.AccountLink.create(
-            account=account_id, refresh_url=refresh_url, return_url=return_url, type='account_onboarding'
-        )
-        return {'url': link['url'], 'expires_at': _get(link, 'expires_at')}
+    def create_account_link(self, *, account_id: str, refresh_url: str, return_url: str,
+                            use_case: str = 'account_onboarding') -> dict:
+        """POST /v2/core/account_links for the recipient configuration (onboarding, or account_update
+        once the owner has submitted their details)."""
+        link = _plain(self._v2().account_links.create({'account': account_id, 'use_case': {
+            'type': use_case,
+            use_case: {'configurations': ['recipient'], 'refresh_url': refresh_url, 'return_url': return_url},
+        }}))
+        return {'url': link['url'], 'expires_at': link.get('expires_at')}
+
+    def close_account(self, account_id: str) -> None:
+        self._v2().accounts.close(account_id, {'applied_configurations': ['recipient']})
+
+    def retrieve_event_account_id(self, event_id: str) -> str | None:
+        """Full v2 event (thin events carry no data), e.g. v2.core.account_link.returned."""
+        event = _plain(self._v2().events.retrieve(event_id))
+        return ((event.get('data') or {}).get('account_id')) or None

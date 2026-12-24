@@ -11,24 +11,15 @@ labelled test records (emails stripe-test-run+...@example.com). See STRIPE_TEST_
 import os
 import time
 from datetime import date, timedelta
+from decimal import Decimal
+from io import StringIO
 
+from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
 TEST_PREFIX = 'sk_test_'
-
-# Stripe test bank accounts that pay out successfully.
-BANK = {
-    'US': {'country': 'US', 'currency': 'usd', 'routing_number': '110000000', 'account_number': '000123456789'},
-    'CA': {'country': 'CA', 'currency': 'cad', 'routing_number': '11000-000', 'account_number': '000123456789'},
-}
-ADDRESS = {
-    'US': {'line1': 'address_full_match', 'city': 'Boise', 'state': 'ID', 'postal_code': '83702', 'country': 'US'},
-    'CA': {'line1': 'address_full_match', 'city': 'Toronto', 'state': 'ON', 'postal_code': 'M5V 2T6',
-           'country': 'CA'},
-}
-
 
 def require_test_key() -> str:
     """The only gate to Stripe in this command. Returns the key without printing it."""
@@ -45,8 +36,14 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--country', choices=['US', 'CA'], action='append',
                             help='Owner country (repeatable). Default: US and CA.')
+        parser.add_argument('--skip-connect', action='store_true',
+                            help='No connected accounts (when the platform cannot create them yet): test the '
+                                 'renter side only and report owner onboarding and payouts as not run.')
         parser.add_argument('--dispute-wait', type=int, default=90,
                             help='Seconds to wait for Stripe to open the test dispute.')
+        parser.add_argument('--onboard-wait', type=int, default=900,
+                            help='Seconds to wait for a person to finish Stripe-hosted owner onboarding '
+                                 '(the link is printed; Express onboarding cannot be filled in by the API).')
 
     def handle(self, *args, **opts):
         key = require_test_key()
@@ -57,8 +54,13 @@ class Command(BaseCommand):
         self.results = []
         self.run_id = timezone.now().strftime('%Y%m%d%H%M%S')
         self.admin = self._admin()
+        self.skip_connect = opts['skip_connect']
+        self.onboard_wait = opts.get('onboard_wait', 900)
         for country in opts['country'] or ['US', 'CA']:
             self._journey(country, dispute_wait=opts['dispute_wait'])
+        if self.skip_connect:
+            self.stdout.write('NOT RUN (--skip-connect): onboarding, refresh_connect_accounts, payout, '
+                              'refund after payout, payout retry finding an existing transfer.')
         failed = [r for r in self.results if not r[2]]
         self.stdout.write('')
         self.stdout.write(f'Summary: {len(self.results) - len(failed)} passed, {len(failed)} failed.')
@@ -81,48 +83,33 @@ class Command(BaseCommand):
 
         owner = make_user(f'stripe-test-run+{self.run_id}-owner-{country.lower()}@example.com', country=country)
         org = make_org(owner, payouts=False, country=country)
-        car = make_car(org, country=country, daily_rate='120.00', policy='flexible')
+        car = make_car(org, country=country, daily_rate='120.00', policy='flexible',
+                       registration_number=f'STR-{self.run_id}-{country}')
         renter = make_user(f'stripe-test-run+{self.run_id}-renter-{country.lower()}@example.com', country='US')
         DriverLicense.objects.create(
-            user=renter, legal_name='Test Renter', license_number=f'T{self.run_id[-7:]}', issuing_country='US',
+            user=renter, legal_name='Test Renter', license_number=f'T{self.run_id[-7:]}{country}', issuing_country='US',
             issuing_region='ID', expiry_date=date.today() + timedelta(days=900), date_of_birth=date(1985, 4, 2),
             status=ReviewStatus.APPROVED, reviewed_by=self.admin, reviewed_at=timezone.now(),
         )
         return owner, org, car, renter
 
     def _onboard(self, country, org):
-        """Test-mode connected account with Stripe's prefilled test identity and bank."""
-        from payments.connect import apply_stripe_account_update
+        """The app's own onboarding: v2 owner account and v2 account link (Stripe-hosted Express
+        onboarding). A person completes the printed link with Stripe's test data; we re-read
+        readiness from Stripe until the owner is ready or the wait runs out."""
+        from payments.connect import refresh_stripe_account, start_stripe_connect_onboarding
 
-        account = self.stripe.Account.create(
-            type='custom', country=country, email=f'stripe-test-run+{self.run_id}-{country.lower()}@example.com',
-            capabilities={'card_payments': {'requested': True}, 'transfers': {'requested': True}},
-            business_type='individual',
-            business_profile={'mcc': '7512', 'url': 'https://example.com', 'product_description': 'Car rental'},
-            individual={
-                'first_name': 'Test', 'last_name': 'Owner', 'email': 'test-owner@example.com',
-                'phone': '+14165550100' if country == 'CA' else '+12085550100',
-                'dob': {'day': 1, 'month': 1, 'year': 1901}, 'address': ADDRESS[country],
-                'id_number': '000000000',
-                **({'ssn_last_4': '0000'} if country == 'US' else {}),
-                **({'relationship': {'title': 'Owner'}} if country == 'CA' else {}),
-            },
-            external_account={'object': 'bank_account', **BANK[country]},
-            tos_acceptance={'date': int(time.time()), 'ip': '127.0.0.1'},
-            metadata={'organization_id': str(org.id), 'stripe_test_run': self.run_id},
-        )
-        settings_obj = org.payment_settings
-        settings_obj.stripe_account_id = account['id']
-        settings_obj.stripe_account_country = country
-        settings_obj.save(update_fields=['stripe_account_id', 'stripe_account_country'])
-        for _ in range(30):  # capabilities turn active a few seconds after creation in test mode
-            account = self.stripe.Account.retrieve(account['id'])
-            if (account.get('capabilities') or {}).get('transfers') == 'active' and account.get('payouts_enabled'):
-                break
-            time.sleep(2)
-        apply_stripe_account_update(account=account.to_dict())
-        settings_obj.refresh_from_db()
-        return settings_obj
+        app = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        link = start_stripe_connect_onboarding(
+            organization=org,
+            refresh_url=f'{app}/dashboard/payouts?stripe=refresh', return_url=f'{app}/dashboard/payouts?stripe=return')
+        self.stdout.write(f'[{country}] Owner onboarding link (open in a browser, use Stripe test data): {link["url"]}')
+        deadline = time.monotonic() + max(self.onboard_wait, 0)
+        while True:
+            settings_obj = refresh_stripe_account(link['stripe_account_id'])
+            if settings_obj.payouts_ready or time.monotonic() >= deadline:
+                return settings_obj
+            time.sleep(10)
 
     def _book(self, car, renter, start_days):
         from bookings.services import create_booking
@@ -142,9 +129,100 @@ class Command(BaseCommand):
     def _confirm(self, intent_id, card):
         try:
             return self.stripe.PaymentIntent.confirm(intent_id, payment_method=card,
-                                                     return_url='https://example.com/stripe-test-run')
+                                                     return_url='https://example.com/stripe-test-run').to_dict()
         except self.stripe.error.CardError as exc:
             return {'status': 'declined', 'code': exc.code}
+
+    def _lost_transfer_retry(self, country, car, renter):
+        from bookings.models import Booking
+        from bookings.services import mark_completed
+        from payments.models import Payment
+        from payments.services import (_get_gateway_adapter, claim_payout, execute_payout, payout_amounts,
+                                       refresh_settlement)
+
+        booking = self._book(car, renter, start_days=40)
+        payment, _ = self._pay(booking, renter, 'pm_card_visa')
+        start = timezone.now() - timedelta(days=3)
+        Booking.objects.filter(pk=booking.pk).update(start_at=start, end_at=start + timedelta(days=2))
+        mark_completed(Booking.objects.get(pk=booking.pk))
+        payment = Payment.objects.get(pk=payment.pk)
+        refresh_settlement(payment)
+        _, amount, currency = payout_amounts(payment)
+        group = f'booking-{payment.booking_id}'
+        # A transfer under a key the app would not reuse: only the lookup can find it.
+        lost = _get_gateway_adapter(payment.gateway).transfer_to_host(
+            organization=payment.organization, amount=amount, currency=currency,
+            idempotency_key=f'stripe-test-run-lost-{self.run_id}-{payment.id}',
+            source_transaction=payment.charge_id or None, transfer_group=group,
+            metadata={'payment_id': str(payment.id), 'booking_id': str(payment.booking_id)},
+        )
+        Payment.objects.filter(pk=payment.pk).update(
+            payout_status=Payment.PayoutStatus.FAILED, payout_attempts=1, payout_last_error='simulated lost response',
+            payout_due_at=timezone.now() - timedelta(minutes=1),
+        )
+        payment = execute_payout(payment.pk) if claim_payout(payment.pk) else Payment.objects.get(pk=payment.pk)
+        transfers = self.stripe.Transfer.list(transfer_group=group, limit=10).to_dict()['data']
+        self.step(country, 'payout retry finds existing transfer',
+                  payment.payout_status == Payment.PayoutStatus.PAID and payment.payout_reference == lost['id']
+                  and len(transfers) == 1,
+                  f'{len(transfers)} transfer(s) at Stripe; recorded {payment.transfer_amount} {payment.transfer_currency}')
+
+    def _renter_side(self, country, car, renter, *, dispute_wait):
+        from bookings.models import Booking
+        from bookings.services import cancel_booking
+        from payments.models import Dispute, Payment, Refund
+        from payments.services import process_stripe_event, refresh_settlement, sync_payment_with_gateway
+
+        booking = self._book(car, renter, start_days=10)
+        self.step(country, 'book', booking.status == Booking.Status.AWAITING_PAYMENT,
+                  f'booking {booking.id} {booking.total_amount} {booking.currency}')
+        payment, intent = self._pay(booking, renter, 'pm_card_threeDSecure2Required')
+        self.step(country, '3-D Secure required', intent['status'] == 'requires_action'
+                  and payment.status == Payment.Status.PENDING, f"intent {intent['status']}; payment {payment.status}")
+        declined = self._confirm(payment.transaction_id, 'pm_card_chargeDeclined')
+        self.step(country, 'decline', declined['status'] == 'declined'
+                  and Payment.objects.get(pk=payment.pk).status != Payment.Status.SUCCEEDED, str(declined.get('code')))
+        self._confirm(payment.transaction_id, 'pm_card_visa')
+        payment = sync_payment_with_gateway(Payment.objects.get(pk=payment.pk))
+        booking.refresh_from_db()
+        self.step(country, 'retry succeeds', payment.status == Payment.Status.SUCCEEDED
+                  and booking.status == Booking.Status.CONFIRMED, f'booking {booking.status}')
+        for _ in range(15):  # Stripe attaches the balance transaction a few seconds after the charge
+            if refresh_settlement(payment):
+                break
+            time.sleep(2)
+        payment.refresh_from_db()
+        self.step(country, 'charge and settlement', bool(payment.settlement_currency),
+                  f'charged {payment.amount} {payment.currency}; settled {payment.settlement_amount} '
+                  f'{payment.settlement_currency} (rate {payment.exchange_rate or 1})')
+
+        b2 = self._book(car, renter, start_days=20)
+        p2, _ = self._pay(b2, renter, 'pm_card_visa')
+        cancel_booking(b2, user=renter, reason='Stripe test run')
+        refund = Refund.objects.filter(payment=p2).order_by('-id').first()
+        self.step(country, 'cancel with refund', refund is not None and refund.status == Refund.Status.SUCCEEDED,
+                  f'refund {getattr(refund, "amount", None)} {getattr(refund, "currency", "")} '
+                  f'{getattr(refund, "stripe_refund_id", "")[:8]}...')
+
+        b3 = self._book(car, renter, start_days=30)
+        p3, _ = self._pay(b3, renter, 'pm_card_createDispute')
+        dispute = None
+        for _ in range(max(dispute_wait // 5, 1)):
+            found = self.stripe.Dispute.list(payment_intent=p3.transaction_id, limit=1).to_dict()['data']
+            if found:
+                dispute = found[0]
+                break
+            time.sleep(5)
+        if dispute is None:
+            self.step(country, 'dispute', False, f'Stripe did not open a dispute within {dispute_wait}s')
+            return
+        with transaction.atomic():
+            process_stripe_event({'id': f'evt_test_run_{dispute["id"]}', 'type': 'charge.dispute.created',
+                                  'data': {'object': dispute}})
+        p3.refresh_from_db()
+        self.step(country, 'dispute', Dispute.objects.filter(stripe_dispute_id=dispute['id']).exists()
+                  and p3.dispute_status == Payment.DisputeStatus.OPEN,
+                  f"{dispute['reason']} {dispute['amount'] / 100:.2f} {dispute['currency'].upper()}; payout held")
 
     # ---- the journey -------------------------------------------------------
     def _journey(self, country, *, dispute_wait):
@@ -154,15 +232,41 @@ class Command(BaseCommand):
         from payments.services import claim_payout, execute_payout, process_stripe_event
 
         owner, org, car, renter = self._people(country)
+        if self.skip_connect:
+            from payments.models import OrganizationPaymentSettings
+
+            # Placeholder: lets the renter pay; no transfer is ever attempted in this mode.
+            OrganizationPaymentSettings.objects.filter(organization=org).update(
+                stripe_account_id=f'acct_placeholder_{self.run_id}', stripe_account_country=country,
+                stripe_payouts_enabled=True, stripe_details_submitted=True, stripe_charges_enabled=True,
+                stripe_transfers_active=True)
+            return self._renter_side(country, car, renter, dispute_wait=dispute_wait)
+        from payments.connect import PayoutSetupFailed, PayoutSetupUnavailable
+
         try:
             ps = self._onboard(country, org)
-        except self.stripe.error.StripeError as exc:
-            self.step(country, 'onboard', False, f'{type(exc).__name__}: {exc.user_message or exc.code}')
+        except (PayoutSetupUnavailable, PayoutSetupFailed, self.stripe.error.StripeError) as exc:
+            cause = exc.__cause__ or exc
+            self.step(country, 'onboard', False,
+                      f'{exc}: code={getattr(cause, "code", None)} request_id={getattr(cause, "request_id", None)} '
+                      f'message={getattr(cause, "user_message", None) or cause}')
             return
         self.step(country, 'onboard', ps.payouts_ready,
-                  f'transfers_active={ps.stripe_transfers_active} payouts_enabled={ps.stripe_payouts_enabled}')
+                  f'{ps.stripe_account_id[:12]}... status={ps.onboarding_status} '
+                  f'transfers_active={ps.stripe_transfers_active} payouts_enabled={ps.stripe_payouts_enabled} '
+                  f'due={ps.stripe_requirements_due}')
         if not ps.payouts_ready:
             return
+
+        # refresh_connect_accounts re-reads readiness (v2 recipient capabilities) from Stripe.
+        from payments.models import OrganizationPaymentSettings
+
+        OrganizationPaymentSettings.objects.filter(pk=ps.pk).update(stripe_transfers_active=False)
+        out = StringIO()
+        call_command('refresh_connect_accounts', stdout=out)
+        ps.refresh_from_db()
+        self.step(country, 'refresh_connect_accounts', ps.stripe_transfers_active and ps.payouts_ready,
+                  out.getvalue().strip().splitlines()[-1] if out.getvalue().strip() else '')
 
         # 1. Book and pay: 3-D Secure, then a decline, then a good card on the same PaymentIntent.
         booking = self._book(car, renter, start_days=10)
@@ -202,17 +306,33 @@ class Command(BaseCommand):
         payment = execute_payout(payment.pk) if claimed else Payment.objects.get(pk=payment.pk)
         detail = f'status {payment.payout_status} {payment.payout_hold_reason}'.strip()
         if payment.payout_reference:
-            transfer = self.stripe.Transfer.retrieve(payment.payout_reference)
+            transfer = self.stripe.Transfer.retrieve(payment.payout_reference).to_dict()
             detail = (f"transfer {transfer['amount'] / 100:.2f} {transfer['currency'].upper()} "
                       f"(charged {payment.amount} {payment.currency}, settled {payment.settlement_currency})")
         self.step(country, 'payout', payment.payout_status == Payment.PayoutStatus.PAID, detail)
+
+        # 3b. Refund after payout: the owner's share is reversed at Stripe, once.
+        if payment.payout_reference:
+            from payments.services import refund_payment
+
+            refund_payment(payment=payment, amount=Decimal('50.00'), reason=Refund.Reason.ADMIN, actor=self.admin)
+            refund = Refund.objects.filter(payment=payment).order_by('-id').first()
+            transfer = self.stripe.Transfer.retrieve(payment.payout_reference).to_dict()
+            reversed_at_stripe = Decimal(transfer['amount_reversed']) / 100
+            self.step(country, 'refund after payout', refund.status == Refund.Status.SUCCEEDED and bool(
+                refund.reversal_id) and reversed_at_stripe == refund.reversal_amount,
+                f'refunded 50.00 {payment.currency}; owner transfer reversed {reversed_at_stripe:.2f} '
+                f'{transfer["currency"].upper()}')
+
+        # 3c. Payout retry that finds an existing transfer (Stripe made it, we never heard back).
+        self._lost_transfer_retry(country, car, renter)
 
         # 4. Dispute: Stripe opens one automatically for this test card.
         b3 = self._book(car, renter, start_days=30)
         p3, _ = self._pay(b3, renter, 'pm_card_createDispute')
         dispute = None
         for _ in range(max(dispute_wait // 5, 1)):
-            found = self.stripe.Dispute.list(payment_intent=p3.transaction_id, limit=1)['data']
+            found = self.stripe.Dispute.list(payment_intent=p3.transaction_id, limit=1).to_dict()['data']
             if found:
                 dispute = found[0]
                 break
@@ -222,7 +342,7 @@ class Command(BaseCommand):
             return
         with transaction.atomic():
             process_stripe_event({'id': f'evt_test_run_{dispute["id"]}', 'type': 'charge.dispute.created',
-                                  'data': {'object': dispute.to_dict()}})
+                                  'data': {'object': dispute}})
         p3.refresh_from_db()
         local = Dispute.objects.filter(stripe_dispute_id=dispute['id']).first()
         self.step(country, 'dispute', local is not None and p3.dispute_status == Payment.DisputeStatus.OPEN,

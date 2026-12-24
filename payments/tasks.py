@@ -151,3 +151,12 @@ def _claim_open(booking) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return DamageClaim.objects.filter(booking=booking, status=DamageClaim.Status.OPEN).exists()
+
+
+@shared_task
+def refresh_connect_accounts() -> dict:
+    """Re-read owners whose payout setup is not ready, or not checked in 24h (v2 account
+    events can be missed or arrive late)."""
+    from .connect import refresh_connect_accounts as refresh
+
+    return refresh(only_due=True)

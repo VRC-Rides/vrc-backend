@@ -62,7 +62,7 @@ def make_car(org, *, year=1977, make='Chevrolet', model='Corvette', daily_rate='
         country=country,
         state=state or ('ON' if country == 'CA' else 'ID'),
         city=extra.pop('city', 'Toronto' if country == 'CA' else 'Boise'),
-        registration_number=f'REG-{n}',
+        registration_number=extra.pop('registration_number', None) or f'REG-{n}',
         daily_rate=Decimal(daily_rate) if daily_rate is not None else None,
         weekend_rate=Decimal(weekend_rate) if weekend_rate else None,
         security_deposit=Decimal(deposit),
@@ -78,7 +78,7 @@ def make_car(org, *, year=1977, make='Chevrolet', model='Corvette', daily_rate='
 
         today = timezone.now().date()
         InsurancePolicy.objects.create(
-            organization=org, vehicle=vehicle, policy_number=f'POL-{n}', provider_name='Test Insurer',
+            organization=org, vehicle=vehicle, policy_number=f'POL-{vehicle.registration_number}', provider_name='Test Insurer',
             coverage_amount=Decimal('100000'), active_from=today - timedelta(days=30),
             active_to=today + timedelta(days=365), status=InsurancePolicy.Status.VERIFIED,
         )
@@ -111,7 +111,39 @@ class FakeStripe:
         self.fail_refund = False
         self.transfers = {}  # idempotency key -> transfer, as Stripe stores them
         self.transfer_lost_response = False  # True: transfer is created but the response never arrives
+        # Definite Stripe errors (Stripe answered). Like Stripe, the answer is saved under the
+        # idempotency key and replayed for that key. *_after_create: the object is created first.
+        self.refund_error = None
+        self.refund_error_after_create = None
+        self.transfer_error = None
+        self.transfer_error_after_create = None
+        self.reversal_error = None
+        self.saved_errors = {}  # idempotency key -> error Stripe replays
+        self.refunds = {}  # idempotency key -> refund created through the API
+        self.external_refunds = []  # refunds made in the Stripe dashboard
+        self.reversals = []
+        # Owner accounts (Accounts v2). v2 replays a *successful* create for the same key, but
+        # does not replay errors. account id -> readiness as StripeGateway.retrieve_account returns it.
+        self.accounts = {}
+        self.account_keys = {}  # idempotency key -> account id
+        self.account_params = {}  # idempotency key -> parameters first used with it
+        self.account_error = None  # raised by every create while set (Stripe answered with an error)
+        self.account_lost_response = False  # True: next create succeeds at Stripe but the answer is lost
+        self.account_link_error = None
+        self.retrieve_account_error = None
+        self.closed_accounts = []
+        self.event_accounts = {}  # v2 event id -> data.account_id (v2.core.account_link.returned)
         self._n = count(1)
+
+    def _replay(self, key):
+        if key in self.saved_errors:
+            raise self.saved_errors[key]
+
+    def _answer_error(self, key, error):
+        if error is not None:
+            if key:
+                self.saved_errors[key] = error
+            raise error
 
     def _record(self, name, **kwargs):
         self.calls.append((name, kwargs))
@@ -175,6 +207,8 @@ class FakeStripe:
                      idempotency_key=idempotency_key, source_transaction=source_transaction)
         if self.fail_transfer:
             raise RuntimeError('Stripe transfer failed')
+        self._replay(idempotency_key)
+        self._answer_error(idempotency_key, self.transfer_error)
         existing = self.transfers.get(idempotency_key)
         if existing:
             if (existing['amount'], existing['currency']) != (amount, currency):
@@ -186,21 +220,54 @@ class FakeStripe:
         }
         if self.transfer_lost_response:
             raise RuntimeError('Network error: no response from Stripe')
+        self._answer_error(idempotency_key, self.transfer_error_after_create)
         return {'id': f'tr_{idempotency_key}', 'status': 'succeeded'}
 
     def list_transfers(self, *, transfer_group):
         self._record('list_transfers', transfer_group=transfer_group)
         return [dict(t) for t in self.transfers.values() if t['transfer_group'] == transfer_group]
 
-    def reverse_transfer(self, transfer_id, amount, *, idempotency_key):
+    def reverse_transfer(self, transfer_id, amount, *, idempotency_key, metadata=None):
         self._record('reverse_transfer', transfer_id=transfer_id, amount=amount, idempotency_key=idempotency_key)
-        return {'id': f'trr_{next(self._n)}'}
+        self._replay(idempotency_key)
+        self._answer_error(idempotency_key, self.reversal_error)
+        for rev in self.reversals:
+            if rev['key'] == idempotency_key:
+                return {'id': rev['id']}
+        rev = {'id': f'trr_{next(self._n)}', 'transfer_id': transfer_id, 'amount': amount,
+               'metadata': dict(metadata or {}), 'key': idempotency_key}
+        self.reversals.append(rev)
+        return {'id': rev['id']}
+
+    def list_transfer_reversals(self, transfer_id):
+        self._record('list_transfer_reversals', transfer_id=transfer_id)
+        return [{'id': r['id'], 'amount': r['amount'], 'metadata': dict(r['metadata'])}
+                for r in self.reversals if r['transfer_id'] == transfer_id]
 
     def refund_payment(self, payment_id, amount=None, *, idempotency_key=None, metadata=None):
         self._record('refund_payment', payment_id=payment_id, amount=amount, idempotency_key=idempotency_key)
         if self.fail_refund:
             raise RuntimeError('Stripe refund failed')
-        return {'id': f're_{idempotency_key}', 'status': 'succeeded'}
+        self._replay(idempotency_key)
+        self._answer_error(idempotency_key, self.refund_error)
+        refund = self.refunds.get(idempotency_key)
+        if refund is None:
+            refund = {'id': f're_{idempotency_key}', 'amount': amount, 'currency': 'USD', 'status': 'succeeded',
+                      'payment_intent': payment_id, 'metadata': dict(metadata or {})}
+            self.refunds[idempotency_key] = refund
+        self._answer_error(idempotency_key, self.refund_error_after_create)
+        return {'id': refund['id'], 'status': refund['status']}
+
+    def list_refunds(self, *, payment_intent):
+        self._record('list_refunds', payment_intent=payment_intent)
+        return [dict(r) for r in [*self.refunds.values(), *self.external_refunds]
+                if r['payment_intent'] == payment_intent]
+
+    def retrieve_refund(self, refund_id):
+        for r in [*self.refunds.values(), *self.external_refunds]:
+            if r['id'] == refund_id:
+                return dict(r)
+        raise RuntimeError(f'No such refund: {refund_id}')
 
     def fetch_status(self, payment_id):
         return {'id': payment_id, 'status': self.intents.get(payment_id, {}).get('status', 'unknown')}
@@ -217,13 +284,63 @@ class FakeStripe:
         self._record('capture_hold', intent_id=intent_id, amount=amount, idempotency_key=idempotency_key)
         return {'id': intent_id, 'status': 'succeeded'}
 
-    def create_connected_account(self, *, country, email, organization_id):
-        self._record('create_connected_account', country=country, organization_id=organization_id)
-        return {'id': f'acct_new_{organization_id}'}
+    def create_connected_account(self, *, country, email, organization_id, idempotency_key, metadata=None):
+        self._record('create_connected_account', country=country, email=email, organization_id=organization_id,
+                     idempotency_key=idempotency_key, metadata=metadata)
+        params = (country, email, organization_id, str(metadata))
+        if idempotency_key in self.account_params and self.account_params[idempotency_key] != params:
+            import stripe  # Stripe refuses a key reused with different parameters
 
-    def create_account_link(self, *, account_id, refresh_url, return_url):
-        self._record('create_account_link', account_id=account_id)
-        return {'url': f'https://connect.stripe.test/{account_id}', 'expires_at': 0}
+            raise stripe.IdempotencyError('Keys for idempotent requests can only be used with the same parameters '
+                                          'they were first used with.', http_status=400)
+        self.account_params.setdefault(idempotency_key, params)
+        if idempotency_key in self.account_keys:
+            return {'id': self.account_keys[idempotency_key]}
+        if self.account_error is not None:
+            raise self.account_error
+        account_id = f'acct_v2_{organization_id}_{next(self._n)}'
+        self.account_keys[idempotency_key] = account_id
+        self.accounts[account_id] = {'transfers': 'pending', 'payouts': 'pending', 'requirements_status': 'currently_due',
+                                     'requirements_due': ['Bank account'], 'requirements_errors': False}
+        if self.account_lost_response:
+            import stripe
+
+            self.account_lost_response = False
+            raise stripe.APIConnectionError('Network error: read timeout')
+        return {'id': account_id}
+
+    def create_account_link(self, *, account_id, refresh_url, return_url, use_case='account_onboarding'):
+        self._record('create_account_link', account_id=account_id, use_case=use_case)
+        if self.account_link_error is not None:
+            raise self.account_link_error
+        return {'url': f'https://connect.stripe.test/{account_id}', 'expires_at': None}
+
+    def retrieve_account(self, account_id):
+        self._record('retrieve_account', account_id=account_id)
+        if self.retrieve_account_error is not None:
+            raise self.retrieve_account_error
+        found = self.accounts.get(account_id)
+        if found is None:  # Stripe returned nothing we recognise
+            return {'id': account_id, 'transfers': None, 'payouts': None, 'requirements_status': None,
+                    'requirements_due': [], 'requirements_errors': False}
+        return {'id': account_id, **found}
+
+    def close_account(self, account_id):
+        self._record('close_account', account_id=account_id)
+        self.closed_accounts.append(account_id)
+
+    def retrieve_event_account_id(self, event_id):
+        self._record('retrieve_event_account_id', event_id=event_id)
+        return self.event_accounts.get(event_id)
+
+
+def stripe_error(message='Stripe said no', status=400):
+    """A definite Stripe error: Stripe answered (and saved the answer under the key)."""
+    import stripe
+
+    if status >= 500:
+        return stripe.APIError(message, http_status=status)
+    return stripe.InvalidRequestError(message, None, http_status=status)
 
 
 class StripeMixin:

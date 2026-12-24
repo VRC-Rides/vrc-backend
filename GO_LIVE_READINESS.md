@@ -14,16 +14,24 @@ before real customers and real money. Everything below "Tested" was run; nothing
 - Mobile: typecheck, lint, `expo install --check`, Android and iOS bundle export. Not run on a device.
 
 ## Must do before launch
-1. **Stripe Connect, US and Canada.** Enable Connect (Express) in the live account, set the branding, and
-   register two webhook destinations, both pointing at `/api/webhooks/stripe/`: one for platform events
-   (`STRIPE_WEBHOOK_SECRET`) and one for connected-account events (`STRIPE_CONNECT_WEBHOOK_SECRET`).
-   The platform destination must include `charge.updated` (it delivers the settlement currency used for
-   payouts). Every owner account is created with the **full** service agreement, which is what US-Canada
-   cross-border payouts need; the `recipient` agreement does not apply here. No change needed.
+1. **Stripe Connect, US and Canada.** Complete the live-mode Connect platform profile (platform collects
+   fees and is responsible for losses; owners are Express, Accounts v2 recipients) and set the branding.
+   Register three event destinations (DEPLOYMENT.md 5.1): platform events and connected-account events on
+   `/api/webhooks/stripe/` (`STRIPE_WEBHOOK_SECRET`, `STRIPE_CONNECT_WEBHOOK_SECRET`), and Accounts v2 thin
+   events on `/api/webhooks/stripe/accounts/` (`STRIPE_ACCOUNTS_WEBHOOK_SECRET`). The platform destination
+   must include `charge.updated` (settlement currency for payouts).
 2. **Stripe test run, then a live-key test.** Run `python manage.py stripe_test_run` with a test key
    (see [STRIPE_TEST_RUN.md](STRIPE_TEST_RUN.md); it refuses anything but `sk_test_`). Then repeat with a
    small live charge: onboard a US and a Canadian owner, book, pay with 3-D Secure, cancel, refund from the
    admin screen, and confirm the 24h payout and the transfer currency.
+2a. **LAUNCH BLOCKER: owner side NOT VERIFIED against real Stripe.** The test platform refuses owner
+   accounts (`account_creation_losses_collector_unavailable`; see STRIPE_TEST_RUN.md). Until
+   `stripe_connect_check` prints OK for US and CA and the full `stripe_test_run` passes, these are
+   **NOT VERIFIED**: real owner onboarding (Accounts v2 + hosted link), owner readiness from real v2
+   responses and v2 events (including whether Stripe reports `stripe_balance.payouts` for recipient
+   accounts: it cannot be requested, and readiness requires it to be `active`), payout (transfer amount and currency, including a US platform paying a
+   Canadian v2 recipient), refund after payout (owner share reversed), and a payout retry that finds an
+   existing transfer. They are covered only by mocked tests. Do not launch owner payouts before then.
 3. **Insurance.** Commercial cover for peer-to-peer rentals of collector cars in each state and province
    served. The app records the owner's policy and the renter's proof; it does not provide cover.
 4. **Tax.** `TAX_RATES_JSON` ships empty. A tax adviser must set the rates per state and province (rental
@@ -73,9 +81,11 @@ before real customers and real money. Everything below "Tested" was run; nothing
 
 ## Known gaps (not blockers for a test launch)
 - A failed refund reported by webhook does not roll back the booking's refund status.
-- A refund made directly in the Stripe dashboard (not Admin > Bookings) does not reverse the owner's transfer.
-- "Reverse owner payout" on a lost dispute takes back everything left of the transfer, which is too much
-  for a partial dispute (rare); there is no amount field yet.
+- Failed automatic refunds block that owner's payout until an admin resolves them in Admin > Refunds
+  (Retry, or Link to an existing Stripe refund).
 - Playwright runs locally (`vrc-web/e2e/run-docker.sh`) but not in CI, because it needs the backend repo.
 - Mobile was not run on a physical device or simulator; longer forms open the web app.
-- The Stripe test-mode run (`stripe_test_run`) has not been run yet: no test key was configured.
+- Stripe test mode (Dec 2026): renter side passed for US and CA (3-D Secure, decline and retry, refund,
+  dispute; a CAD charge settled in USD). Owner onboarding and payouts NOT VERIFIED: see 2a.
+- Legacy refunds made before this release carry no `refund_id` metadata at Stripe; the lookup after a
+  definite error cannot match them (they were all recorded or alerted at the time).

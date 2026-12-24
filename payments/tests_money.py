@@ -494,6 +494,7 @@ class DisputeAndFailureWebhookTests(MoneyBase):
         payment = self.pay(booking)
         refund_payment(payment=payment, amount=D('50'), idempotency_key='rk')
         refund = Refund.objects.get(idempotency_key='rk')
+        self.stripe.refunds['rk']['status'] = 'failed'  # what Stripe reports now (the webhook re-reads it)
         self._post({'id': 'evt_r', 'type': 'refund.failed', 'data': {'object': {
             'id': refund.stripe_refund_id, 'status': 'failed', 'failure_reason': 'expired_or_canceled_card'}}})
         payment.refresh_from_db()
