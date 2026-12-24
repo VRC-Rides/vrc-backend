@@ -59,6 +59,7 @@ class Payment(models.Model):
     payout_status = models.CharField(max_length=20, choices=PayoutStatus.choices, default=PayoutStatus.PENDING)
     payout_reference = models.CharField(max_length=120, blank=True)  # Stripe transfer id
     payout_attempts = models.PositiveIntegerField(default=0)
+    payout_key_version = models.PositiveIntegerField(default=0)  # bumped after a definite Stripe error
     payout_last_error = models.TextField(blank=True)
     payout_due_at = models.DateTimeField(null=True, blank=True)
     payout_hold = models.BooleanField(default=False)
@@ -86,12 +87,14 @@ class Refund(models.Model):
         PENDING = 'pending', 'Pending'
         SUCCEEDED = 'succeeded', 'Succeeded'
         FAILED = 'failed', 'Failed'
+        REPLACED = 'replaced', 'Replaced by another Stripe refund'
 
     class Reason(models.TextChoices):
         CANCELLATION = 'cancellation', 'Cancellation policy'
         ADMIN = 'admin', 'Admin refund'
         LATE_PAYMENT = 'late_payment', 'Payment arrived after booking ended'
         LISTING_SOLD = 'listing_sold', 'Car sold'
+        STRIPE_DASHBOARD = 'stripe_dashboard', 'Refunded in the Stripe dashboard'
 
     payment = models.ForeignKey(Payment, on_delete=models.CASCADE, related_name='refunds')
     amount = models.DecimalField(max_digits=12, decimal_places=2)
@@ -108,6 +111,9 @@ class Refund(models.Model):
     # Automatic refunds that fail at Stripe are retried with the same idempotency key.
     attempts = models.PositiveIntegerField(default=0)
     next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    # Bumped after a definite Stripe error: Stripe replays a saved error for the same key, so
+    # the next try looks for an existing refund/reversal first, then uses a new key.
+    key_version = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:
@@ -127,6 +133,7 @@ class Dispute(models.Model):
     owner_reversed_at = models.DateTimeField(null=True, blank=True)
     owner_reversed_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True,
                                           related_name='+')
+    reversal_key_version = models.PositiveIntegerField(default=0)  # bumped after a definite Stripe error
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

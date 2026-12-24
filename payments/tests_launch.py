@@ -109,9 +109,13 @@ class FailedAutomaticRefundTests(MoneyBase):
         self.assertEqual(len(set(self.stripe.keys('refund_payment'))), 1)
 
     def test_admin_refund_failure_still_raises(self):
+        """Stripe answered with an error: nothing was refunded, so nothing is recorded.
+        (No answer at all is different: see tests_stripe_real, it is recorded and retried.)"""
+        from vrcrides.testing import stripe_error
+
         booking = self.book()
         payment = self.pay(booking)
-        self.stripe.fail_refund = True
+        self.stripe.refund_error = stripe_error('Charge already refunded')
         with self.assertRaises(Exception):
             refund_payment(payment=payment, amount=D('10'), reason=Refund.Reason.ADMIN, actor=self.admin)
         self.assertFalse(Refund.objects.filter(payment=payment).exists())

@@ -196,9 +196,9 @@ class StripeWebhookView(APIView):
 
     def post(self, request, *args, **kwargs):
         event = _verify_stripe_event(request.body, request.META.get('HTTP_STRIPE_SIGNATURE', ''))
-        event_payload = event.to_dict_recursive() if hasattr(event, 'to_dict_recursive') else (
-            event.to_dict() if hasattr(event, 'to_dict') else dict(event)
-        )
+        from .gateways.stripe import _plain
+
+        event_payload = _plain(event)
         event_id = event_payload.get('id', '')
         event_type = event_payload.get('type') or ''
         try:
@@ -270,6 +270,30 @@ class AdminRefundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gener
     permission_classes = [IsAdminOnly]
     serializer_class = RefundRecordSerializer
     queryset = Refund.objects.select_related('payment').order_by('-id')
+
+    def _resolve(self, request, fn, **kwargs):
+        from .services import PaymentError
+
+        try:
+            refund = fn(self.get_object().pk, actor=request.user, note=str(request.data.get('note') or ''), **kwargs)
+        except PaymentError as exc:
+            raise ValidationError({'detail': str(exc)}) from exc
+        return Response(self.get_serializer(refund).data)
+
+    @action(detail=True, methods=['post'])
+    def retry(self, request, pk=None):
+        """Failed refund: retry now (looks for an existing Stripe refund first). Audited."""
+        from .services import resolve_refund_by_retry
+
+        return self._resolve(request, resolve_refund_by_retry)
+
+    @action(detail=True, methods=['post'])
+    def link(self, request, pk=None):
+        """Failed refund that Stripe did make: record that Stripe refund (re_...). Audited."""
+        from .services import link_stripe_refund
+
+        return self._resolve(request, link_stripe_refund,
+                             stripe_refund_id=str(request.data.get('stripe_refund_id') or ''))
 
 
 class AdminDisputeViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):

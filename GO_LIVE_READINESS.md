@@ -24,6 +24,9 @@ before real customers and real money. Everything below "Tested" was run; nothing
    (see [STRIPE_TEST_RUN.md](STRIPE_TEST_RUN.md); it refuses anything but `sk_test_`). Then repeat with a
    small live charge: onboard a US and a Canadian owner, book, pay with 3-D Secure, cancel, refund from the
    admin screen, and confirm the 24h payout and the transfer currency.
+2a. **Stripe Connect platform settings.** The test platform currently refuses to create owner
+   accounts (see STRIPE_TEST_RUN.md, "Platform setting needed"). Owner onboarding, payouts and
+   transfer currency cannot be verified until this is fixed in the Stripe Dashboard.
 3. **Insurance.** Commercial cover for peer-to-peer rentals of collector cars in each state and province
    served. The app records the owner's policy and the renter's proof; it does not provide cover.
 4. **Tax.** `TAX_RATES_JSON` ships empty. A tax adviser must set the rates per state and province (rental
@@ -78,4 +81,7 @@ before real customers and real money. Everything below "Tested" was run; nothing
   for a partial dispute (rare); there is no amount field yet.
 - Playwright runs locally (`vrc-web/e2e/run-docker.sh`) but not in CI, because it needs the backend repo.
 - Mobile was not run on a physical device or simulator; longer forms open the web app.
-- The Stripe test-mode run (`stripe_test_run`) has not been run yet: no test key was configured.
+- Stripe test mode (Dec 2026): renter side passed for US and CA (3-D Secure, decline and retry, refund,
+  dispute; a CAD charge settled in USD). Owner onboarding and payouts not run: see 2a.
+- Legacy refunds made before this release carry no `refund_id` metadata at Stripe; the lookup after a
+  definite error cannot match them (they were all recorded or alerted at the time).

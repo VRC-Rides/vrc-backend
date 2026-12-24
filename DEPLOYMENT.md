@@ -171,7 +171,7 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
   - `charge.failed`
   - `charge.updated` *(required: delivers the settlement currency used for payouts)*
   - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`
-  - `charge.refund.updated`, `refund.updated`, `refund.failed`
+  - `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated` *(records refunds made in the Stripe dashboard and reverses the owner share once)*
   - `account.updated` *(required — drives payout readiness, including `capabilities.transfers`)*
   - `payout.failed` *(connected-account destination)*
 - [ ] Copy the **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.

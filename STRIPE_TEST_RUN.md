@@ -17,14 +17,22 @@ Automated tests mock Stripe; this run checks the same code against real Stripe r
 
 1. In the Stripe Dashboard (test mode), complete the Connect platform profile.
 2. Put the test secret key in `vrc-backend/.env` as `STRIPE_SECRET_KEY=sk_test_...`.
-3. Start the stack: `docker compose up -d db redis api`.
+3. Start the stack, rebuilding the image so it has the pinned libraries: `docker compose up -d --build db redis api`.
 
 ## Run
 
 ```bash
 docker compose exec api python manage.py stripe_test_run              # US and CA
 docker compose exec api python manage.py stripe_test_run --country CA # one country
+docker compose exec api python manage.py stripe_test_run --skip-connect # renter side only
 ```
+
+`--skip-connect` is for a platform that cannot create connected accounts yet: it runs booking,
+3-D Secure, decline and retry, charge and settlement currency, cancellation refund and dispute, and
+prints the owner steps as NOT RUN.
+
+The full run also checks `refresh_connect_accounts`, a refund after payout (owner share reversed at
+Stripe) and a payout retry that finds a transfer Stripe made but we never heard back about.
 
 ## What it does, per country
 
@@ -43,9 +51,15 @@ The last line prints a summary. The command exits non-zero if any step failed.
 
 ## Notes
 
-- Test onboarding uses a *Custom* test account so it can finish without a browser. Real
-  owners use Express hosted onboarding; the readiness rules (details submitted, charges and
-  payouts enabled, `transfers` capability active) are the same.
+- Test onboarding creates an account with platform-collected requirements (controller
+  settings, no Stripe dashboard) so it can finish without a browser. Real owners use Express
+  hosted onboarding; the readiness rules (details submitted, charges and payouts enabled,
+  `transfers` capability active) are the same.
+- **Platform setting needed.** As of Dec 2026 the VRC Rides test platform refuses to create any
+  connected account: Accounts v1 asks for Stripe as the losses collector, while Accounts v2
+  accepts only the platform as losses collector for transfer-only owners. Fix it in the Stripe
+  Dashboard (Connect > Settings: platform profile and who manages risk / losses), or move owner
+  onboarding to Accounts v2. Until then use `--skip-connect`.
 - Webhooks are not needed for this run: the script asks Stripe for payment status the same
   way the app does when a webhook is late. To also test webhooks, run
   `stripe listen --forward-to localhost:8000/api/webhooks/stripe/` alongside it.
