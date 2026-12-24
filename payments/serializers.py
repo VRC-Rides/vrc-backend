@@ -69,6 +69,9 @@ class DepositSerializer(serializers.ModelSerializer):
 
 class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
     payouts_ready = serializers.BooleanField(read_only=True)
+    onboarding_status = serializers.CharField(read_only=True)
+    requirements_due = serializers.JSONField(source='stripe_requirements_due', read_only=True)
+    status_checked_at = serializers.DateTimeField(source='stripe_status_checked_at', read_only=True)
 
     """Read-only on most fields; razorpay_account_id is writable via PATCH for
     hosts that complete Razorpay onboarding out-of-band."""
@@ -89,6 +92,10 @@ class OrganizationPaymentSettingsSerializer(serializers.ModelSerializer):
             "last_payout_failure",
             "preferred_currency",
             "payouts_ready",
+            "onboarding_status",
+            "stripe_requirements_status",
+            "requirements_due",
+            "status_checked_at",
             "updated_at",
         ]
         read_only_fields = [

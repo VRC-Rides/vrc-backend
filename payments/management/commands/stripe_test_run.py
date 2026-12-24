@@ -21,18 +21,6 @@ from django.utils import timezone
 
 TEST_PREFIX = 'sk_test_'
 
-# Stripe test bank accounts that pay out successfully.
-BANK = {
-    'US': {'country': 'US', 'currency': 'usd', 'routing_number': '110000000', 'account_number': '000123456789'},
-    'CA': {'country': 'CA', 'currency': 'cad', 'routing_number': '11000-000', 'account_number': '000123456789'},
-}
-ADDRESS = {
-    'US': {'line1': 'address_full_match', 'city': 'Boise', 'state': 'ID', 'postal_code': '83702', 'country': 'US'},
-    'CA': {'line1': 'address_full_match', 'city': 'Toronto', 'state': 'ON', 'postal_code': 'M5V 2T6',
-           'country': 'CA'},
-}
-
-
 def require_test_key() -> str:
     """The only gate to Stripe in this command. Returns the key without printing it."""
     key = os.getenv('STRIPE_SECRET_KEY', '')
@@ -53,6 +41,9 @@ class Command(BaseCommand):
                                  'renter side only and report owner onboarding and payouts as not run.')
         parser.add_argument('--dispute-wait', type=int, default=90,
                             help='Seconds to wait for Stripe to open the test dispute.')
+        parser.add_argument('--onboard-wait', type=int, default=900,
+                            help='Seconds to wait for a person to finish Stripe-hosted owner onboarding '
+                                 '(the link is printed; Express onboarding cannot be filled in by the API).')
 
     def handle(self, *args, **opts):
         key = require_test_key()
@@ -64,6 +55,7 @@ class Command(BaseCommand):
         self.run_id = timezone.now().strftime('%Y%m%d%H%M%S')
         self.admin = self._admin()
         self.skip_connect = opts['skip_connect']
+        self.onboard_wait = opts.get('onboard_wait', 900)
         for country in opts['country'] or ['US', 'CA']:
             self._journey(country, dispute_wait=opts['dispute_wait'])
         if self.skip_connect:
@@ -102,43 +94,22 @@ class Command(BaseCommand):
         return owner, org, car, renter
 
     def _onboard(self, country, org):
-        """Test-mode connected account with Stripe's prefilled test identity and bank."""
-        from payments.connect import apply_stripe_account_update
+        """The app's own onboarding: v2 owner account and v2 account link (Stripe-hosted Express
+        onboarding). A person completes the printed link with Stripe's test data; we re-read
+        readiness from Stripe until the owner is ready or the wait runs out."""
+        from payments.connect import refresh_stripe_account, start_stripe_connect_onboarding
 
-        account = self.stripe.Account.create(  # converted with .to_dict() below
-            # Controller settings instead of the legacy `type`: no Stripe dashboard and the platform
-            # collects requirements, so the test identity can be filled in through the API.
-            controller={'stripe_dashboard': {'type': 'none'}, 'fees': {'payer': 'application'},
-                        'losses': {'payments': 'application'}, 'requirement_collection': 'application'},
-            country=country, email=f'stripe-test-run+{self.run_id}-{country.lower()}@example.com',
-            capabilities={'card_payments': {'requested': True}, 'transfers': {'requested': True}},
-            business_type='individual',
-            business_profile={'mcc': '7512', 'product_description': 'Classic car rentals through VRC Rides'},
-            individual={
-                'first_name': 'Test', 'last_name': 'Owner', 'email': 'test-owner@example.com',
-                'phone': '+14165550100' if country == 'CA' else '+12085550100',
-                'dob': {'day': 1, 'month': 1, 'year': 1901}, 'address': ADDRESS[country],
-                'id_number': '000000000',
-                **({'ssn_last_4': '0000'} if country == 'US' else {}),
-                **({'relationship': {'title': 'Owner'}} if country == 'CA' else {}),
-            },
-            external_account={'object': 'bank_account', **BANK[country]},
-            tos_acceptance={'date': int(time.time()), 'ip': '127.0.0.1'},
-            metadata={'organization_id': str(org.id), 'stripe_test_run': self.run_id},
-        )
-        settings_obj = org.payment_settings
-        settings_obj.stripe_account_id = account['id']
-        settings_obj.stripe_account_country = country
-        settings_obj.save(update_fields=['stripe_account_id', 'stripe_account_country'])
-        account = account.to_dict()
-        for _ in range(30):  # capabilities turn active a few seconds after creation in test mode
-            account = self.stripe.Account.retrieve(account['id']).to_dict()
-            if (account.get('capabilities') or {}).get('transfers') == 'active' and account.get('payouts_enabled'):
-                break
-            time.sleep(2)
-        apply_stripe_account_update(account=account)
-        settings_obj.refresh_from_db()
-        return settings_obj
+        app = os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')
+        link = start_stripe_connect_onboarding(
+            organization=org,
+            refresh_url=f'{app}/dashboard/payouts?stripe=refresh', return_url=f'{app}/dashboard/payouts?stripe=return')
+        self.stdout.write(f'[{country}] Owner onboarding link (open in a browser, use Stripe test data): {link["url"]}')
+        deadline = time.monotonic() + max(self.onboard_wait, 0)
+        while True:
+            settings_obj = refresh_stripe_account(link['stripe_account_id'])
+            if settings_obj.payouts_ready or time.monotonic() >= deadline:
+                return settings_obj
+            time.sleep(10)
 
     def _book(self, car, renter, start_days):
         from bookings.services import create_booking
@@ -270,18 +241,24 @@ class Command(BaseCommand):
                 stripe_payouts_enabled=True, stripe_details_submitted=True, stripe_charges_enabled=True,
                 stripe_transfers_active=True)
             return self._renter_side(country, car, renter, dispute_wait=dispute_wait)
+        from payments.connect import PayoutSetupFailed, PayoutSetupUnavailable
+
         try:
             ps = self._onboard(country, org)
-        except self.stripe.error.StripeError as exc:
-            self.step(country, 'onboard', False, f'{type(exc).__name__}: {exc.user_message or exc.code}')
+        except (PayoutSetupUnavailable, PayoutSetupFailed, self.stripe.error.StripeError) as exc:
+            cause = exc.__cause__ or exc
+            self.step(country, 'onboard', False,
+                      f'{exc}: code={getattr(cause, "code", None)} request_id={getattr(cause, "request_id", None)} '
+                      f'message={getattr(cause, "user_message", None) or cause}')
             return
         self.step(country, 'onboard', ps.payouts_ready,
-                  f'{ps.stripe_account_id[:12]}... transfers_active={ps.stripe_transfers_active} '
-                  f'payouts_enabled={ps.stripe_payouts_enabled}')
+                  f'{ps.stripe_account_id[:12]}... status={ps.onboarding_status} '
+                  f'transfers_active={ps.stripe_transfers_active} payouts_enabled={ps.stripe_payouts_enabled} '
+                  f'due={ps.stripe_requirements_due}')
         if not ps.payouts_ready:
             return
 
-        # refresh_connect_accounts re-reads readiness (capabilities.transfers) from Stripe.
+        # refresh_connect_accounts re-reads readiness (v2 recipient capabilities) from Stripe.
         from payments.models import OrganizationPaymentSettings
 
         OrganizationPaymentSettings.objects.filter(pk=ps.pk).update(stripe_transfers_active=False)

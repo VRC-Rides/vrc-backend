@@ -1152,15 +1152,33 @@ def record_webhook_failure(*, provider: str, event_id: str, event_type: str, err
         logger.exception('Could not record webhook failure for %s', event_id)
 
 
+def process_stripe_account_event(event: dict) -> str:
+    """A verified Accounts v2 thin event: find the owner's account and re-read it from Stripe."""
+    from .connect import refresh_stripe_account
+
+    event_type = event.get('type') or ''
+    if not event_type.startswith('v2.core.account'):
+        return 'ignored'
+    related = event.get('related_object') or {}
+    account_id = related.get('id') if related.get('type') == 'v2.core.account' else None
+    if not account_id and event_type == 'v2.core.account_link.returned':
+        account_id = _get_gateway_adapter('stripe').retrieve_event_account_id(event.get('id') or '')
+    if not account_id:
+        return 'ignored'
+    refresh_stripe_account(account_id)
+    return 'processed'
+
+
 def process_stripe_event(event: dict) -> tuple[str, Payment | None]:
     """Handle one verified Stripe event. Runs inside the webhook transaction."""
-    from .connect import apply_stripe_account_update
+    from .connect import refresh_stripe_account
 
     event_type = event.get('type') or ''
     obj = (event.get('data') or {}).get('object') or {}
 
     if event_type == 'account.updated':
-        apply_stripe_account_update(account=obj)
+        # v2 accounts still send this v1 event; its payload is a v1 view, so re-read Stripe.
+        refresh_stripe_account(obj.get('id') or '')
         return 'processed', None
 
     if event_type == 'payout.failed':

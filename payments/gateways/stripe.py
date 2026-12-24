@@ -165,13 +165,38 @@ class StripeGateway(PaymentGateway):
             found.append({'id': r['id'], 'amount': from_minor(r.get('amount')), 'metadata': dict(r.get('metadata') or {})})
         return found
 
+    # Owner accounts are Accounts v2: read readiness from the recipient configuration and the
+    # requirements, never from v1 fields. Anything missing or unrecognised stays None (not ready).
+    ACCOUNT_INCLUDE = ['configuration.recipient', 'requirements']
+
+    def _v2(self):
+        return self._stripe.StripeClient(os.getenv('STRIPE_SECRET_KEY', '')).v2.core
+
+    @staticmethod
+    def _readiness(account: dict) -> dict:
+        balance = (((account.get('configuration') or {}).get('recipient') or {}).get('capabilities') or {}) \
+            .get('stripe_balance') or {}
+
+        def status(name):
+            return (balance.get(name) or {}).get('status')
+
+        requirements = account.get('requirements')
+        due, errors, req_status = [], False, None
+        if isinstance(requirements, dict):
+            summary = (requirements.get('summary') or {}).get('minimum_deadline') or {}
+            entries = requirements.get('entries') or []
+            req_status = summary.get('status') or ('none' if not entries else None)
+            for entry in entries:
+                deadline = (entry.get('minimum_deadline') or {}).get('status')
+                if entry.get('awaiting_action_from') == 'user' and deadline in ('currently_due', 'past_due'):
+                    due.append(entry.get('description') or 'More information')
+                    errors = errors or bool(entry.get('errors'))
+        return {'id': account.get('id'), 'transfers': status('stripe_transfers'), 'payouts': status('payouts'),
+                'requirements_status': req_status, 'requirements_due': due, 'requirements_errors': errors}
+
     def retrieve_account(self, account_id: str) -> dict:
-        account = _plain(self._stripe.Account.retrieve(account_id))
-        return {
-            'id': account['id'], 'charges_enabled': account.get('charges_enabled'),
-            'payouts_enabled': account.get('payouts_enabled'), 'details_submitted': account.get('details_submitted'),
-            'capabilities': dict(account.get('capabilities') or {}),
-        }
+        account = _plain(self._v2().accounts.retrieve(account_id, {'include': self.ACCOUNT_INCLUDE}))
+        return self._readiness(account)
 
     def reverse_transfer(self, transfer_id: str, amount: Decimal, *, idempotency_key: str,
                          metadata: dict | None = None) -> dict:
@@ -233,27 +258,36 @@ class StripeGateway(PaymentGateway):
         return self._intent_dict(intent)
 
     # ---- Connect accounts ------------------------------------------------
-    def create_connected_account(self, *, country: str, email: str | None, organization_id: int) -> dict:
-        # Express dashboard, platform-controlled fees and losses (controller params replace
-        # the deprecated `type`). Owners only receive transfers, and cross-border
-        # US<->CA payouts require the full service agreement, so we request
-        # `transfers` and keep the default (full) agreement.
-        account = _plain(self._stripe.Account.create(
-            country=country,
-            email=email,
-            controller={
-                'stripe_dashboard': {'type': 'express'},
-                'fees': {'payer': 'application'},
-                'losses': {'payments': 'application'},
-            },
-            capabilities={'transfers': {'requested': True}},
-            metadata={'organization_id': str(organization_id)},
-            idempotency_key=f'connect-account-{organization_id}-{country}',
-        ))
+    def create_connected_account(self, *, country: str, email: str, organization_id, idempotency_key: str,
+                                 metadata: dict | None = None) -> dict:
+        """POST /v2/core/accounts: Express dashboard, the platform collects fees and carries losses,
+        and the owner only receives transfers (recipient stripe_balance.stripe_transfers).
+        v2 replays a successful create for the same key (30 days) and does not replay errors."""
+        account = _plain(self._v2().accounts.create({
+            'contact_email': email,
+            'identity': {'country': country},
+            'dashboard': 'express',
+            'defaults': {'responsibilities': {'fees_collector': 'application', 'losses_collector': 'application'}},
+            'configuration': {'recipient': {'capabilities': {'stripe_balance': {'stripe_transfers': {'requested': True}}}}},
+            'metadata': metadata or {'organization_id': str(organization_id)},
+            'include': self.ACCOUNT_INCLUDE,
+        }, {'idempotency_key': idempotency_key}))
         return {'id': account['id']}
 
-    def create_account_link(self, *, account_id: str, refresh_url: str, return_url: str) -> dict:
-        link = _plain(self._stripe.AccountLink.create(
-            account=account_id, refresh_url=refresh_url, return_url=return_url, type='account_onboarding'
-        ))
+    def create_account_link(self, *, account_id: str, refresh_url: str, return_url: str,
+                            use_case: str = 'account_onboarding') -> dict:
+        """POST /v2/core/account_links for the recipient configuration (onboarding, or account_update
+        once the owner has submitted their details)."""
+        link = _plain(self._v2().account_links.create({'account': account_id, 'use_case': {
+            'type': use_case,
+            use_case: {'configurations': ['recipient'], 'refresh_url': refresh_url, 'return_url': return_url},
+        }}))
         return {'url': link['url'], 'expires_at': link.get('expires_at')}
+
+    def close_account(self, account_id: str) -> None:
+        self._v2().accounts.close(account_id, {'applied_configurations': ['recipient']})
+
+    def retrieve_event_account_id(self, event_id: str) -> str | None:
+        """Full v2 event (thin events carry no data), e.g. v2.core.account_link.returned."""
+        event = _plain(self._v2().events.retrieve(event_id))
+        return ((event.get('data') or {}).get('account_id')) or None

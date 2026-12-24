@@ -106,10 +106,9 @@ class E2EBase(StripeMixin, APITestCase):
             'return_url': 'https://app.test/dashboard/payouts', 'refresh_url': 'https://app.test/dashboard/payouts',
         }, format='json'))
         account_id = OrganizationPaymentSettings.objects.get(organization=org).stripe_account_id
-        self.webhook({'id': f'evt_acct_{org.id}', 'type': 'account.updated', 'data': {'object': {
-            'id': account_id, 'charges_enabled': True, 'payouts_enabled': True, 'details_submitted': True,
-            'capabilities': {'transfers': 'active'},
-        }}})
+        # Owner finished Stripe onboarding; the account.updated event makes us re-read Stripe.
+        self.stripe.accounts[account_id] = {'transfers': 'active', 'payouts': 'active', 'requirements_status': 'none', 'requirements_due': [], 'requirements_errors': False}
+        self.webhook({'id': f'evt_acct_{org.id}', 'type': 'account.updated', 'data': {'object': {'id': account_id}}})
         return org
 
     def add_licence(self, user):

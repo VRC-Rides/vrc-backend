@@ -14,7 +14,7 @@ from organizations.views import OrganizationViewSet
 from assets.views import PackageViewSet, RegionsView, VehicleViewSet
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
-from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeWebhookView
+from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
 from insurance.views import BookingInsuranceViewSet, ClaimViewSet, InsurancePolicyViewSet
 from notifications.views import NotificationTaskViewSet
 from marketplace.views import FavoriteViewSet, OfferViewSet, SaleListingViewSet, SavedSearchViewSet
@@ -58,6 +58,7 @@ urlpatterns = [
     path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),
+    path('api/webhooks/stripe/accounts/', StripeAccountEventsWebhookView.as_view(), name='stripe_accounts_webhook'),
     path('api/meta/regions/', RegionsView.as_view(), name='regions'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),
     path('api/', include(router.urls)),

@@ -293,17 +293,15 @@ class TransfersCapabilityTests(MoneyBase):
             create_booking_payment(booking=other, customer=self.renter)
 
         account_id = OrganizationPaymentSettings.objects.get(organization=self.org).stripe_account_id
-        process_stripe_event({'id': 'evt_acct', 'type': 'account.updated', 'data': {'object': {
-            'id': account_id, 'charges_enabled': True, 'payouts_enabled': True, 'details_submitted': True,
-            'capabilities': {'transfers': 'active'}}}})
+        self.stripe.accounts[account_id] = {'transfers': 'active', 'payouts': 'active', 'requirements_status': 'none', 'requirements_due': [], 'requirements_errors': False}  # Stripe now says transfers are active
+        process_stripe_event({'id': 'evt_acct', 'type': 'account.updated', 'data': {'object': {'id': account_id}}})
         self.assertEqual(listing_issues(Vehicle.objects.get(pk=self.car.pk)), [])
         self.assertTrue(publicly_listed().filter(pk=self.car.pk).exists())
 
     def test_inactive_capability_from_stripe_turns_readiness_off(self):
         account_id = OrganizationPaymentSettings.objects.get(organization=self.org).stripe_account_id
-        process_stripe_event({'id': 'evt_acct2', 'type': 'account.updated', 'data': {'object': {
-            'id': account_id, 'charges_enabled': True, 'payouts_enabled': True, 'details_submitted': True,
-            'capabilities': {'transfers': 'inactive'}}}})
+        self.stripe.accounts[account_id] = {**{'transfers': 'active', 'payouts': 'active', 'requirements_status': 'none', 'requirements_due': [], 'requirements_errors': False}, 'transfers': 'restricted'}
+        process_stripe_event({'id': 'evt_acct2', 'type': 'account.updated', 'data': {'object': {'id': account_id}}})
         self.assertFalse(OrganizationPaymentSettings.objects.get(organization=self.org).payouts_ready)
 
 

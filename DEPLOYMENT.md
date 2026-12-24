@@ -61,10 +61,12 @@ Pick one host per side. The Dockerfile and docker-compose I wrote are vendor-neu
 - [ ] Verify scheduled jobs (a few minutes after the first deploy):
   `curl https://vrc-backend.fly.dev/health/jobs/` → `{"status":"ok"}`. It returns 503 with the stale job
   names if beat or the workers stop; admins are also emailed (`ADMIN_ALERT_EMAILS`).
-- [ ] After the first deploy of the launch-hardening release, run once:
-  `flyctl ssh console -C "python manage.py refresh_connect_accounts"`. It records each owner's
-  `capabilities.transfers` from Stripe; until then existing owners are not payout-ready (listing and
-  payouts both need it). `account.updated` webhooks keep it current afterwards.
+- [ ] After the first deploy of this release, run once:
+  `flyctl ssh console -C "python manage.py refresh_connect_accounts"`. It re-reads each owner's
+  Accounts v2 readiness (recipient `stripe_transfers` and `payouts`, requirements) from Stripe. Beat
+  repeats it hourly for owners who are not ready (`CONNECT_REFRESH_SECONDS`, default 3600).
+- [ ] Before inviting owners, run `flyctl ssh console -C "python manage.py stripe_connect_check"` against
+  a **test** key environment (it refuses live keys) to confirm Stripe accepts owner accounts.
 
 ### 2.2 Vercel for the web
 
@@ -114,6 +116,8 @@ flyctl secrets set \
   STRIPE_SECRET_KEY=sk_live_... \
   STRIPE_PUBLISHABLE_KEY=pk_live_... \
   STRIPE_WEBHOOK_SECRET=whsec_... \
+  STRIPE_CONNECT_WEBHOOK_SECRET=whsec_... \
+  STRIPE_ACCOUNTS_WEBHOOK_SECRET=whsec_... \
   RAZORPAY_KEY_ID=rzp_live_... \
   RAZORPAY_KEY_SECRET=... \
   RAZORPAY_ACCOUNT_NUMBER=... \
@@ -164,22 +168,34 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
 ### 5.1 Stripe
 
 - [ ] In Stripe dashboard, **switch to live mode**.
-- [ ] **Connect platform settings**: dashboard → Settings → Connect → enable Express accounts.
-- [ ] **Webhook endpoint**: dashboard → Developers → Webhooks → add `https://api.vrcrides.com/api/webhooks/stripe/` with events:
+- [ ] **Connect platform profile (live mode)**: dashboard → Settings → Connect → complete the platform
+  profile for live mode (it is separate from test mode and from each sandbox): business model
+  "marketplace", the platform **collects fees and is responsible for losses** (owners are Express,
+  Accounts v2 recipients), US and Canada. Stripe may review this before live owner accounts work.
+- [ ] **Event destination 1, platform events (snapshot)**: dashboard → Developers → Webhooks → add `https://api.vrcrides.com/api/webhooks/stripe/` with events:
   - `payment_intent.succeeded`
   - `payment_intent.payment_failed`
   - `charge.failed`
   - `charge.updated` *(required: delivers the settlement currency used for payouts)*
   - `charge.dispute.created`, `charge.dispute.updated`, `charge.dispute.closed`
   - `refund.created`, `refund.updated`, `refund.failed`, `charge.refund.updated` *(records refunds made in the Stripe dashboard and reverses the owner share once)*
-  - `account.updated` *(required — drives payout readiness, including `capabilities.transfers`)*
-  - `payout.failed` *(connected-account destination)*
-- [ ] Copy the **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
+- [ ] Copy its **signing secret** (`whsec_…`) into `STRIPE_WEBHOOK_SECRET`.
+- [ ] **Event destination 2, connected accounts (snapshot)**, same URL `/api/webhooks/stripe/`, events
+  from connected accounts: `account.updated` (we re-read the account from Stripe; the payload is not
+  trusted) and `payout.failed`. Signing secret → `STRIPE_CONNECT_WEBHOOK_SECRET`.
+- [ ] **Event destination 3, Accounts v2 (thin events)**: add `https://api.vrcrides.com/api/webhooks/stripe/accounts/`
+  with payload style **thin**, events `v2.core.account.updated`,
+  `v2.core.account[configuration.recipient].capability_status_updated`,
+  `v2.core.account[configuration.recipient].updated`, `v2.core.account[requirements].updated` and
+  `v2.core.account_link.returned`. Its signing secret is separate → `STRIPE_ACCOUNTS_WEBHOOK_SECRET`.
+  These events only point at the account; the app re-reads it from Stripe.
 - [ ] **Test in staging first** with Stripe CLI:
   ```bash
   stripe listen --forward-to https://staging.api.vrcrides.com/api/webhooks/stripe/
   stripe trigger payment_intent.succeeded
   stripe trigger account.updated
+  # Accounts v2 thin events (separate destination and secret):
+  stripe listen --thin-events 'v2.core.account*' --forward-thin-to https://staging.api.vrcrides.com/api/webhooks/stripe/accounts/
   ```
 
 ### 5.2 Razorpay
@@ -249,7 +265,7 @@ Before opening the floodgates, walk through this in staging with **real test gat
 2. Register a new host with an org name.
 3. As the host: submit KYC (host KYC page).
 4. As an admin: approve the KYC.
-5. As the host: hit **Payouts** → start Stripe Connect → complete Stripe Express onboarding → verify the page eventually shows `CHARGES ENABLED`.
+5. As the host: hit **Payouts** → **Set up payouts** → complete Stripe Express onboarding → on return the page refreshes from Stripe and should show **Ready** (or **In progress** while Stripe reviews).
 6. As the host: create a vehicle, upload an image.
 7. As the customer: browse → vehicle detail → request booking → confirm → Stripe Payment Sheet with test card `4242 4242 4242 4242`.
 8. Verify booking moves to `confirmed` once the webhook arrives (within seconds).

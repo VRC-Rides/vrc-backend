@@ -240,6 +240,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'payments.tasks.recheck_settlement_holds',
         'schedule': _seconds('SETTLEMENT_RECHECK_SECONDS', '1800'),
     },
+    'refresh-connect-accounts': {
+        # Owner payout readiness is re-read from Stripe (v2 account events can be missed).
+        'task': 'payments.tasks.refresh_connect_accounts',
+        'schedule': _seconds('CONNECT_REFRESH_SECONDS', '3600'),
+    },
     'saved-search-alerts': {
         'task': 'marketplace.tasks.send_saved_search_alerts',
         'schedule': _seconds('SAVED_SEARCH_SWEEP_SECONDS', '3600'),
@@ -258,6 +263,9 @@ BOOKINGS_REQUIRE_INSURANCE = _flag('BOOKINGS_REQUIRE_INSURANCE', 'true')
 BOOKING_REQUEST_EXPIRY_HOURS = int(os.getenv('BOOKING_REQUEST_EXPIRY_HOURS', '24'))
 BOOKING_PAYMENT_WINDOW_MINUTES = int(os.getenv('BOOKING_PAYMENT_WINDOW_MINUTES', '60'))
 PAYOUT_DELAY_HOURS = int(os.getenv('PAYOUT_DELAY_HOURS', '24'))
+# After Stripe refuses owner account creation for a platform reason, owners see
+# "temporarily unavailable" for this long, then may try again.
+CONNECT_BLOCKED_RETRY_MINUTES = int(os.getenv('CONNECT_BLOCKED_RETRY_MINUTES', '60'))
 DAMAGE_CLAIM_WINDOW_HOURS = int(os.getenv('DAMAGE_CLAIM_WINDOW_HOURS', '48'))
 DEPOSIT_AUTH_LEAD_HOURS = int(os.getenv('DEPOSIT_AUTH_LEAD_HOURS', '24'))
 # Card authorizations usually last ~7 days online; re-authorize before that.

@@ -295,7 +295,8 @@ class ReviewFindingTests(Base):
         sent = self.stripe.count('refund_payment')
 
         self.client.force_authenticate(self.admin)
-        res = self.client.post(reverse('refund-link', args=[failed.id]), {'stripe_refund_id': 're_hand'})
+        res = self.client.post(reverse('refund-link', args=[failed.id]),
+                               {'stripe_refund_id': 're_hand', 'note': 'Refunded by hand in Stripe'})
 
         self.assertEqual(res.status_code, 200, res.data)
         failed.refresh_from_db()

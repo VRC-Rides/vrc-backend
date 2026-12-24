@@ -39,6 +39,7 @@ from .services import (
     fetch_gateway_status,
     mark_payment_failed,
     mark_payment_succeeded,
+    process_stripe_account_event,
     process_stripe_event,
     record_webhook_failure,
     refund_payment,
@@ -221,6 +222,43 @@ class StripeWebhookView(APIView):
         return Response({'detail': 'processed'}, status=status.HTTP_200_OK)
 
 
+class StripeAccountEventsWebhookView(APIView):
+    """Accounts v2 events (thin events) from their own event destination, signed with
+    STRIPE_ACCOUNTS_WEBHOOK_SECRET. The payload is only a pointer: the owner's account is
+    re-read from Stripe. Non-2xx makes Stripe redeliver."""
+
+    authentication_classes = []
+    permission_classes = [AllowAny]
+
+    def post(self, request, *args, **kwargs):
+        import stripe
+
+        secret = os.getenv('STRIPE_ACCOUNTS_WEBHOOK_SECRET', '')
+        payload = request.body.decode('utf-8')
+        try:
+            if not secret:
+                raise ValueError('STRIPE_ACCOUNTS_WEBHOOK_SECRET is not set')
+            stripe.WebhookSignature.verify_header(payload, request.META.get('HTTP_STRIPE_SIGNATURE', ''), secret,
+                                                  stripe.Webhook.DEFAULT_TOLERANCE)
+            event = json.loads(payload)
+        except Exception as exc:  # noqa: BLE001
+            raise AuthenticationFailed(f'Invalid Stripe account event: {type(exc).__name__}') from exc
+        event_id, event_type = event.get('id') or '', event.get('type') or ''
+        try:
+            with transaction.atomic():
+                webhook_event, already = register_webhook_event(
+                    provider='stripe', event_id=event_id, event_type=event_type, payload=event)
+                if already:
+                    return Response({'detail': 'duplicate_ignored'}, status=status.HTTP_200_OK)
+                process_stripe_account_event(event)
+                complete_webhook_event(event=webhook_event, payment=None)
+        except Exception as exc:  # noqa: BLE001 - not marked processed: Stripe retries
+            logger.exception('Stripe account event %s (%s) failed', event_id, event_type)
+            record_webhook_failure(provider='stripe', event_id=event_id, event_type=event_type, error=str(exc))
+            return Response({'detail': 'processing_failed'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return Response({'detail': 'processed'}, status=status.HTTP_200_OK)
+
+
 class RazorpayWebhookView(APIView):
     """Kept for legacy rows only; disabled unless RAZORPAY_ENABLED=true."""
 
@@ -271,11 +309,26 @@ class AdminRefundViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gener
     serializer_class = RefundRecordSerializer
     queryset = Refund.objects.select_related('payment').order_by('-id')
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        wanted = self.request.query_params.get('status')
+        if wanted:
+            queryset = queryset.filter(status=wanted)
+        return queryset
+
+    @action(detail=False, methods=['get'])
+    def unresolved_count(self, request):
+        """Failed refunds an admin must resolve (each one blocks that owner's payout)."""
+        return Response({'count': Refund.objects.filter(status=Refund.Status.FAILED).count()})
+
     def _resolve(self, request, fn, **kwargs):
         from .services import PaymentError
 
+        note = str(request.data.get('note') or '').strip()
+        if not note:
+            raise ValidationError({'note': ['A note is required: say why you are resolving this refund.']})
         try:
-            refund = fn(self.get_object().pk, actor=request.user, note=str(request.data.get('note') or ''), **kwargs)
+            refund = fn(self.get_object().pk, actor=request.user, note=note, **kwargs)
         except PaymentError as exc:
             raise ValidationError({'detail': str(exc)}) from exc
         return Response(self.get_serializer(refund).data)

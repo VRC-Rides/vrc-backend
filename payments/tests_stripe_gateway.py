@@ -28,17 +28,6 @@ class StripeGatewayObjectTests(TestCase):
     def setUp(self):
         self.gw = StripeGateway()
 
-    def test_retrieve_account_returns_plain_data(self):
-        account = obj(stripe.Account, {'id': 'acct_1', 'object': 'account', 'charges_enabled': True,
-                                       'payouts_enabled': True, 'details_submitted': True,
-                                       'capabilities': {'transfers': 'active', 'card_payments': 'active'}})
-        with patch('stripe.Account.retrieve', return_value=account):
-            data = self.gw.retrieve_account('acct_1')
-        self.assertEqual(type(data), dict)
-        self.assertEqual(type(data['capabilities']), dict)
-        self.assertEqual(data['capabilities'].get('transfers'), 'active')
-        self.assertTrue(data['payouts_enabled'])
-
     def test_list_transfers_returns_plain_metadata(self):
         transfers = page([{'id': 'tr_1', 'object': 'transfer', 'amount': 34000, 'currency': 'usd', 'amount_reversed': 500,
                            'transfer_group': 'booking-9', 'metadata': {'payment_id': '7'}}], '/v1/transfers')
@@ -107,17 +96,145 @@ class StripeWebhookObjectTests(TestCase):
 
 @patch.dict('os.environ', {'STRIPE_SECRET_KEY': KEY})
 class StripeTestRunOnboardTests(TestCase):
-    def test_onboard_handles_real_account_objects(self):
+    def test_every_journey_step_exists(self):
+        from payments.management.commands.stripe_test_run import Command
+
+        for name in ('_onboard', '_book', '_pay', '_confirm', '_lost_transfer_retry', '_renter_side', '_journey'):
+            self.assertTrue(callable(getattr(Command, name, None)), name)
+
+    def test_onboard_uses_the_apps_v2_onboarding_and_reads_readiness(self):
+        from stripe.v2.core import AccountLink
+
         from payments.management.commands.stripe_test_run import Command
         from vrcrides.testing import make_org, make_user
 
         org = make_org(make_user(country='CA'), payouts=False, country='CA')
-        data = {'id': 'acct_run', 'object': 'account', 'charges_enabled': True, 'payouts_enabled': True,
-                'details_submitted': True, 'capabilities': {'transfers': 'active', 'card_payments': 'active'}}
         cmd = Command()
-        cmd.stripe, cmd.run_id = stripe, 'unit'
-        with patch('stripe.Account.create', return_value=obj(stripe.Account, data)), \
-                patch('stripe.Account.retrieve', return_value=obj(stripe.Account, data)):
+        cmd.stripe, cmd.run_id, cmd.onboard_wait = stripe, 'unit', 0
+        link = AccountLink.construct_from({'object': 'v2.core.account_link', 'url': 'https://connect.stripe.com/x'}, KEY)
+        with patch(f'{ACCOUNT_SVC}.create', return_value=v2_account('pending', None)) as create, \
+                patch(f'{LINK_SVC}.create', return_value=link), \
+                patch(f'{ACCOUNT_SVC}.retrieve', return_value=v2_account()):
             settings_obj = cmd._onboard('CA', org)
+        self.assertEqual(create.call_args.args[0]['identity'], {'country': 'CA'})
         self.assertTrue(settings_obj.payouts_ready)
-        self.assertEqual(settings_obj.stripe_account_id, 'acct_run')
+        self.assertEqual(settings_obj.stripe_account_id, 'acct_v2')
+
+
+ACCOUNT_SVC = 'stripe.v2.core._account_service.AccountService'
+LINK_SVC = 'stripe.v2.core._account_link_service.AccountLinkService'
+EVENT_SVC = 'stripe.v2.core._event_service.EventService'
+
+
+def v2_account(transfers='active', payouts='active', entries=(), summary=None, include_requirements=True):
+    from stripe.v2.core import Account
+
+    stripe_balance = {}
+    if transfers is not None:
+        stripe_balance['stripe_transfers'] = {'status': transfers, 'status_details': []}
+    if payouts is not None:
+        stripe_balance['payouts'] = {'status': payouts, 'status_details': []}
+    data = {'id': 'acct_v2', 'object': 'v2.core.account', 'dashboard': 'express',
+            'configuration': {'recipient': {'capabilities': {'stripe_balance': stripe_balance}}}}
+    if include_requirements:
+        data['requirements'] = {'entries': list(entries), 'summary': summary}
+    return Account.construct_from(data, KEY)
+
+
+@patch.dict('os.environ', {'STRIPE_SECRET_KEY': KEY})
+class StripeAccountsV2GatewayTests(TestCase):
+    """Owner accounts are Accounts v2 (POST /v2/core/accounts) with v2 account links."""
+
+    def setUp(self):
+        self.gw = StripeGateway()
+
+    def test_create_owner_account_uses_v2_recipient_body(self):
+        with patch(f'{ACCOUNT_SVC}.create', return_value=v2_account('pending', None)) as create:
+            data = self.gw.create_connected_account(country='CA', email='owner@test.com', organization_id=7,
+                                                    idempotency_key='connect-account-7-CA')
+        self.assertEqual(data['id'], 'acct_v2')
+        params, options = create.call_args.args
+        self.assertEqual(options, {'idempotency_key': 'connect-account-7-CA'})
+        self.assertEqual(params['dashboard'], 'express')
+        self.assertEqual(params['defaults']['responsibilities'],
+                         {'fees_collector': 'application', 'losses_collector': 'application'})
+        self.assertEqual(params['configuration'],
+                         {'recipient': {'capabilities': {'stripe_balance': {'stripe_transfers': {'requested': True}}}}})
+        self.assertEqual(params['contact_email'], 'owner@test.com')
+        self.assertEqual(params['identity'], {'country': 'CA'})
+        self.assertEqual(params['metadata'], {'organization_id': '7'})
+        self.assertIn('configuration.recipient', params['include'])
+        self.assertIn('requirements', params['include'])
+        self.assertNotIn('tos_acceptance', str(params))  # no recipient service agreement
+
+    def test_account_link_is_v2_recipient_onboarding(self):
+        from stripe.v2.core import AccountLink
+
+        link = AccountLink.construct_from({'object': 'v2.core.account_link', 'account': 'acct_v2',
+                                           'url': 'https://connect.stripe.com/setup/x', 'expires_at': '2026-12-24T10:00:00Z'},
+                                          KEY)
+        with patch(f'{LINK_SVC}.create', return_value=link) as create:
+            data = self.gw.create_account_link(account_id='acct_v2', refresh_url='https://app/r', return_url='https://app/b')
+        self.assertEqual(data['url'], 'https://connect.stripe.com/setup/x')
+        params = create.call_args.args[0]
+        self.assertEqual(params, {'account': 'acct_v2', 'use_case': {'type': 'account_onboarding', 'account_onboarding': {
+            'configurations': ['recipient'], 'refresh_url': 'https://app/r', 'return_url': 'https://app/b'}}})
+
+    def test_account_link_for_submitted_owner_is_account_update(self):
+        from stripe.v2.core import AccountLink
+
+        link = AccountLink.construct_from({'object': 'v2.core.account_link', 'url': 'https://u'}, KEY)
+        with patch(f'{LINK_SVC}.create', return_value=link) as create:
+            self.gw.create_account_link(account_id='acct_v2', refresh_url='https://app/r', return_url='https://app/b',
+                                        use_case='account_update')
+        params = create.call_args.args[0]
+        self.assertEqual(params['use_case']['type'], 'account_update')
+        self.assertEqual(params['use_case']['account_update']['configurations'], ['recipient'])
+
+    def test_retrieve_account_reads_v2_readiness(self):
+        with patch(f'{ACCOUNT_SVC}.retrieve', return_value=v2_account()) as retrieve:
+            data = self.gw.retrieve_account('acct_v2')
+        self.assertEqual(retrieve.call_args.args[0], 'acct_v2')
+        self.assertIn('configuration.recipient', retrieve.call_args.args[1]['include'])
+        self.assertEqual(data, {'id': 'acct_v2', 'transfers': 'active', 'payouts': 'active',
+                                'requirements_status': 'none', 'requirements_due': [], 'requirements_errors': False})
+
+    def test_retrieve_account_lists_what_the_owner_must_do(self):
+        entries = [
+            {'description': 'Bank account', 'awaiting_action_from': 'user', 'errors': [],
+             'minimum_deadline': {'status': 'past_due'}},
+            {'description': 'ID document', 'awaiting_action_from': 'user',
+             'errors': [{'code': 'verification_document_expired', 'description': 'Expired'}],
+             'minimum_deadline': {'status': 'currently_due'}},
+            {'description': 'Stripe review', 'awaiting_action_from': 'stripe', 'errors': [],
+             'minimum_deadline': {'status': 'currently_due'}},
+            {'description': 'Later thing', 'awaiting_action_from': 'user', 'errors': [],
+             'minimum_deadline': {'status': 'eventually_due'}},
+        ]
+        acct = v2_account('restricted', 'restricted', entries, {'minimum_deadline': {'status': 'past_due'}})
+        with patch(f'{ACCOUNT_SVC}.retrieve', return_value=acct):
+            data = self.gw.retrieve_account('acct_v2')
+        self.assertEqual(data['requirements_status'], 'past_due')
+        self.assertEqual(data['requirements_due'], ['Bank account', 'ID document'])
+        self.assertTrue(data['requirements_errors'])
+
+    def test_missing_fields_are_unknown_not_ready(self):
+        with patch(f'{ACCOUNT_SVC}.retrieve', return_value=v2_account(None, None, include_requirements=False)):
+            data = self.gw.retrieve_account('acct_v2')
+        self.assertIsNone(data['transfers'])
+        self.assertIsNone(data['payouts'])
+        self.assertIsNone(data['requirements_status'])
+
+    def test_close_account(self):
+        with patch(f'{ACCOUNT_SVC}.close', return_value=v2_account()) as close:
+            self.gw.close_account('acct_v2')
+        self.assertEqual(close.call_args.args[0], 'acct_v2')
+
+    def test_account_link_returned_event_gives_account_id(self):
+        from stripe.v2.core import Event
+
+        event = Event.construct_from({'id': 'evt_1', 'object': 'v2.core.event', 'type': 'v2.core.account_link.returned',
+                                      'data': {'account_id': 'acct_v2', 'configurations': ['recipient'],
+                                               'use_case': 'account_onboarding'}}, KEY)
+        with patch(f'{EVENT_SVC}.retrieve', return_value=event):
+            self.assertEqual(self.gw.retrieve_event_account_id('evt_1'), 'acct_v2')
