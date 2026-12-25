@@ -2,11 +2,14 @@ from celery import shared_task
 from django.conf import settings
 from django.core.mail import send_mail
 
+from notifications.html_email import FOOTER_ACCOUNT, build_html
+
 
 @shared_task(bind=True, autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={'max_retries': 3})
 def send_account_email(self, to: str, subject: str, body: str) -> None:
     """Reset/verification emails (see accounts/emails.py): sent directly, never stored."""
-    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [to], fail_silently=False)
+    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [to], fail_silently=False,
+              html_message=build_html(subject, body, footer_reason=FOOTER_ACCOUNT))
 
 
 @shared_task
@@ -27,5 +30,6 @@ def send_password_reset_for(email: str) -> bool:
         return False
     uid = urlsafe_base64_encode(force_bytes(user.pk))
     subject, body = password_reset_message(user, uid, default_token_generator.make_token(user))
-    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False)
+    send_mail(subject, body, settings.DEFAULT_FROM_EMAIL, [user.email], fail_silently=False,
+              html_message=build_html(subject, body, footer_reason=FOOTER_ACCOUNT))
     return True

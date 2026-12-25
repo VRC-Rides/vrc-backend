@@ -80,7 +80,11 @@ def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> No
     if extra:
         def _send():
             try:
-                send_mail(f"[VRC Rides alert] {subject}", body, settings.DEFAULT_FROM_EMAIL, extra, fail_silently=True)
+                from .html_email import build_html
+
+                title = f"[VRC Rides alert] {subject}"
+                send_mail(title, body, settings.DEFAULT_FROM_EMAIL, extra, fail_silently=True,
+                          html_message=build_html(title, body, footer_reason="You are receiving this admin alert because your address is on the admin alert list."))
             except Exception:  # noqa: BLE001
                 logger.exception("Failed to send admin alert email")
 
