@@ -9,6 +9,7 @@ link, and a short footer that says why the email was sent. No remote images.
 import re
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.template.loader import render_to_string
 from django.utils.html import format_html
 from django.utils.safestring import mark_safe
@@ -45,16 +46,28 @@ def _label_for(url: str) -> str:
     return "Open VRC Rides"
 
 
+def _is_ours(url: str) -> bool:
+    """True only for links to the VRC Rides site itself (scheme and host of FRONTEND_BASE_URL).
+    Email bodies can include text other people wrote (a message preview, a listing title), so
+    any other URL is shown as plain text, never as a link or the button."""
+    ours = urlparse(getattr(settings, "FRONTEND_BASE_URL", "") or "")
+    theirs = urlparse(url)
+    return bool(ours.netloc) and (theirs.scheme, theirs.netloc.lower()) == (ours.scheme, ours.netloc.lower())
+
+
 def _link(url: str):
     return format_html('<a href="{}" style="color:#801E23;word-break:break-all;">{}</a>', url, url)
 
 
 def _paragraph_html(text: str):
-    """Escape one paragraph, keep line breaks, and turn any further URLs into oxblood links."""
+    """Escape one paragraph, keep line breaks, and turn links to the VRC Rides site into oxblood
+    links. Other URLs stay as escaped plain text."""
     out, pos = [], 0
     for m in _URL.finditer(text):
-        out.append(format_html("{}", text[pos:m.start()]))
         url = m.group(0).rstrip(".,;:)")
+        if not _is_ours(url):
+            continue
+        out.append(format_html("{}", text[pos:m.start()]))
         out.append(_link(url))
         pos = m.start() + len(url)
     out.append(format_html("{}", text[pos:]))
@@ -71,16 +84,20 @@ def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
     elif paragraphs and paragraphs[-1].endswith("VRC Rides"):
         paragraphs[-1] = paragraphs[-1][: -len("VRC Rides")].rstrip()
 
-    button_url, rendered = None, []
-    for p in paragraphs:
-        urls = [u.rstrip(".,;:)") for u in _URL.findall(p)]
-        if urls and button_url is None:
-            button_url = urls[0]
-            rest = p.replace(urls[0], "").strip()
-            lead = rest.rstrip(":").strip() if rest else ""
-            if lead and "\n" not in lead and len(lead) <= 40 and not button_label:
-                button_label = lead[:1].upper() + lead[1:]  # "Complete payment: <url>"
-            elif rest:
+    # The button is the LAST link to our own site: system links are appended after any text
+    # other people wrote. Its label comes from the link path (or the caller), never from text.
+    button_url, button_at = None, None
+    for i, p in enumerate(paragraphs):
+        for u in _URL.findall(p):
+            u = u.rstrip(".,;:)")
+            if _is_ours(u):
+                button_url, button_at = u, i
+
+    rendered = []
+    for i, p in enumerate(paragraphs):
+        if i == button_at:
+            rest = p.replace(button_url, "").strip().rstrip(":").strip()
+            if rest:
                 rendered.append({"html": _paragraph_html(rest)})
             rendered.append({"button": True})
             continue

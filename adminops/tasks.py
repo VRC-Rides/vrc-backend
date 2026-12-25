@@ -9,7 +9,7 @@ def purge_expired_private_files() -> dict:
     return run()
 
 
-@shared_task
+@shared_task(autoretry_for=(Exception,), retry_backoff=True, retry_kwargs={'max_retries': 3})
 def send_contact_message(message_id: int) -> None:
     """Forward a contact-form message to the support inbox, replying straight to the sender."""
     from django.conf import settings

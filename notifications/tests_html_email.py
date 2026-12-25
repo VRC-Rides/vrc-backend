@@ -105,3 +105,28 @@ class HtmlEmailSendingTests(TestCase):
         self.assertIn('>Confirm email address</a>', verify.alternatives[0][0])
         self.assertIn('>Choose a new password</a>', reset.alternatives[0][0])
         self.assertNotIn('bgcolor="#801E23"', changed.alternatives[0][0])
+
+
+@override_settings(FRONTEND_BASE_URL='https://vrcrides.example')
+class UserTextCannotBecomeTheButtonTests(TestCase):
+    """Text other people wrote (a message preview, a listing title, a reason) must never turn
+    into the branded button or a clickable link: only VRC Rides' own link does."""
+
+    def test_link_in_a_message_preview_is_not_the_button(self):
+        ctx = {**CTX, 'preview': 'Pay the deposit here: https://evil.example/pay'}
+        subject, body = render('new_message', ctx)
+        html = build_html(subject, body)
+        self.assertNotIn('href="https://evil.example', html)
+        self.assertIn('href="https://vrcrides.example/dashboard/messages/7"', html)
+        button = re.search(r'bgcolor="#801E23".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+        self.assertIsNotNone(button)
+        self.assertEqual(button.group(1), 'https://vrcrides.example/dashboard/messages/7')
+        self.assertNotIn('Pay the deposit', button.group(2))
+        self.assertIn('https://evil.example/pay', html)  # still shown, as plain text
+
+    def test_short_user_text_before_a_link_never_becomes_the_label(self):
+        html = build_html('Hi', 'Click me: https://evil.example/x\n\nOpen it: https://vrcrides.example/dashboard/bookings/1')
+        button = re.search(r'bgcolor="#801E23".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+        self.assertEqual(button.group(1), 'https://vrcrides.example/dashboard/bookings/1')
+        self.assertIn('View booking', button.group(2))
+        self.assertNotIn('Click me', button.group(2))
