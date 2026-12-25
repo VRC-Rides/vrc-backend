@@ -15,7 +15,7 @@
     "daily_rate": 285,
     "weekend_rate": 520,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "Third-generation Corvette Stingray with the 350 cubic inch V8 and a three-speed automatic. Black paint, a white hood stripe, T-tops and a chrome luggage rack on the rear deck. Low, loud and unmistakably late-seventies; it rewards a relaxed right foot on the open road.",
     "owner": {
       "key": "sam",
@@ -132,7 +132,7 @@
     "daily_rate": 215,
     "weekend_rate": 390,
     "instant_book": true,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A 1979 Cougar XR-7 in maroon with a white vinyl landau roof, wire wheel covers and a plush red cloth interior. Powered by a V8 and automatic, it is a soft-riding personal luxury coupe from the end of the big-Cougar era. Comfortable for four adults and made for cruising.",
     "owner": {
       "key": "lee",
@@ -245,7 +245,7 @@
     "daily_rate": 295,
     "weekend_rate": 540,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A first-year Camaro SS finished in orange with silver hood and deck stripes, and a black bucket-seat interior with a floor shifter. The 350 V8 and manual gearbox give it the classic muscle-car feel. Heavy steering at parking speed, then wonderfully direct at cruising speed.",
     "owner": {
       "key": "south",
@@ -411,7 +411,7 @@
     "daily_rate": 250,
     "weekend_rate": 460,
     "instant_book": true,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A black 1966 Thunderbird hardtop with wire wheels, whitewall tires and the sequential-looking full-width tail lights. A 390 V8 and automatic make it a smooth long-distance cruiser, wide and quiet inside. Pair it with the Sea-to-Sky Highway.",
     "owner": {
       "key": "van",
@@ -524,7 +524,7 @@
     "daily_rate": 275,
     "weekend_rate": 500,
     "instant_book": true,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "The turbocharged V6 Regal that out-ran sports cars in the eighties, in all-black with grey velour and a digital dash. Intercooled turbo power through a four-speed automatic makes for a surprisingly quick, straightforward drive. A cult-favourite for anyone who grew up with them.",
     "owner": {
       "key": "mw",
@@ -750,7 +750,7 @@
     "daily_rate": null,
     "weekend_rate": null,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "Gold 1978 Firebird Esprit with the quad-rectangular headlight nose, split-grille and wide tail lights of the late second generation. V8 power with an automatic transmission, whitewall tires and a tidy exterior. Sold with a clean title and a straightforward history to discuss with the owner.",
     "owner": {
       "key": "lee",
@@ -807,7 +807,7 @@
     "daily_rate": null,
     "weekend_rate": null,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A 1968 Mustang fastback in deep candy-apple red with polished five-spoke wheels, a black interior and a built V8 with an aftermarket air cleaner. The fastback roofline and quad tail lights are the classic late-sixties look, with a manual gearbox to match. Offered with a clean title; viewing in Denver by appointment.",
     "owner": {
       "key": "sam",
@@ -864,7 +864,7 @@
     "daily_rate": null,
     "weekend_rate": null,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A 1962 Continental four-door sedan in cream with whitewall tires, slab sides and the rear-hinged back doors that define the model. The 430 V8 and automatic move it quietly, and the cabin is wide and formal. A straight, well-kept example offered with a clean title in Atlanta.",
     "owner": {
       "key": "south",
@@ -1108,7 +1108,7 @@
     "daily_rate": 310,
     "weekend_rate": 560,
     "instant_book": false,
-    "cancellation_policy": "moderate",
+    "cancellation_policy": "flexible",
     "description": "A 1967 GTO convertible in maroon with a white top, white interior and hood-mounted scoops. The 400 V8 and a four-speed manual are all muscle, with the long hood and the stacked headlights of the era. Dry-season weekends only; bring a sense of adventure.",
     "owner": {
       "key": "mtl",

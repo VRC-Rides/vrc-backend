@@ -71,3 +71,10 @@ class SeedCatalogueTests(TestCase):
             self.assertGreater(len(car.description), 80, car)
             self.assertTrue(car.daily_rate and car.daily_rate >= 100, car)
         self.assertGreaterEqual(SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).count(), 3)
+
+    def test_every_car_uses_a_cancellation_policy_the_platform_knows(self):
+        # Refunds are computed from this value; an unknown one would break cancellations.
+        allowed = set(Vehicle.CancellationPolicy.values)
+        for car in Vehicle.objects.all():
+            self.assertIn(car.cancellation_policy, allowed, car)
+            car.full_clean(validate_unique=False, exclude=['location'])  # every field the model checks

@@ -135,12 +135,15 @@ class Command(BaseCommand):
 
     def car(self, org, e):
         reg = FIXED_REGISTRATION.get((e['make'], e['year']), f"DEMO-{e['slug'][:40].upper()}")
+        policy = e.get('cancellation_policy') or Vehicle.CancellationPolicy.FLEXIBLE
+        if policy not in Vehicle.CancellationPolicy.values:
+            raise CommandError(f"{e['slug']}: unknown cancellation policy {policy!r}")
         fields = {
             'organization': org, 'name': '', 'year': e['year'], 'make': e['make'], 'model': e['model'],
             'trim': e.get('trim') or '', 'country': e['country'], 'state': e['region'], 'city': e['city'],
             'daily_rate': Decimal(str(e['daily_rate'])),
             'weekend_rate': Decimal(str(e['weekend_rate'])) if e.get('weekend_rate') else None,
-            'cancellation_policy': e.get('cancellation_policy') or 'flexible',
+            'cancellation_policy': policy,
             'instant_book': bool(e.get('instant_book')), 'description': e['description'],
             'drive_mode': Vehicle.DriveMode.SELF_DRIVE, 'capacity': e.get('seats') or 2, 'min_days': 1,
             'security_deposit': Decimal(str(e.get('deposit', 500))), 'mileage': e.get('mileage', 61000),
