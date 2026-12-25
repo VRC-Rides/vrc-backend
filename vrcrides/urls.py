@@ -3,15 +3,18 @@ from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
-from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
+from rest_framework_simplejwt.views import TokenRefreshView
 
-from .views import health_jobs, health_live, health_ready
+from accounts.auth_views import ThrottledTokenObtainPairView
+from notifications.push_views import NotificationSettingsView, PushDeviceRemoveView, PushDeviceView
+
+from .views import health_jobs, health_live, health_ready, robots_txt
 
 from accounts.views import UserViewSet
 from users.views import DriverLicenseViewSet, KYCProfileViewSet
 from trips.views import DamageClaimViewSet, ReviewViewSet, TripPhotoView
 from organizations.views import OrganizationViewSet
-from assets.views import PackageViewSet, RegionsView, VehicleViewSet
+from assets.views import MapMetaView, PackageViewSet, RegionsView, VehicleViewSet
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
@@ -50,16 +53,22 @@ router.register('analytics', AnalyticsSnapshotViewSet)
 router.register('audit-logs', AuditLogViewSet)
 
 urlpatterns = [
+    path('robots.txt', robots_txt, name='robots_txt'),
     path('health/live/', health_live, name='health_live'),
     path('health/ready/', health_ready, name='health_ready'),
     path('health/jobs/', health_jobs, name='health_jobs'),
     path('admin/', admin.site.urls),
     path('api/auth/', include('accounts.auth_urls')),
-    path('api/token/', TokenObtainPairView.as_view(), name='token_obtain_pair'),
+    path('api/account/', include('accounts.account_urls')),
+    path('api/account/notification-settings/', NotificationSettingsView.as_view(), name='notification_settings'),
+    path('api/push/devices/', PushDeviceView.as_view(), name='push_devices'),
+    path('api/push/devices/remove/', PushDeviceRemoveView.as_view(), name='push_devices_remove'),
+    path('api/token/', ThrottledTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),
     path('api/webhooks/stripe/accounts/', StripeAccountEventsWebhookView.as_view(), name='stripe_accounts_webhook'),
     path('api/meta/regions/', RegionsView.as_view(), name='regions'),
+    path('api/meta/map/', MapMetaView.as_view(), name='map_meta'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),
     path('api/', include(router.urls)),
 ]
@@ -67,3 +76,6 @@ if settings.RAZORPAY_ENABLED:  # legacy India gateway; off for the US/Canada lau
     urlpatterns.insert(0, path('api/webhooks/razorpay/', RazorpayWebhookView.as_view(), name='razorpay_webhook'))
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+if settings.ENVIRONMENT != 'production':
+    admin.site.site_header = f'VRC Rides admin ({settings.ENVIRONMENT.upper()}: test data only)'

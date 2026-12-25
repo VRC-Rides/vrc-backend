@@ -10,6 +10,12 @@ class CustomUserManager(BaseUserManager):
             raise ValueError("Users must have an email address")
 
         email = self.normalize_email(email)
+        # Accounts made by admins, the demo seed or createsuperuser count as verified;
+        # self sign-up (AuthRegisterView) passes email_verified_at=None explicitly.
+        if "email_verified_at" not in extra_fields:
+            from django.utils import timezone
+
+            extra_fields["email_verified_at"] = timezone.now()
         user = self.model(email=email, **extra_fields)
         user.set_password(password)
         user.save(using=self._db)
@@ -56,6 +62,14 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
 
+    # Bumped on password change/reset and account deletion; tokens carry it as "sv"
+    # and stop working once it moves on (signs out every other session).
+    session_version = models.PositiveIntegerField(default=0)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
+    # Only for accounts that existed before email verification: full access until then.
+    email_verification_deadline = models.DateTimeField(null=True, blank=True)
+    deleted_at = models.DateTimeField(null=True, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = CustomUserManager()
@@ -69,6 +83,19 @@ class User(AbstractBaseUser, PermissionsMixin):
     @property
     def is_platform_admin(self) -> bool:
         return bool(self.is_superuser or self.role == self.Role.ADMIN)
+
+    @property
+    def email_verified(self) -> bool:
+        return self.email_verified_at is not None
+
+    @property
+    def may_act_unverified(self) -> bool:
+        """Verified, an admin, or an existing account still inside its grace period."""
+        from django.utils import timezone
+
+        if self.email_verified or self.is_platform_admin:
+            return True
+        return bool(self.email_verification_deadline and timezone.now() < self.email_verification_deadline)
 
     @property
     def display_name(self) -> str:

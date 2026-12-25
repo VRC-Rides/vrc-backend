@@ -39,7 +39,7 @@ from vrcrides.testing import days_from_now, owner_with_car
 
 from .tests_money import MoneyBase
 
-PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
+from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
 
 
 class CancelDecidesFromCurrentRowTests(MoneyBase):

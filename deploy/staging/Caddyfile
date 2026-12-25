@@ -1,0 +1,20 @@
+# Private staging: HTTPS for both hosts, a password on the web app, noindex everywhere.
+# The API itself rejects requests without X-Staging-Key (the web and the staging app send it).
+
+{$WEB_DOMAIN} {
+	basic_auth {
+		{$STAGING_BASIC_USER} {$STAGING_BASIC_HASH}
+	}
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy web:3000
+}
+
+{$API_DOMAIN} {
+	header X-Robots-Tag "noindex, nofollow"
+	# Public car and sale photos (local storage). Private documents live in another volume, not here.
+	handle_path /media/* {
+		root * /srv/media
+		file_server
+	}
+	reverse_proxy api:8000
+}

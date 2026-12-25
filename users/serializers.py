@@ -3,14 +3,25 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from vrcrides.geo import normalize_region
-from vrcrides.storage import validate_private_upload
+from vrcrides.storage import (
+    ALLOWED_PHOTO_TYPES,
+    DOCUMENT_PHOTO_MAX_SIDE,
+    PRIVATE_PHOTO_MAX_SIDE,
+    clean_photo,
+    sniff_type,
+    validate_private_upload,
+)
 
 from .models import DriverLicense, KYCProfile
 
 
 def _check_file(file, **kwargs):
+    """Validate a private upload; photos come back re-encoded without metadata (no GPS location)."""
     try:
         validate_private_upload(file, **kwargs)
+        if file is not None and sniff_type(file) in ALLOWED_PHOTO_TYPES:
+            max_side = PRIVATE_PHOTO_MAX_SIDE if kwargs.get('photos_only') else DOCUMENT_PHOTO_MAX_SIDE
+            file = clean_photo(file, max_side=max_side)
     except DjangoValidationError as exc:
         raise serializers.ValidationError(exc.messages[0]) from exc
     return file

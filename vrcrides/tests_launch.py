@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -58,6 +59,7 @@ class SchedulerTests(TestCase):
 
 class CsrfTests(TestCase):
     def setUp(self):
+        cache.clear()  # sign-in rate limits are shared across tests in one process
         self.user = make_user(email='csrf@example.com', password='Pass@12345')
         self.client = APIClient(enforce_csrf_checks=True)
 

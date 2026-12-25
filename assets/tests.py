@@ -124,9 +124,10 @@ class VehicleImageUploadTests(APITestCase):
 
     def test_valid_image_upload_succeeds(self):
         self._auth_as_host()
-        upload = SimpleUploadedFile(
-            "car.png", self._png_bytes(500), content_type="image/png",
-        )
+        from vrcrides.testing import REAL_PNG
+
+        # A real, decodable image: photos are re-encoded, so a bare PNG header is not enough.
+        upload = SimpleUploadedFile("car.png", REAL_PNG, content_type="image/png")
         url = reverse("vehicle-add-image", kwargs={"pk": self.vehicle.id})
         response = self.client.post(url, {"image": upload}, format="multipart")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)

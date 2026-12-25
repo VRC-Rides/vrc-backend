@@ -94,6 +94,9 @@ class Command(BaseCommand):
         if created or not user.has_usable_password():
             user.set_password(PASSWORD)
             user.save(update_fields=['password'])
+        if user.email_verified_at is None:  # demo accounts can book, list and message at once
+            User.objects.filter(pk=user.pk).update(email_verified_at=timezone.now())
+            user.refresh_from_db()
         return user
 
     def verified_org(self, owner, name, country, admin):
@@ -133,6 +136,9 @@ class Command(BaseCommand):
             'instant_book': instant, 'description': description, 'drive_mode': Vehicle.DriveMode.SELF_DRIVE,
             'capacity': seats, 'min_days': 1, 'security_deposit': Decimal('500'), 'mileage': 61000,
         })
+        from assets.geo_tasks import locate_vehicle
+
+        locate_vehicle(car.pk)  # approximate map position (city centre)
         if not car.images.exists():
             image = VehicleImage(vehicle=car, position=1)
             image.image.save('photo.png', ContentFile(tiny_png(colour)), save=True)

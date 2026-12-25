@@ -4,7 +4,20 @@ from rest_framework.authentication import CSRFCheck
 from rest_framework_simplejwt.authentication import JWTAuthentication
 
 
-class CookieJWTAuthentication(JWTAuthentication):
+class VersionedJWTAuthentication(JWTAuthentication):
+    """Bearer JWT that stops working once the user's session version moves on
+    (password changed or reset, account deleted). See accounts/tokens.py."""
+
+    def get_user(self, validated_token):
+        from accounts.tokens import token_is_current
+
+        user = super().get_user(validated_token)
+        if not token_is_current(validated_token, user):
+            raise exceptions.AuthenticationFailed('Session ended. Sign in again.', code='session_ended')
+        return user
+
+
+class CookieJWTAuthentication(VersionedJWTAuthentication):
     """
     JWT authentication that falls back to httpOnly access cookie
     when Authorization header is absent.

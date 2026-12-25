@@ -25,7 +25,7 @@ from users.models import DriverLicense, KYCProfile
 from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car
 
 D = Decimal
-PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
+from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
 
 
 def png(name='photo.png'):

@@ -8,7 +8,7 @@ Status legend: `[ ]` = open, `[x]` = done.
 
 ## 0. Sanity & secret rotation (do this first)
 
-- [ ] **Rotate the local DB password** that was in `vrc-backend/.env` (`A6undanc3!!!`). The file is gitignored and never pushed, but a laptop password should be treated as compromised once you say it out loud. Pick a new one and update local + cloud envs together.
+- [ ] **Rotate the local database password.** An earlier version of this guide quoted it, and it is still in git history (history is not rewritten). Treat it as compromised: pick a new one and update the local `.env` and every environment that reused it.
 - [ ] **Confirm `.env` is not in git history** anywhere:
   ```bash
   cd vrc-backend
@@ -40,7 +40,7 @@ Pick one host per side. The Dockerfile and docker-compose I wrote are vendor-neu
 
 - [ ] `flyctl auth login`
 - [ ] From `vrc-backend/`, run `flyctl launch --no-deploy` and answer the prompts:
-  - region close to your customers (US East / Mumbai)
+  - region close to your customers (US East, or Toronto for Canada)
   - **no** to "deploy now"
   - Fly will create `fly.toml`; review it before committing
 - [ ] Provision managed Postgres: `flyctl postgres create --name vrc-backend-db` (pick the same region)
@@ -118,10 +118,7 @@ flyctl secrets set \
   STRIPE_WEBHOOK_SECRET=whsec_... \
   STRIPE_CONNECT_WEBHOOK_SECRET=whsec_... \
   STRIPE_ACCOUNTS_WEBHOOK_SECRET=whsec_... \
-  RAZORPAY_KEY_ID=rzp_live_... \
-  RAZORPAY_KEY_SECRET=... \
-  RAZORPAY_ACCOUNT_NUMBER=... \
-  RAZORPAY_WEBHOOK_SECRET=... \
+  RAZORPAY_ENABLED=False \
   CELERY_TASK_ALWAYS_EAGER=False \
   SENTRY_DSN=https://...ingest.sentry.io/... \
   SENTRY_ENVIRONMENT=production \
@@ -198,15 +195,6 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
   stripe listen --thin-events 'v2.core.account*' --forward-thin-to https://staging.api.vrcrides.com/api/webhooks/stripe/accounts/
   ```
 
-### 5.2 Razorpay
-
-- [ ] Activate live keys (KYC required on Razorpay's side).
-- [ ] **Webhook endpoint**: dashboard → Webhooks → add `https://api.vrcrides.com/api/webhooks/razorpay/` with events:
-  - `payment.captured`
-  - `payment.failed`
-- [ ] Copy the **webhook secret** into `RAZORPAY_WEBHOOK_SECRET`.
-- [ ] Test capture in staging using a Razorpay test card.
-
 ## 6. DNS, TLS, CORS
 
 - [ ] Apex: `vrcrides.com` → Vercel
@@ -238,18 +226,26 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
   - `GET https://api.vrcrides.com/health/ready/` every 1 min
   - `GET https://api.vrcrides.com/health/jobs/` every 5 min (503 = scheduled jobs stopped)
   - `GET https://vrcrides.com/` every 5 min
-- [ ] Stripe + Razorpay dashboards: subscribe to webhook-delivery-failure emails.
+- [ ] Stripe dashboard: subscribe to webhook-delivery-failure emails.
 
-## 8. Object storage (vehicle images)
+## 8. File storage (photos and private documents)
 
-Vehicle images currently land in the Django container's filesystem and disappear on every redeploy. Before any host uploads photos:
+Local disk is the default and is fine for development only. For staging/production set
+`STORAGE_BACKEND=s3` (any S3-compatible service):
 
-- [ ] Provision an S3 bucket (or R2) — block all public access, then add a public-read prefix `vehicle-images/`.
-- [ ] Add `django-storages` + `boto3` to `requirements.txt`.
-- [ ] Switch `STORAGES.default` in `vrcrides/settings.py` to `storages.backends.s3.S3Storage` with the bucket env vars.
-- [ ] Migrate any existing files (or just announce that pre-launch listings need to re-upload).
-
-> This isn't a code-only task — it touches infra. Plan a small migration window.
+- [ ] Two buckets: **public** (`S3_PUBLIC_BUCKET`, public-read bucket policy, for car and sale photos) and
+      **private** (`S3_PRIVATE_BUCKET`, block all public access, versioning on). Private objects are written
+      with server-side encryption (AES256, or KMS with `S3_PRIVATE_KMS_KEY_ID`).
+- [ ] `S3_REGION`, optional `S3_ENDPOINT_URL` (R2/MinIO), credentials via `AWS_ACCESS_KEY_ID` /
+      `AWS_SECRET_ACCESS_KEY` or an instance role. `S3_SIGNED_URL_SECONDS` (default 300) sets how long a
+      private download link works; the API hands one out only after its permission check.
+- [ ] Private bucket CORS: allow GET from the web origin (downloads follow a redirect to the bucket).
+- [ ] Move existing files: `python manage.py move_files_to_storage --dry-run`, then without `--dry-run`.
+      It copies (never deletes) and can be re-run; delete the local copies once checked.
+- [ ] Retention: `PRIVATE_FILE_RETENTION_DAYS` (0 = off, the default) deletes trip/claim photos and renter
+      insurance proofs that many days after a trip closes with nothing open. Decide the period first;
+      `python manage.py purge_private_files --dry-run` shows what would go.
+- Uploaded photos are resized (car/sale photos max 2048 px) and stripped of all metadata, including GPS.
 
 ## 9. Backups
 
@@ -258,6 +254,10 @@ Vehicle images currently land in the Django container's filesystem and disappear
 - [ ] S3: enable versioning on the vehicle-images bucket.
 
 ## 10. Staging rehearsal
+
+Set up the private staging stack first: `deploy/staging/CHECKLIST.md` (one VM, Docker Compose,
+test keys only, password-protected web, API gated by `STAGING_ACCESS_KEY`, nightly backups with a
+restore test).
 
 Before opening the floodgates, walk through this in staging with **real test gateway keys**:
 
@@ -270,14 +270,14 @@ Before opening the floodgates, walk through this in staging with **real test gat
 7. As the customer: browse → vehicle detail → request booking → confirm → Stripe Payment Sheet with test card `4242 4242 4242 4242`.
 8. Verify booking moves to `confirmed` once the webhook arrives (within seconds).
 9. Issue a partial refund from `/api/payments/{id}/refund/`.
-10. Repeat #6–8 with an Indian host + Indian customer (Razorpay path) once the Razorpay onboarding is done.
+10. Repeat #6–8 with a Canadian owner and car (CAD pricing, payout to a Canadian account).
 
 If any step fails, do not promote.
 
 ## 11. Soft launch
 
 - [ ] Whitelist 5–10 friendly customers + 1–2 hosts.
-- [ ] Watch Sentry + Stripe + Razorpay dashboards daily for 1 week.
+- [ ] Watch Sentry + Stripe dashboards daily for 1 week.
 - [ ] Address any P1 issue from `QA-Review.md` that blocks a real user.
 - [ ] Open public sign-ups only after a successful 7-day window with zero P0 regressions.
 
@@ -294,7 +294,7 @@ If any step fails, do not promote.
 - Legal review of Privacy + Terms (drafts shipped; counsel must sign off).
 - Customer support workflow (help-desk tool, response SLA, refund authority matrix).
 - Content moderation policy for vehicle listings.
-- Data-subject-rights process (GDPR / DPDPA delete + export).
-- Tax registration (US sales tax / GST in India) — talk to your accountant.
+- Data-subject-rights process (CCPA / PIPEDA): in-app delete and "download my data" exist; decide response times and the retention period (`PRIVATE_FILE_RETENTION_DAYS`).
+- Tax registration (US sales tax; Canadian GST/HST/PST) — talk to your accountant.
 
 Tick boxes as you go. The first deploy is the hardest; subsequent ones are `git push` + `flyctl deploy`.

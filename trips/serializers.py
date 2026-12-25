@@ -8,9 +8,7 @@ from .models import DamageClaim, Review, TripCheck
 def _validate_photos(files):
     if len(files) > 20:
         raise serializers.ValidationError('Up to 20 photos.')
-    for f in files:
-        _check_file(f, photos_only=True)
-    return files
+    return [_check_file(f, photos_only=True) for f in files]
 
 
 class TripCheckSerializer(serializers.ModelSerializer):

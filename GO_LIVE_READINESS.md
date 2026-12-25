@@ -56,6 +56,30 @@ before real customers and real money. Everything below "Tested" was run; nothing
 11. **Owner transfers capability.** After deploying this release, run `python manage.py
     refresh_connect_accounts` once so existing owners' `capabilities.transfers` is recorded.
 
+## Accounts, files and staging (feat/launch-complete, Dec 2026)
+Tested by the backend suite (Postgres 16; S3 with moto), Playwright and the Android emulator run.
+- Passwords: forgot/reset (1-hour single-use links, same answer for every email, per-IP and per-email
+  limits), change; a change or reset signs out every other session (token `sv` claim).
+- Email verification required for booking, listing, sale listings, offers and messaging. Accounts that
+  existed before get 30 days (`email_verification_deadline`); admins and seed users count as verified.
+- Account deletion is blocked by open trips, unpaid owner payouts, open claims or disputes. Deleting
+  anonymizes the user row (email, names, phone), ends sessions, deletes licence/ID/ownership documents,
+  insurance proofs, car and sale photos, sale paperwork, favourites, saved searches, push devices and
+  notification rows, unlists cars (address and plate removed), withdraws listings and open offers, and
+  clears the user's message texts, offer notes and booking notes. **Kept** (records we must retain): bookings, payments, refunds,
+  payouts, disputes, deposits, reviews (shown as a deleted member), trip and claim photos (until the
+  retention job removes them), the Stripe customer id on the user row, audit log entries.
+  "Download my data" returns JSON of the user's own records; files are listed, not attached.
+- Files: `STORAGE_BACKEND=s3` (public + private encrypted bucket, signed links after the permission
+  check), `move_files_to_storage`, retention job off by default. Not tested against a real bucket.
+- Photos re-encoded without metadata (GPS removed); car/sale photos max 2048 px.
+- Map search: approximate coordinates (2 decimals); without a geocoding key only cities in the built-in
+  table get a position. Not tested against the live Mapbox API.
+- Push: Expo push service, per-user settings, trip reminders 24h ahead. Not tested on a real device.
+- Set `NUM_PROXIES` (1 behind one proxy) in staging/production so rate limits see the real client IP.
+- Staging: `deploy/staging/` (Compose, one beat, migrations on release, nightly backups; restore test
+  run locally and passed). Not deployed.
+
 ## Production environment (carried over from the earlier checklist)
 - Production `SECRET_KEY`, `DEBUG=False`, `ALLOWED_HOSTS`, `COOKIE_SECURE=True`, HTTPS-only
   `CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS`; `RAZORPAY_ENABLED=false`. See `.env.example`.
@@ -83,8 +107,10 @@ before real customers and real money. Everything below "Tested" was run; nothing
 - A failed refund reported by webhook does not roll back the booking's refund status.
 - Failed automatic refunds block that owner's payout until an admin resolves them in Admin > Refunds
   (Retry, or Link to an existing Stripe refund).
-- Playwright runs locally (`vrc-web/e2e/run-docker.sh`) but not in CI, because it needs the backend repo.
-- Mobile was not run on a physical device or simulator; longer forms open the web app.
+- Playwright CI job exists in vrc-web but is skipped (with a warning) until a read-only deploy key for
+  vrc-backend is added as `BACKEND_DEPLOY_KEY`; deploy keys are disabled at the VRC-Rides org level.
+- Mobile ran on an Android emulator (Expo Go): sign up, browse, list a car with a photo, request a
+  booking, message. Not run on iOS or a physical device; push needs an EAS project and a real device.
 - Stripe test mode (Dec 2026): renter side passed for US and CA (3-D Secure, decline and retry, refund,
   dispute; a CAD charge settled in USD). Owner onboarding and payouts NOT VERIFIED: see 2a.
 - Legacy refunds made before this release carry no `refund_id` metadata at Stripe; the lookup after a

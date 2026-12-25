@@ -212,3 +212,7 @@ dump.rdb
 # Private uploads (identity/ownership/insurance docs) - never commit
 private_media/
 media/
+
+# Staging secrets (filled-in copies of the *.example files)
+deploy/staging/.env
+deploy/staging/backend.env

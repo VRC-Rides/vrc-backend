@@ -1,3 +1,4 @@
+from accounts.verification import require_verified_email
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import mixins, status
@@ -41,6 +42,7 @@ class ConversationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
         return super().get_throttles()
 
     def create(self, request):
+        require_verified_email(request.user)
         data = ConversationStartSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         try:
@@ -62,6 +64,7 @@ class ConversationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
     def messages(self, request, pk=None):
         conversation = self.get_object()
         if request.method == 'POST':
+            require_verified_email(request.user)
             try:
                 message = services.send_message(conversation, request.user, request.data.get('body', ''))
             except services.MessagingError as exc:

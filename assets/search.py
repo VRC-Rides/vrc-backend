@@ -65,3 +65,52 @@ def search_vehicles(queryset, p):
         queryset = queryset.exclude(pk__in=busy).exclude(pk__in=blocked)
     return queryset.order_by(SORTS.get(p.get('sort', ''), '-created_at'), '-id').distinct()
 
+
+
+MAX_RADIUS_KM = 500
+DEFAULT_RADIUS_KM = 50
+
+
+def apply_distance(queryset, p):
+    """Distance search: `lat`+`lng` or `near` (city, with optional `country`), within `radius_km`.
+
+    Nearest first, each car annotated with `distance_km`. Cars without coordinates are left out
+    of a distance search only. Raises a 400 for an unknown place or bad numbers."""
+    import math
+
+    from django.db.models import F, FloatField, Value
+    from django.db.models.functions import ACos, Cast, Cos, Greatest, Least, Radians, Sin
+    from rest_framework.exceptions import ValidationError
+
+    from vrcrides.geocoding import geocode, valid_coordinates
+
+    lat, lng, near = p.get('lat'), p.get('lng'), ' '.join((p.get('near') or '').split())
+    if not near and lat in (None, '') and lng in (None, ''):
+        return queryset
+    if near:
+        found = geocode(country=(p.get('country') or 'US').upper(), city=near)
+        if not found:
+            raise ValidationError({'near': ['We could not find that place. Try a nearby city.']})
+        lat, lng = found
+    elif not valid_coordinates(lat, lng):
+        raise ValidationError({'lat': ['Give a valid latitude and longitude.']})
+    lat, lng = float(lat), float(lng)
+    radius = _decimal(p.get('radius_km'))
+    radius = float(radius) if radius is not None and radius > 0 else DEFAULT_RADIUS_KM
+    radius = min(radius, MAX_RADIUS_KM)
+
+    dlat = radius / 111.0
+    dlng = radius / max(1.0, 111.0 * math.cos(math.radians(lat)))
+    queryset = queryset.filter(
+        approx_latitude__isnull=False, approx_latitude__gte=lat - dlat, approx_latitude__lte=lat + dlat,
+        approx_longitude__gte=lng - dlng, approx_longitude__lte=lng + dlng,
+    )
+    car_lat = Radians(Cast(F('approx_latitude'), FloatField()))
+    car_lng = Radians(Cast(F('approx_longitude'), FloatField()))
+    here_lat = Radians(Value(lat, output_field=FloatField()))
+    here_lng = Radians(Value(lng, output_field=FloatField()))
+    cosine = Cos(here_lat) * Cos(car_lat) * Cos(car_lng - here_lng) + Sin(here_lat) * Sin(car_lat)
+    distance = Value(6371.0, output_field=FloatField()) * ACos(
+        Least(Greatest(cosine, Value(-1.0, output_field=FloatField())), Value(1.0, output_field=FloatField())))
+    return (queryset.annotate(distance_km=distance).filter(distance_km__lte=radius)
+            .order_by('distance_km', '-id'))

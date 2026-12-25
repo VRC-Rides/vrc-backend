@@ -19,7 +19,7 @@ from assets.models import VehicleImage
 from users.models import DriverLicense
 from vrcrides.testing import make_user, owner_with_car
 
-PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
+from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
 HTML = b'<html><script>fetch("/api/payments/1/refund/",{method:"POST"})</script></html>'
 
 
@@ -62,7 +62,15 @@ class UploadSafetyTests(APITestCase):
         self.assertEqual(download['Content-Type'], 'image/png')
         self.assertIn('sandbox', download['Content-Security-Policy'])
         self.assertEqual(download['X-Content-Type-Options'], 'nosniff')
-        self.assertEqual(b''.join(download.streaming_content), PNG)
+        # Re-encoded without metadata, so not byte-identical: same image, still a PNG.
+        import io
+
+        from PIL import Image
+
+        served = Image.open(io.BytesIO(b''.join(download.streaming_content)))
+        original = Image.open(io.BytesIO(PNG))
+        self.assertEqual((served.format, served.size), ('PNG', original.size))
+        self.assertEqual(list(served.convert('RGB').getdata()), list(original.convert('RGB').getdata()))
 
     def test_vehicle_photo_must_be_an_image_and_gets_a_random_name(self):
         owner, _, car = owner_with_car(photo=False)

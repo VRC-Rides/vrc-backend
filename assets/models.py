@@ -80,6 +80,11 @@ class Vehicle(models.Model):
     postal_code = models.CharField(max_length=12, blank=True)
     address_line = models.CharField(max_length=200, blank=True)
     pickup_instructions = models.TextField(blank=True)
+    # Approximate position (city/postcode centre, 2 decimals = about 1 km) for the map and
+    # distance search. Never the street address. See vrcrides/geocoding.py.
+    approx_latitude = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    approx_longitude = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    location_key = models.CharField(max_length=200, blank=True)  # what the coordinates were computed from
     timezone = models.CharField(max_length=64, blank=True)
     registration_number = models.CharField(max_length=40, unique=True)
 
