@@ -18,6 +18,8 @@ coverage.json
 db.sqlite3
 db.sqlite3-journal
 media/
+# Uploaded private documents (licences, ID, insurance) must never be baked into an image.
+private_media/
 staticfiles/
 docs/
 *.md

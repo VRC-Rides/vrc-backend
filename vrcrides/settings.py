@@ -175,6 +175,8 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'accounts.User'
 
 REST_FRAMEWORK = {
+    # Rate-limit replies in plain words (vrcrides/exceptions.py).
+    'EXCEPTION_HANDLER': 'vrcrides.exceptions.exception_handler',
     # How many proxies in front of the API add X-Forwarded-For (1 behind Caddy or a load balancer).
     # Unset = DRF trusts the header as sent; set it in staging/production so rate limits use the real IP.
     'NUM_PROXIES': int(os.environ['NUM_PROXIES']) if os.getenv('NUM_PROXIES', '').strip() else None,

@@ -65,3 +65,13 @@ class TestKeysOnlyTests(SimpleTestCase):
 
         check_environment(environment='development', stripe_secret_key='', stripe_publishable_key='',
                           staging_access_key='', debug=True)
+
+
+class ImageContentsTests(SimpleTestCase):
+    """Images are built from this folder; uploaded documents and secrets must never be copied in."""
+
+    def test_dockerignore_excludes_private_uploads_and_env(self):
+        from django.conf import settings
+        lines = {line.strip() for line in (settings.BASE_DIR / '.dockerignore').read_text().splitlines()}
+        for entry in ('private_media/', 'media/', '.env'):
+            self.assertIn(entry, lines)
