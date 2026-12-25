@@ -2,7 +2,7 @@
 
 The plain-text body stays the source of truth (and is still sent as the text part).
 This module turns it into one shared, table-based, inline-styled layout
-(``emails/base.html``): wordmark as text, paragraphs, one clear button for the main
+(``emails/base.html``, in the site's colours): an oxblood rule and the name as text, paragraphs, one clear button for the main
 link, and a short footer that says why the email was sent. No remote images.
 """
 
@@ -56,7 +56,7 @@ def _is_ours(url: str) -> bool:
 
 
 def _link(url: str):
-    return format_html('<a href="{}" style="color:#801E23;word-break:break-all;">{}</a>', url, url)
+    return format_html('<a href="{}" style="color:#7D1A20;word-break:break-all;">{}</a>', url, url)
 
 
 def _paragraph_html(text: str):

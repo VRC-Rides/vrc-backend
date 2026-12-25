@@ -80,6 +80,15 @@ class SeedCatalogueTests(TestCase):
             self.assertIn(listing.transmission, ('Automatic', 'Manual'), listing)
             self.assertEqual(listing.distance_unit, 'km' if listing.country == 'CA' else 'mi', listing)
 
+    def test_newest_first_puts_the_clean_single_car_photos_on_top(self):
+        """The home page shows the newest cars with photos; the demo's newest have clean photos."""
+        newest = [f'{v.year} {v.make} {v.model}' for v in
+                  Vehicle.objects.filter(is_active=True).order_by('-created_at')[:3]]
+        self.assertEqual(newest, ['1966 Volkswagen Beetle', '1966 Oldsmobile Toronado', '1983 Jeep Wagoneer'])
+        for_sale = [f'{s.year} {s.make}' for s in
+                    SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).order_by('-published_at')]
+        self.assertEqual(for_sale[:3], ['1962 Lincoln', '1979 Mercury', '1977 Cadillac'])
+
     def test_weekend_rates_are_a_believable_step_above_weekdays(self):
         # Weekends cost roughly 10-25% more than weekdays, never double.
         cars = Vehicle.objects.filter(daily_rate__isnull=False, weekend_rate__isnull=False)

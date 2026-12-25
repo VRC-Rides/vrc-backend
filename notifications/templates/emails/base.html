@@ -6,22 +6,22 @@
 <meta name="x-apple-disable-message-reformatting">
 <title>{{ subject }}</title>
 </head>
-<body style="margin:0;padding:0;background:#FFFFFF;color:#15161A;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;">
+<body style="margin:0;padding:0;background:#FFFFFF;color:#1B1715;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:#FFFFFF;">{{ preheader }}</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#FFFFFF;">
 <tr><td align="center" style="padding:24px 16px 0 16px;">
   <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
-    <tr><td style="padding:0 0 20px 0;border-bottom:1px solid #D9DBDE;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:22px;line-height:1.2;font-weight:700;color:#15161A;letter-spacing:0.01em;">VRC Rides</td></tr>
-    <tr><td style="padding:28px 0 8px 0;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;color:#15161A;">
-{% for p in paragraphs %}{% if p.button %}      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px 0;"><tr><td align="center" bgcolor="#801E23" style="background:#801E23;border-radius:6px;"><a href="{{ button_url }}" style="display:inline-block;padding:13px 26px;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:6px;">{{ button_label }}</a></td></tr></table>
-      <p style="margin:0 0 16px 0;font-size:14px;line-height:1.5;color:#484B51;">If the button does not work, copy this link into your browser:<br><a href="{{ button_url }}" style="color:#801E23;word-break:break-all;">{{ button_url }}</a></p>
-{% else %}      <p style="margin:0 0 16px 0;color:#15161A;">{{ p.html }}</p>
+    <tr><td style="border-top:6px solid #5A1217;padding:18px 0 18px 0;border-bottom:1px solid #D9D3CD;font-family:Besley,Georgia,'Times New Roman',serif;font-size:24px;line-height:1.2;font-weight:500;color:#1B1715;letter-spacing:-0.01em;">VRC Rides</td></tr>
+    <tr><td style="padding:28px 0 8px 0;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.55;color:#1B1715;">
+{% for p in paragraphs %}{% if p.button %}      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:8px 0 20px 0;"><tr><td align="center" bgcolor="#7D1A20" style="background:#7D1A20;border-radius:3px;"><a href="{{ button_url }}" style="display:inline-block;padding:13px 26px;font-family:Archivo,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.2;font-weight:600;color:#FFFFFF;text-decoration:none;border-radius:3px;">{{ button_label }}</a></td></tr></table>
+      <p style="margin:0 0 16px 0;font-size:14px;line-height:1.5;color:#5D5551;">If the button does not work, copy this link into your browser:<br><a href="{{ button_url }}" style="color:#7D1A20;word-break:break-all;">{{ button_url }}</a></p>
+{% else %}      <p style="margin:0 0 16px 0;color:#1B1715;">{{ p.html }}</p>
 {% endif %}{% endfor %}    </td></tr>
   </table>
 </td></tr>
-<tr><td align="center" style="background:#F2F3F4;padding:20px 16px 28px 16px;">
+<tr><td align="center" style="background:#F3F3F4;padding:20px 16px 28px 16px;">
   <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;">
-    <tr><td style="font-family:Archivo,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#484B51;">{{ footer_reason }}<br>VRC Rides, the marketplace for vintage, classic and retro cars.</td></tr>
+    <tr><td style="font-family:Archivo,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#5D5551;">{{ footer_reason }}<br>VRC Rides. Vintage, classic and retro cars to rent, buy and sell. United States and Canada.</td></tr>
   </table>
 </td></tr>
 </table>

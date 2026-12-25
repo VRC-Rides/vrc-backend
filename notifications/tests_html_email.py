@@ -34,7 +34,7 @@ def assert_html_ok(case, subject, text, html):
     if link:
         url = link.group(0).rstrip('.,;:)')
         case.assertIn(f'href="{url.replace("&", "&amp;")}"', html)
-        case.assertIn('bgcolor="#801E23"', html)  # the main link is a button
+        case.assertIn('bgcolor="#7D1A20"', html)  # the main link is a button
 
 
 @override_settings(FRONTEND_BASE_URL='https://vrcrides.example')
@@ -54,7 +54,7 @@ class HtmlEmailContentTests(TestCase):
     def test_email_without_link_has_no_button(self):
         subject, text = render('kyc_denied', dict(CTX))
         html = build_html(subject, text)
-        self.assertNotIn('bgcolor="#801E23"', html)
+        self.assertNotIn('bgcolor="#7D1A20"', html)
 
     def test_user_text_is_escaped(self):
         html = build_html('s', 'Hi,\n\n<script>alert(1)</script> & more\n\nhttps://vrcrides.example/x?a=1&b=2\n\n— VRC Rides')
@@ -104,7 +104,7 @@ class HtmlEmailSendingTests(TestCase):
         verify, changed, reset = mail.outbox
         self.assertIn('>Confirm email address</a>', verify.alternatives[0][0])
         self.assertIn('>Choose a new password</a>', reset.alternatives[0][0])
-        self.assertNotIn('bgcolor="#801E23"', changed.alternatives[0][0])
+        self.assertNotIn('bgcolor="#7D1A20"', changed.alternatives[0][0])
 
 
 @override_settings(FRONTEND_BASE_URL='https://vrcrides.example')
@@ -118,7 +118,7 @@ class UserTextCannotBecomeTheButtonTests(TestCase):
         html = build_html(subject, body)
         self.assertNotIn('href="https://evil.example', html)
         self.assertIn('href="https://vrcrides.example/dashboard/messages/7"', html)
-        button = re.search(r'bgcolor="#801E23".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+        button = re.search(r'bgcolor="#7D1A20".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
         self.assertIsNotNone(button)
         self.assertEqual(button.group(1), 'https://vrcrides.example/dashboard/messages/7')
         self.assertNotIn('Pay the deposit', button.group(2))
@@ -126,7 +126,7 @@ class UserTextCannotBecomeTheButtonTests(TestCase):
 
     def test_short_user_text_before_a_link_never_becomes_the_label(self):
         html = build_html('Hi', 'Click me: https://evil.example/x\n\nOpen it: https://vrcrides.example/dashboard/bookings/1')
-        button = re.search(r'bgcolor="#801E23".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
+        button = re.search(r'bgcolor="#7D1A20".*?href="([^"]+)"[^>]*>(.*?)</a>', html, re.S)
         self.assertEqual(button.group(1), 'https://vrcrides.example/dashboard/bookings/1')
         self.assertIn('View booking', button.group(2))
         self.assertNotIn('Click me', button.group(2))

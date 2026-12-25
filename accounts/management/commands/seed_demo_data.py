@@ -35,6 +35,12 @@ from users.models import DriverLicense, KYCProfile, ReviewStatus
 PASSWORD = 'Demo@1977'
 CATALOGUE = Path(__file__).resolve().parent / 'demo_photos'
 
+# Pages list the newest cars first. These demo cars have clean photos of one whole car, so they
+# are made the newest: in this order for rentals, and for cars for sale. The rest follow.
+SHOWCASE_RENTALS = ['1966-volkswagen-beetle', '1966-oldsmobile-toronado', '1983-jeep-wagoneer-limited',
+                    '1977-cadillac-coupe-deville', '1967-chevrolet-camaro-ss', '1965-chevrolet-impala-ss']
+SHOWCASE_SALES = ['1962-lincoln-continental', '1979-mercury-cougar-xr7', '1977-cadillac-coupe-deville']
+
 # Registration numbers that tests and earlier demo data rely on.
 FIXED_REGISTRATION = {
     ('Chevrolet', 1977): 'DEMO-US-1',
@@ -78,15 +84,19 @@ class Command(BaseCommand):
 
             rentals = 0
             kept = set()
+            cars, listings = {}, {}
             for entry in manifest:
                 org = orgs[entry['owner']['email']]
                 car = None
                 if entry.get('rental', True) and entry.get('daily_rate'):
                     car = self.car(org, entry)
                     kept.add(car.pk)
+                    cars[entry['slug']] = car
                     rentals += 1
                 if entry.get('for_sale'):
-                    self.listing(org, car, entry)
+                    listings[entry['slug']] = self.listing(org, car, entry)
+            self.order_newest(cars, SHOWCASE_RENTALS, Vehicle, 'created_at')
+            self.order_newest(listings, SHOWCASE_SALES, SaleListing, 'published_at')
 
             # Demo cars that are no longer in the catalogue (dropped, or relabelled under a new
             # name) come off the site. Rows are kept for booking history; real cars are untouched.
@@ -99,6 +109,15 @@ class Command(BaseCommand):
             'admin@example.com, owner@example.com (Boise, two 1977 cars), owner.ca@example.com (Toronto), '
             'renter@example.com (approved licence), plus the other owners in the manifest.'
         ))
+
+    @staticmethod
+    def order_newest(objects, showcase, model, field):
+        """Showcase items become the newest, in the given order; the rest are a day older."""
+        now = timezone.now()
+        rest = [slug for slug in objects if slug not in showcase]
+        for rank, slug in enumerate([s for s in showcase if s in objects] + rest):
+            age = timedelta(minutes=rank) + (timedelta(days=1) if slug in rest else timedelta())
+            model.objects.filter(pk=objects[slug].pk).update(**{field: now - age})
 
     # ---- builders --------------------------------------------------------------
     def user(self, email, first, last, country, admin=False):
