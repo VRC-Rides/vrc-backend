@@ -24,7 +24,7 @@ if _SENTRY_DSN:
             integrations=[DjangoIntegration(), CeleryIntegration()],
             traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.1')),
             profiles_sample_rate=float(os.getenv('SENTRY_PROFILES_SAMPLE_RATE', '0.0')),
-            # Don't ship request bodies / headers by default — they often contain PII.
+            # Don't ship request bodies / headers by default, they often contain PII.
             # Flip explicitly via env if you need to debug a flow.
             send_default_pii=os.getenv('SENTRY_SEND_PII', 'false').strip().lower() == 'true',
         )
@@ -34,7 +34,7 @@ if _SENTRY_DSN:
         pass
 
 SECRET_KEY = os.getenv('SECRET_KEY', 'replace-this-with-a-secure-secret')
-# DEBUG defaults to False — production-safe by default. Set DEBUG=True in .env for dev.
+# DEBUG defaults to False, production-safe by default. Set DEBUG=True in .env for dev.
 DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 
 # development | staging | production. Staging is private (STAGING_ACCESS_KEY header), hidden from

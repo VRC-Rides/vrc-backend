@@ -3,7 +3,7 @@ Transactional notification dispatch.
 
 Call `notify(user, event, context)` from anywhere in the codebase. It records a
 NotificationTask and hands delivery to a Celery task. Delivery failures are
-isolated — they never break the request that triggered them.
+isolated, they never break the request that triggered them.
 """
 
 import logging
@@ -20,7 +20,7 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     Queue an email notification for `user` about `event`.
 
     Returns the NotificationTask, or None if the user has no email or queuing
-    fails (we never raise — notifications are best-effort side effects).
+    fails (we never raise, notifications are best-effort side effects).
     """
     if user is None or not getattr(user, "email", None):
         return None
