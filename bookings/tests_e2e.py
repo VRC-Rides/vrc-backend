@@ -417,6 +417,9 @@ class SeedDataTests(APITestCase):
             call_command('seed_demo_data', verbosity=0)
             call_command('seed_demo_data', verbosity=0)
         owner = User.objects.get(email='owner@example.com')
+        # Demo accounts can book, list, offer and message right away (email counts as verified).
+        for email in ('admin@example.com', 'owner@example.com', 'owner.ca@example.com', 'renter@example.com'):
+            self.assertTrue(User.objects.get(email=email).email_verified, email)
         cars = self.client.get('/api/vehicles/').data
         cars = cars['results'] if isinstance(cars, dict) else cars
         mine = [c for c in cars if c['owner'] and c['year'] == 1977]

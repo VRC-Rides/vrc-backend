@@ -94,6 +94,9 @@ class Command(BaseCommand):
         if created or not user.has_usable_password():
             user.set_password(PASSWORD)
             user.save(update_fields=['password'])
+        if user.email_verified_at is None:  # demo accounts can book, list and message at once
+            User.objects.filter(pk=user.pk).update(email_verified_at=timezone.now())
+            user.refresh_from_db()
         return user
 
     def verified_org(self, owner, name, country, admin):
