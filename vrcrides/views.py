@@ -37,3 +37,10 @@ def health_jobs(request):
     stale = check_scheduled_jobs()
     status = 503 if stale else 200
     return JsonResponse({"status": "stale" if stale else "ok", "check": "jobs", "stale": stale}, status=status)
+
+
+def robots_txt(request):
+    """The API is never meant for search engines (production or not)."""
+    from django.http import HttpResponse
+
+    return HttpResponse('User-agent: *\nDisallow: /\n', content_type='text/plain')

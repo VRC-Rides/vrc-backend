@@ -36,6 +36,16 @@ if _SENTRY_DSN:
 SECRET_KEY = os.getenv('SECRET_KEY', 'replace-this-with-a-secure-secret')
 # DEBUG defaults to False — production-safe by default. Set DEBUG=True in .env for dev.
 DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+
+# development | staging | production. Staging is private (STAGING_ACCESS_KEY header), hidden from
+# search engines and refuses Stripe live keys (vrcrides/environment.py, vrcrides/middleware.py).
+ENVIRONMENT = os.getenv('ENVIRONMENT', 'production' if not DEBUG else 'development').strip().lower()
+STAGING_ACCESS_KEY = os.getenv('STAGING_ACCESS_KEY', '')
+from vrcrides.environment import check_environment  # noqa: E402
+
+check_environment(environment=ENVIRONMENT, stripe_secret_key=os.getenv('STRIPE_SECRET_KEY', ''),
+                  stripe_publishable_key=os.getenv('STRIPE_PUBLISHABLE_KEY', ''),
+                  staging_access_key=STAGING_ACCESS_KEY, debug=DEBUG)
 ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if host.strip()]
 
 # Fail fast in production if SECRET_KEY was not changed from the insecure default.
@@ -73,6 +83,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'vrcrides.middleware.StagingMiddleware',
     # WhiteNoise serves the Django admin's static assets in production without
     # a separate web server. Must come right after SecurityMiddleware.
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -233,7 +244,7 @@ CORS_ALLOW_CREDENTIALS = True
 # The web app sends Idempotency-Key on payments and refunds and X-CSRFToken on writes.
 from corsheaders.defaults import default_headers as _cors_default_headers  # noqa: E402
 
-CORS_ALLOW_HEADERS = (*_cors_default_headers, 'idempotency-key')
+CORS_ALLOW_HEADERS = (*_cors_default_headers, 'idempotency-key', 'x-staging-key')
 _cors_allowed_origins = os.getenv('CORS_ALLOWED_ORIGINS', 'http://localhost:3000')
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in _cors_allowed_origins.split(',') if origin.strip()]
 

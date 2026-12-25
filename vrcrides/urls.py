@@ -8,7 +8,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from accounts.auth_views import ThrottledTokenObtainPairView
 from notifications.push_views import NotificationSettingsView, PushDeviceRemoveView, PushDeviceView
 
-from .views import health_jobs, health_live, health_ready
+from .views import health_jobs, health_live, health_ready, robots_txt
 
 from accounts.views import UserViewSet
 from users.views import DriverLicenseViewSet, KYCProfileViewSet
@@ -53,6 +53,7 @@ router.register('analytics', AnalyticsSnapshotViewSet)
 router.register('audit-logs', AuditLogViewSet)
 
 urlpatterns = [
+    path('robots.txt', robots_txt, name='robots_txt'),
     path('health/live/', health_live, name='health_live'),
     path('health/ready/', health_ready, name='health_ready'),
     path('health/jobs/', health_jobs, name='health_jobs'),
@@ -75,3 +76,6 @@ if settings.RAZORPAY_ENABLED:  # legacy India gateway; off for the US/Canada lau
     urlpatterns.insert(0, path('api/webhooks/razorpay/', RazorpayWebhookView.as_view(), name='razorpay_webhook'))
 if settings.DEBUG:
     urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+
+if settings.ENVIRONMENT != 'production':
+    admin.site.site_header = f'VRC Rides admin ({settings.ENVIRONMENT.upper()}: test data only)'
