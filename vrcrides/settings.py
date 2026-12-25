@@ -209,6 +209,7 @@ REST_FRAMEWORK = {
         'offers': os.getenv('THROTTLE_OFFERS', '20/hour'),
         'reports': os.getenv('THROTTLE_REPORTS', '10/hour'),
         'uploads': os.getenv('THROTTLE_UPLOADS', '60/hour'),
+        'contact': os.getenv('THROTTLE_CONTACT', '5/hour'),
     },
 }
 
@@ -340,6 +341,8 @@ OFFER_EXPIRY_HOURS = int(os.getenv('OFFER_EXPIRY_HOURS', '72'))
 # only the authenticated download endpoints return them.
 PRIVATE_MEDIA_ROOT = Path(os.getenv('PRIVATE_MEDIA_ROOT', str(BASE_DIR / 'private_media')))
 PRIVATE_UPLOAD_MAX_BYTES = int(os.getenv('PRIVATE_UPLOAD_MAX_BYTES', str(10 * 1024 * 1024)))
+# Contact-form messages are forwarded here (and kept in the admin either way).
+SUPPORT_EMAIL = os.getenv('SUPPORT_EMAIL', '').strip()
 ADMIN_ALERT_EMAILS = [e.strip() for e in os.getenv('ADMIN_ALERT_EMAILS', '').split(',') if e.strip()]
 
 # --- Email ---
