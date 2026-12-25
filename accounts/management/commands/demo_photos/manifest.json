@@ -14,7 +14,7 @@
     "country": "US",
     "daily_rate": 285,
     "weekend_rate": 520,
-    "instant_book": false,
+    "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "Third-generation Corvette Stingray with the 350 cubic inch V8 and a three-speed automatic. Black paint, a white hood stripe, T-tops and a chrome luggage rack on the rear deck. Low, loud and unmistakably late-seventies; it rewards a relaxed right foot on the open road.",
     "owner": {
