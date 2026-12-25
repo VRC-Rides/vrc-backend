@@ -13,7 +13,7 @@
     "region": "ID",
     "country": "US",
     "daily_rate": 285,
-    "weekend_rate": 520,
+    "weekend_rate": 320,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "Third-generation Corvette Stingray with the 350 cubic inch V8 and a three-speed automatic. Black paint, a white hood stripe, T-tops and a chrome luggage rack on the rear deck. Low, loud and unmistakably late-seventies; it rewards a relaxed right foot on the open road.",
@@ -66,17 +66,17 @@
     "model": "Bronco",
     "trim": "Ranger",
     "body": "suv",
-    "colour": "Light blue and white",
+    "colour": "Orange and white",
     "transmission": "manual",
     "seats": 5,
     "city": "Boise",
     "region": "ID",
     "country": "US",
     "daily_rate": 240,
-    "weekend_rate": 430,
+    "weekend_rate": 275,
     "instant_book": false,
     "cancellation_policy": "flexible",
-    "description": "First-generation Bronco finished in light blue and white with the Ranger trim package and a removable hardtop. A body-on-frame 4x4 with a V8 and a manual gearbox, built for dirt roads and trailheads. Expect a firm ride, big steering wheel and plenty of attention.",
+    "description": "Early-generation Bronco finished in orange with a white removable hardtop, chrome bumpers and a spare wheel on the tailgate. A body-on-frame 4x4 with a V8 and a manual gearbox, built for dirt roads and trailheads. Expect a firm ride, a big steering wheel and plenty of attention.",
     "owner": {
       "key": "sam",
       "first": "Sam",
@@ -94,22 +94,22 @@
     "photos": [
       {
         "file": "1977-ford-bronco-ranger/1.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51838964434).jpg",
-        "author": "Eric Friedebach",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco_(41456623830).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
         "licence": "CC BY 2.0",
         "licence_url": "https://creativecommons.org/licenses/by/2.0"
       },
       {
         "file": "1977-ford-bronco-ranger/2.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51838723703).jpg",
-        "author": "Eric Friedebach",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco_(42383275805).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
         "licence": "CC BY 2.0",
         "licence_url": "https://creativecommons.org/licenses/by/2.0"
       },
       {
         "file": "1977-ford-bronco-ranger/3.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51839345395).jpg",
-        "author": "Eric Friedebach",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco;_Annandale,_MN_(28396973647).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
         "licence": "CC BY 2.0",
         "licence_url": "https://creativecommons.org/licenses/by/2.0"
       }
@@ -130,7 +130,7 @@
     "region": "ON",
     "country": "CA",
     "daily_rate": 215,
-    "weekend_rate": 390,
+    "weekend_rate": 255,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A 1979 Cougar XR-7 in maroon with a white vinyl landau roof, wire wheel covers and a plush red cloth interior. Powered by a V8 and automatic, it is a soft-riding personal luxury coupe from the end of the big-Cougar era. Comfortable for four adults and made for cruising.",
@@ -190,7 +190,7 @@
     "region": "CA",
     "country": "US",
     "daily_rate": 260,
-    "weekend_rate": 480,
+    "weekend_rate": 310,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "An early Mustang convertible in Poppy Red with a cream soft top, wheel covers and the 289 V8. A four-speed manual, light steering and a top that folds down by hand make it as simple and fun as a first-year pony car should be. Ideal for the coast road.",
@@ -243,7 +243,7 @@
     "region": "TX",
     "country": "US",
     "daily_rate": 295,
-    "weekend_rate": 540,
+    "weekend_rate": 335,
     "instant_book": false,
     "cancellation_policy": "flexible",
     "description": "A first-year Camaro SS finished in orange with silver hood and deck stripes, and a black bucket-seat interior with a floor shifter. The 350 V8 and manual gearbox give it the classic muscle-car feel. Heavy steering at parking speed, then wonderfully direct at cruising speed.",
@@ -303,7 +303,7 @@
     "region": "TN",
     "country": "US",
     "daily_rate": 230,
-    "weekend_rate": 420,
+    "weekend_rate": 280,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A 1957 Bel Air in sand and white two-tone with the classic chrome grille, bumper bullets and tailfins. The V8 and Powerglide automatic make it an easy, comfortable cruiser with a bench seat for six. A rolling piece of fifties Americana for weddings, photo shoots or a weekend drive.",
@@ -356,7 +356,7 @@
     "region": "MI",
     "country": "US",
     "daily_rate": 340,
-    "weekend_rate": 620,
+    "weekend_rate": 395,
     "instant_book": false,
     "cancellation_policy": "strict",
     "description": "A 1969 Charger R/T in dark metallic green with a black interior and woodgrain wheel. The big-block V8 and TorqueFlite automatic deliver proper Detroit muscle, with the Charger's split grille and hidden-headlight look. A rare chance to drive one without owning it.",
@@ -409,7 +409,7 @@
     "region": "BC",
     "country": "CA",
     "daily_rate": 250,
-    "weekend_rate": 460,
+    "weekend_rate": 300,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A black 1966 Thunderbird hardtop with wire wheels, whitewall tires and the sequential-looking full-width tail lights. A 390 V8 and automatic make it a smooth long-distance cruiser, wide and quiet inside. Pair it with the Sea-to-Sky Highway.",
@@ -429,28 +429,21 @@
         "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic2.JPG",
         "author": "Alf van Beem",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1966-ford-thunderbird/2.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic3.JPG",
         "author": "Alf van Beem",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1966-ford-thunderbird/3.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic10.JPG",
-        "author": "Alf van Beem",
-        "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
-      },
-      {
-        "file": "1966-ford-thunderbird/4.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic9.JPG",
         "author": "Alf van Beem",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       }
     ],
     "rental": true
@@ -469,7 +462,7 @@
     "region": "WA",
     "country": "US",
     "daily_rate": 420,
-    "weekend_rate": 780,
+    "weekend_rate": 475,
     "instant_book": false,
     "cancellation_policy": "strict",
     "description": "An early long-hood 911 S in red with the 2.4 litre air-cooled flat-six and a five-speed manual. Light, direct and mechanical, with the classic five-dial dashboard and Fuchs-style alloys. Best enjoyed on twisty roads with the windows down and the flat-six behind you.",
@@ -522,7 +515,7 @@
     "region": "IL",
     "country": "US",
     "daily_rate": 275,
-    "weekend_rate": 500,
+    "weekend_rate": 335,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "The turbocharged V6 Regal that out-ran sports cars in the eighties, in all-black with grey velour and a digital dash. Intercooled turbo power through a four-speed automatic makes for a surprisingly quick, straightforward drive. A cult-favourite for anyone who grew up with them.",
@@ -582,7 +575,7 @@
     "region": "FL",
     "country": "US",
     "daily_rate": 380,
-    "weekend_rate": 700,
+    "weekend_rate": 425,
     "instant_book": false,
     "cancellation_policy": "strict",
     "description": "A W113 'Pagoda' 280 SL in red with the 2.8 litre fuel-injected six, an automatic and a classic cream-toned interior. The roadster's concave hardtop roof, slim pillars and big thin-rimmed wheel give excellent visibility. Elegant, quiet and ideal for sunny coastal drives.",
@@ -602,28 +595,28 @@
         "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609503).jpg",
         "author": "先従隗始",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1970-mercedes-benz-280sl/2.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609505).jpg",
         "author": "先従隗始",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1970-mercedes-benz-280sl/3.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609510).jpg",
         "author": "先従隗始",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1970-mercedes-benz-280sl/4.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052610571).jpg",
         "author": "先従隗始",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       }
     ],
     "rental": true
@@ -642,7 +635,7 @@
     "region": "ON",
     "country": "CA",
     "daily_rate": 390,
-    "weekend_rate": 720,
+    "weekend_rate": 450,
     "instant_book": false,
     "cancellation_policy": "strict",
     "description": "A Series 1 E-Type coupe in bronze with wire wheels and the 3.8 litre XK straight-six. Four-speed manual, long bonnet and a tight cockpit, as Enzo Ferrari reportedly never said but everyone repeats. Expect plenty of attention and a heavy clutch.",
@@ -695,7 +688,7 @@
     "region": "AB",
     "country": "CA",
     "daily_rate": 190,
-    "weekend_rate": 340,
+    "weekend_rate": 225,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A 1978 CJ-7 in white with a tan hardtop and removable doors, with the 304 V8 and a three-speed manual. Short wheelbase and tall tires, built for gravel roads and mountain trails around Kananaskis. Noisy, bouncy and grin-inducing.",
@@ -926,7 +919,7 @@
     "region": "CA",
     "country": "US",
     "daily_rate": 165,
-    "weekend_rate": 290,
+    "weekend_rate": 200,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A restored 1966 Beetle in a deep blue with chrome bumpers, hubcaps and a cream interior. The air-cooled flat-four and four-speed manual are simple, slow and endlessly charming. A cheerful way to see San Diego, and the easiest classic here to learn to drive.",
@@ -986,7 +979,7 @@
     "region": "OR",
     "country": "US",
     "daily_rate": 205,
-    "weekend_rate": 370,
+    "weekend_rate": 235,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A Type 2 double-cab pickup in red and white with whitewall tires, a wooden-slat roof rack and a canvas tonneau over the load bed. Seats five across two rows, with the air-cooled engine at the back and a lazy four-speed gearbox. Slow, charming and surprisingly practical for camping gear.",
@@ -1039,17 +1032,17 @@
     "model": "Eldorado Biarritz",
     "trim": "Convertible",
     "body": "convertible",
-    "colour": "Red",
+    "colour": "Flamingo pink",
     "transmission": "automatic",
     "seats": 5,
     "city": "Palm Springs",
     "region": "CA",
     "country": "US",
     "daily_rate": 430,
-    "weekend_rate": 780,
+    "weekend_rate": 525,
     "instant_book": false,
     "cancellation_policy": "strict",
-    "description": "A 1959 Eldorado Biarritz convertible in red with the tallest tailfins Cadillac ever built, bullet tail lights and whitewall tires. The 390 V8 and automatic carry the long body smoothly, with a power top and leather bench seats. A desert-boulevard cruiser that draws a crowd wherever it parks.",
+    "description": "A 1959 Eldorado Biarritz convertible in flamingo pink with the tallest tailfins Cadillac ever built, bullet tail lights and whitewall tires. The 390 V8 and automatic carry the long body smoothly, with a power top and leather bench seats. A boulevard cruiser that draws a crowd wherever it parks.",
     "owner": {
       "key": "la",
       "first": "Marcus",
@@ -1063,31 +1056,24 @@
     "photos": [
       {
         "file": "1959-cadillac-eldorado-biarritz/1.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic1.JPG",
-        "author": "AlfvanBeem",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Cadillac_Eldorado_Biarritz_(1959)_(54802284348).jpg",
+        "author": "Charles from Port Chester, New York",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1959-cadillac-eldorado-biarritz/2.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic3.JPG",
-        "author": "AlfvanBeem",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Cadillac_Eldorado_Biarritz_(1959)_(54801176727).jpg",
+        "author": "Charles from Port Chester, New York",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       },
       {
         "file": "1959-cadillac-eldorado-biarritz/3.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic4.JPG",
-        "author": "AlfvanBeem",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Cadillac_Eldorado_Biarritz_(1959)_(54802275279).jpg",
+        "author": "Charles from Port Chester, New York",
         "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
-      },
-      {
-        "file": "1959-cadillac-eldorado-biarritz/4.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic2.JPG",
-        "author": "AlfvanBeem",
-        "licence": "CC0",
-        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+        "licence_url": "https://creativecommons.org/publicdomain/zero/1.0"
       }
     ],
     "rental": true
@@ -1106,7 +1092,7 @@
     "region": "QC",
     "country": "CA",
     "daily_rate": 310,
-    "weekend_rate": 560,
+    "weekend_rate": 360,
     "instant_book": false,
     "cancellation_policy": "flexible",
     "description": "A 1967 GTO convertible in maroon with a white top, white interior and hood-mounted scoops. The 400 V8 and a four-speed manual are all muscle, with the long hood and the stacked headlights of the era. Dry-season weekends only; bring a sense of adventure.",
@@ -1166,7 +1152,7 @@
     "region": "WI",
     "country": "US",
     "daily_rate": 245,
-    "weekend_rate": 440,
+    "weekend_rate": 290,
     "instant_book": true,
     "cancellation_policy": "flexible",
     "description": "A 1965 Impala SS hardtop in black with whitewall tires and wire wheel covers. The big V8 and Powerglide automatic make for a long, effortless cruiser with the three-round tail lights and bench seats of the period. Roomy for six and very easy to drive.",

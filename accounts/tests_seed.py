@@ -3,6 +3,7 @@ import os
 import shutil
 import tempfile
 from collections import Counter
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
@@ -72,6 +73,15 @@ class SeedCatalogueTests(TestCase):
             self.assertGreater(len(car.description), 80, car)
             self.assertTrue(car.daily_rate and car.daily_rate >= 100, car)
         self.assertGreaterEqual(SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).count(), 3)
+
+    def test_weekend_rates_are_a_believable_step_above_weekdays(self):
+        # Weekends cost roughly 10-25% more than weekdays, never double.
+        cars = Vehicle.objects.filter(daily_rate__isnull=False, weekend_rate__isnull=False)
+        self.assertGreaterEqual(cars.count(), 16)
+        for car in cars:
+            ratio = car.weekend_rate / car.daily_rate
+            self.assertGreaterEqual(ratio, Decimal('1.10'), car)
+            self.assertLessEqual(ratio, Decimal('1.25'), car)
 
     def test_every_car_uses_a_cancellation_policy_the_platform_knows(self):
         # Refunds are computed from this value; an unknown one would break cancellations.
