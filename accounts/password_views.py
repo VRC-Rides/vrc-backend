@@ -1,6 +1,7 @@
 """Forgot / reset / change password and email verification."""
 
 import hashlib
+import logging
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -11,8 +12,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_exempt
 from rest_framework import serializers, status
@@ -22,7 +23,10 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
 
 from . import emails
+from .tasks import send_password_reset_for
 from .tokens import issue_tokens
+
+logger = logging.getLogger(__name__)
 
 FORGOT_ANSWER = 'If an account exists for that email, we sent a link to reset the password. Check your inbox.'
 INVALID_LINK = {'detail': 'This link is invalid or has expired. Ask for a new one.', 'code': 'invalid_link'}
@@ -42,7 +46,7 @@ def end_other_sessions(user) -> None:
     user.refresh_from_db(fields=['session_version'])
 
 
-def _email_quota_ok(email: str) -> bool:
+def email_quota_ok(email: str) -> bool:
     """At most N reset emails per address per hour, whatever IP asks (silent: same answer)."""
     key = 'pwreset:' + hashlib.sha256(email.encode()).hexdigest()
     cache.add(key, 0, timeout=3600)
@@ -69,10 +73,10 @@ class ForgotPasswordView(APIView):
         data = _EmailSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email = data.validated_data['email'].strip().lower()
-        user = get_user_model().objects.filter(email__iexact=email, is_active=True, deleted_at__isnull=True).first()
-        if user is not None and user.has_usable_password() and _email_quota_ok(email):
-            uid = urlsafe_base64_encode(force_bytes(user.pk))
-            emails.send_password_reset(user, uid, default_token_generator.make_token(user))
+        try:
+            send_password_reset_for.delay(email)
+        except Exception:  # noqa: BLE001 - broker down: same answer, the user can ask again
+            logger.exception('Could not queue a password reset')
         return Response({'detail': FORGOT_ANSWER})
 
 

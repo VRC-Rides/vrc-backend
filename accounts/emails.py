@@ -32,7 +32,7 @@ def _frontend(path: str) -> str:
     return f"{settings.FRONTEND_BASE_URL.rstrip('/')}{path}"
 
 
-def send_password_reset(user, uid: str, token: str) -> None:
+def password_reset_message(user, uid: str, token: str) -> tuple[str, str]:
     minutes = max(1, settings.PASSWORD_RESET_TIMEOUT // 60)
     link = _frontend(f'/reset-password?uid={uid}&token={token}')
     body = (
@@ -42,7 +42,7 @@ def send_password_reset(user, uid: str, token: str) -> None:
         f"The link works once and expires in {minutes} minutes. Choosing a new password signs you out on every device.\n\n"
         "If you did not ask for this, ignore this email; your password stays the same.\n\nVRC Rides"
     )
-    _queue(user.email, 'Reset your VRC Rides password', body)
+    return 'Reset your VRC Rides password', body
 
 
 def send_password_changed(user) -> None:

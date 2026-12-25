@@ -18,8 +18,8 @@ class StagingGateTests(TestCase):
         response = APIClient().post('/api/webhooks/stripe/', data='{}', content_type='application/json')
         self.assertNotEqual(response.status_code, 404)  # reaches the webhook (signature check rejects it)
 
-    def test_admin_needs_the_key_too(self):
-        self.assertEqual(APIClient().get('/admin/login/').status_code, 404)
+    def test_admin_has_its_own_login(self):
+        self.assertEqual(APIClient().get('/admin/login/').status_code, 200)
 
     def test_every_response_says_noindex_and_robots_disallows_all(self):
         response = APIClient().get('/health/live/')

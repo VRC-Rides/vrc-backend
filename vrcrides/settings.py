@@ -175,6 +175,9 @@ DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'accounts.User'
 
 REST_FRAMEWORK = {
+    # How many proxies in front of the API add X-Forwarded-For (1 behind Caddy or a load balancer).
+    # Unset = DRF trusts the header as sent; set it in staging/production so rate limits use the real IP.
+    'NUM_PROXIES': int(os.environ['NUM_PROXIES']) if os.getenv('NUM_PROXIES', '').strip() else None,
     'DEFAULT_FILTER_BACKENDS': ['django_filters.rest_framework.DjangoFilterBackend'],
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'vrcrides.authentication.CookieJWTAuthentication',

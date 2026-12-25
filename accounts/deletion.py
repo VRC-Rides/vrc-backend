@@ -16,7 +16,8 @@ from django.utils import timezone
 
 logger = logging.getLogger(__name__)
 
-OPEN_TRIP_STATUSES = ('requested', 'awaiting_payment', 'confirmed', 'in_progress')
+OPEN_TRIP_STATUSES = ('created', 'requested', 'awaiting_payment', 'confirmed', 'in_progress')
+OPEN_DEPOSIT_STATUSES = ('scheduled', 'authorized')
 OPEN_PAYOUT_STATUSES = ('pending', 'processing', 'failed')
 PAID_STATUSES = ('succeeded', 'success')
 CLOSED_DISPUTE_STATUSES = ('won', 'lost', 'warning_closed', 'prevented', 'charge_refunded')
@@ -45,12 +46,13 @@ def _related_bookings(user):
 
 def deletion_blockers(user) -> list[dict]:
     from insurance.models import Claim
-    from payments.models import Dispute, Payment
+    from payments.models import Deposit, Dispute, Payment
     from trips.models import DamageClaim
 
     bookings = _related_bookings(user)
     codes = []
-    if bookings.filter(status__in=OPEN_TRIP_STATUSES).exists():
+    if (bookings.filter(status__in=OPEN_TRIP_STATUSES).exists()
+            or Deposit.objects.filter(booking__in=bookings, status__in=OPEN_DEPOSIT_STATUSES).exists()):
         codes.append('open_trips')
     if Payment.objects.filter(organization_id__in=_owned_org_ids(user), status__in=PAID_STATUSES,
                               payout_status__in=OPEN_PAYOUT_STATUSES).exists():
@@ -97,6 +99,8 @@ def delete_account(user) -> None:
     files = []
     with transaction.atomic():
         locked = User.objects.select_for_update().get(pk=user.pk)
+        # Lock the owner's cars too, so no new booking lands between the check and the commit.
+        list(Vehicle.objects.select_for_update().filter(organization__owner=locked).values_list('pk', flat=True))
         blockers = deletion_blockers(locked)
         if blockers:
             raise DeletionBlocked(blockers)
@@ -142,6 +146,10 @@ def delete_account(user) -> None:
         # Buyer side and the rest of the personal footprint.
         Offer.objects.filter(buyer=locked, status__in=(Offer.Status.PENDING, Offer.Status.COUNTERED)).update(
             status=Offer.Status.WITHDRAWN)
+        Offer.objects.filter(buyer=locked).update(message='')
+        from bookings.models import Booking
+
+        Booking.objects.filter(user=locked).update(renter_message='')
         Message.objects.filter(sender=locked).update(body=REDACTED_MESSAGE)
         Favorite.objects.filter(user=locked).delete()
         SavedSearch.objects.filter(user=locked).delete()
@@ -152,7 +160,7 @@ def delete_account(user) -> None:
 
         User.objects.filter(pk=locked.pk).update(
             email=f'deleted-{uuid.uuid4().hex}@deleted.invalid', first_name='', last_name='', phone_number='',
-            is_active=False, is_staff=False, is_kyc_verified=False, email_verified_at=None,
+            is_active=False, is_staff=False, is_superuser=False, role=User.Role.MEMBER, is_kyc_verified=False, email_verified_at=None,
             email_verification_deadline=None, deleted_at=timezone.now(),
             session_version=F('session_version') + 1,
         )

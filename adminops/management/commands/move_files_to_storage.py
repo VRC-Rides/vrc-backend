@@ -14,7 +14,10 @@ import os
 from django.conf import settings
 from django.core.files import File
 from django.core.files.storage import storages
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand, CommandError
+
+from vrcrides.storage import ALLOWED_PHOTO_TYPES, PUBLIC_PHOTO_MAX_SIDE, clean_photo, sniff_type
 
 
 def _walk(root):
@@ -49,7 +52,15 @@ class Command(BaseCommand):
                     continue
                 try:
                     with open(full, 'rb') as handle:
-                        saved = target.save(name, File(handle, name=os.path.basename(name)))
+                        content = File(handle, name=os.path.basename(name))
+                        if label == 'public' and sniff_type(handle) in ALLOWED_PHOTO_TYPES:
+                            # Photos stored before photo cleaning may carry GPS metadata: strip it on the way.
+                            try:
+                                content = clean_photo(handle, max_side=PUBLIC_PHOTO_MAX_SIDE)
+                            except ValidationError:  # unreadable: copy as it is and say so
+                                self.stderr.write(f'Copied without cleaning (not a readable photo): {name}')
+                                handle.seek(0)
+                        saved = target.save(name, content)
                     if saved != name:  # never happens with file_overwrite=False on a missing key
                         raise CommandError(f'Stored under a different name: {saved}')
                     copied += 1

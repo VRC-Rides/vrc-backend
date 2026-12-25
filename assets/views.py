@@ -98,6 +98,8 @@ class VehicleViewSet(ModelViewSet):
         vehicle = serializer.instance
         if not (is_admin(self.request.user) or owns_vehicle(self.request.user, vehicle)):
             raise PermissionDenied('You can only edit your own cars.')
+        if serializer.validated_data.get('is_active') and not vehicle.is_active:
+            require_verified_email(self.request.user)  # listing it again counts as listing
         vehicle = serializer.save()
         locate_vehicle(vehicle.pk)
 

@@ -120,6 +120,7 @@ class SaleListingViewSet(ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):
+        require_verified_email(request.user)
         try:
             listing = services.publish(self._owned(pk), request.user)
         except services.MarketplaceError as exc:
@@ -276,6 +277,7 @@ class OfferViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericView
 
     @action(detail=True, methods=['post'])
     def counter(self, request, pk=None):
+        require_verified_email(request.user)
         serializer = OfferCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         return self._run(services.counter_offer, serializer.validated_data['amount'],

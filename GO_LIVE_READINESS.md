@@ -65,8 +65,8 @@ Tested by the backend suite (Postgres 16; S3 with moto), Playwright and the Andr
 - Account deletion is blocked by open trips, unpaid owner payouts, open claims or disputes. Deleting
   anonymizes the user row (email, names, phone), ends sessions, deletes licence/ID/ownership documents,
   insurance proofs, car and sale photos, sale paperwork, favourites, saved searches, push devices and
-  notification rows, unlists cars (address and plate removed), withdraws listings and open offers and
-  replaces the user's message texts. **Kept** (records we must retain): bookings, payments, refunds,
+  notification rows, unlists cars (address and plate removed), withdraws listings and open offers, and
+  clears the user's message texts, offer notes and booking notes. **Kept** (records we must retain): bookings, payments, refunds,
   payouts, disputes, deposits, reviews (shown as a deleted member), trip and claim photos (until the
   retention job removes them), the Stripe customer id on the user row, audit log entries.
   "Download my data" returns JSON of the user's own records; files are listed, not attached.
@@ -76,6 +76,7 @@ Tested by the backend suite (Postgres 16; S3 with moto), Playwright and the Andr
 - Map search: approximate coordinates (2 decimals); without a geocoding key only cities in the built-in
   table get a position. Not tested against the live Mapbox API.
 - Push: Expo push service, per-user settings, trip reminders 24h ahead. Not tested on a real device.
+- Set `NUM_PROXIES` (1 behind one proxy) in staging/production so rate limits see the real client IP.
 - Staging: `deploy/staging/` (Compose, one beat, migrations on release, nightly backups; restore test
   run locally and passed). Not deployed.
 
