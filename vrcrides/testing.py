@@ -18,6 +18,20 @@ from payments.models import OrganizationPaymentSettings
 _seq = count(1)
 
 
+def _real_png() -> bytes:
+    import io
+
+    from PIL import Image
+
+    out = io.BytesIO()
+    Image.new('RGB', (8, 8), (150, 30, 30)).save(out, 'PNG')
+    return out.getvalue()
+
+
+# A real (decodable) photo: uploads are re-encoded, so magic bytes alone are no longer enough.
+REAL_PNG = _real_png()
+
+
 def make_user(email=None, *, admin=False, country='US', password='Pass@12345', **extra):
     n = next(_seq)
     return User.objects.create_user(

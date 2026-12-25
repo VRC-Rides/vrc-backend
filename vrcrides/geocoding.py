@@ -1,0 +1,114 @@
+"""Approximate coordinates for cars and places (map and distance search).
+
+Only the city, state/province and postal code are ever sent to a provider, never the
+street address, and results are rounded to 2 decimals (about 1 km) before they are
+stored or shown. The exact address stays private until a booking is confirmed.
+
+Provider: GEOCODING_PROVIDER=mapbox with GEOCODING_API_KEY. With no key (or when the
+provider fails) a built-in table of US and Canadian city centres is used; places not in
+it get no coordinates and simply do not appear in distance searches or on the map.
+"""
+
+import json
+import logging
+import math
+from decimal import ROUND_HALF_UP, Decimal
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
+
+from django.conf import settings
+
+logger = logging.getLogger(__name__)
+
+TWO_PLACES = Decimal('0.01')
+
+# (country, city lower-case) -> (lat, lng) of the city centre.
+CITY_CENTRES = {
+    ('US', 'atlanta'): (33.749, -84.388), ('US', 'austin'): (30.267, -97.743),
+    ('US', 'baltimore'): (39.290, -76.612), ('US', 'boise'): (43.615, -116.202),
+    ('US', 'boston'): (42.360, -71.059), ('US', 'charlotte'): (35.227, -80.843),
+    ('US', 'chicago'): (41.878, -87.630), ('US', 'cleveland'): (41.499, -81.694),
+    ('US', 'columbus'): (39.961, -82.999), ('US', 'dallas'): (32.777, -96.797),
+    ('US', 'denver'): (39.739, -104.990), ('US', 'detroit'): (42.331, -83.046),
+    ('US', 'honolulu'): (21.307, -157.858), ('US', 'houston'): (29.760, -95.370),
+    ('US', 'indianapolis'): (39.768, -86.158), ('US', 'kansas city'): (39.100, -94.579),
+    ('US', 'las vegas'): (36.170, -115.140), ('US', 'los angeles'): (34.052, -118.244),
+    ('US', 'miami'): (25.762, -80.192), ('US', 'milwaukee'): (43.039, -87.906),
+    ('US', 'minneapolis'): (44.978, -93.265), ('US', 'nashville'): (36.163, -86.781),
+    ('US', 'new orleans'): (29.951, -90.072), ('US', 'new york'): (40.713, -74.006),
+    ('US', 'orlando'): (28.538, -81.379), ('US', 'philadelphia'): (39.953, -75.165),
+    ('US', 'phoenix'): (33.448, -112.074), ('US', 'pittsburgh'): (40.441, -79.996),
+    ('US', 'portland'): (45.515, -122.679), ('US', 'raleigh'): (35.780, -78.639),
+    ('US', 'sacramento'): (38.582, -121.494), ('US', 'salt lake city'): (40.761, -111.891),
+    ('US', 'san antonio'): (29.424, -98.494), ('US', 'san diego'): (32.716, -117.161),
+    ('US', 'san francisco'): (37.775, -122.419), ('US', 'san jose'): (37.338, -121.886),
+    ('US', 'scottsdale'): (33.494, -111.926), ('US', 'seattle'): (47.606, -122.332),
+    ('US', 'st. louis'): (38.627, -90.199), ('US', 'tampa'): (27.951, -82.457),
+    ('US', 'tucson'): (32.222, -110.975), ('US', 'washington'): (38.907, -77.037),
+    ('CA', 'calgary'): (51.045, -114.072), ('CA', 'edmonton'): (53.546, -113.494),
+    ('CA', 'halifax'): (44.649, -63.575), ('CA', 'hamilton'): (43.256, -79.869),
+    ('CA', 'kelowna'): (49.888, -119.496), ('CA', 'london'): (42.984, -81.245),
+    ('CA', 'montreal'): (45.502, -73.567), ('CA', 'ottawa'): (45.421, -75.697),
+    ('CA', 'quebec city'): (46.814, -71.208), ('CA', 'regina'): (50.445, -104.619),
+    ('CA', 'saskatoon'): (52.157, -106.670), ('CA', 'toronto'): (43.653, -79.383),
+    ('CA', 'vancouver'): (49.283, -123.121), ('CA', 'victoria'): (48.428, -123.366),
+    ('CA', 'winnipeg'): (49.895, -97.138),
+}
+
+
+def approximate(lat, lng) -> tuple[Decimal, Decimal]:
+    return (Decimal(str(lat)).quantize(TWO_PLACES, ROUND_HALF_UP),
+            Decimal(str(lng)).quantize(TWO_PLACES, ROUND_HALF_UP))
+
+
+def haversine_km(lat1, lng1, lat2, lng2) -> float:
+    lat1, lng1, lat2, lng2 = map(math.radians, (float(lat1), float(lng1), float(lat2), float(lng2)))
+    a = math.sin((lat2 - lat1) / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    return 6371.0 * 2 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def provider() -> str:
+    if (getattr(settings, 'GEOCODING_PROVIDER', '') or '').lower() == 'mapbox' and getattr(
+            settings, 'GEOCODING_API_KEY', ''):
+        return 'mapbox'
+    return 'none'
+
+
+def _table(country: str, city: str):
+    centre = CITY_CENTRES.get(((country or 'US').upper(), ' '.join((city or '').lower().split())))
+    return approximate(*centre) if centre else None
+
+
+def _mapbox(country: str, state: str, city: str, postal_code: str):
+    query = ', '.join(part for part in (postal_code, city, state) if part)
+    if not query:
+        return None
+    params = urlencode({'country': (country or 'US').lower(), 'types': 'postcode,place,locality',
+                        'limit': 1, 'access_token': settings.GEOCODING_API_KEY})
+    url = f'https://api.mapbox.com/search/geocode/v6/forward?q={quote(query)}&{params}'
+    with urlopen(Request(url, headers={'User-Agent': 'vrc-rides-api'}), timeout=4) as response:  # noqa: S310
+        payload = json.loads(response.read())
+    features = payload.get('features') or []
+    if not features:
+        return None
+    lng, lat = features[0]['geometry']['coordinates'][:2]
+    return approximate(lat, lng)
+
+
+def geocode(*, country: str, state: str = '', city: str = '', postal_code: str = ''):
+    """Approximate (lat, lng) as 2-decimal Decimals, or None. Never raises."""
+    if provider() == 'mapbox':
+        try:
+            found = _mapbox(country, state, city, postal_code)
+            if found:
+                return found
+        except Exception:  # noqa: BLE001 - provider down or quota: fall back to the table
+            logger.warning('Geocoding provider failed; using the built-in city table')
+    return _table(country, city)
+
+
+def valid_coordinates(lat, lng) -> bool:
+    try:
+        return -90 <= float(lat) <= 90 and -180 <= float(lng) <= 180
+    except (TypeError, ValueError):
+        return False

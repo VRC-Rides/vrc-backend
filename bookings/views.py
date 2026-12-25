@@ -1,3 +1,4 @@
+from accounts.verification import require_verified_email
 from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date, parse_datetime
@@ -83,6 +84,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         return {**super().get_serializer_context(), 'viewer': self.request.user}
 
     def create(self, request, *args, **kwargs):
+        require_verified_email(request.user)
         serializer = BookingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data

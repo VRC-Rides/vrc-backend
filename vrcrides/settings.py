@@ -136,12 +136,28 @@ STATIC_URL = 'static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 # CompressedStaticFilesStorage (no manifest) is robust to forgotten collectstatic;
 # upgrade to CompressedManifestStaticFilesStorage once your CI/deploy guarantees it runs.
-STORAGES = {
-    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
-    'staticfiles': {
-        'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage',
-    },
-}
+# File storage: local disk for development, S3-compatible buckets when STORAGE_BACKEND=s3.
+# See vrcrides/storage_config.py and DEPLOYMENT.md ("File storage").
+STORAGE_BACKEND = os.getenv('STORAGE_BACKEND', 'local').strip().lower()
+S3_PUBLIC_BUCKET = os.getenv('S3_PUBLIC_BUCKET', '')
+S3_PRIVATE_BUCKET = os.getenv('S3_PRIVATE_BUCKET', '')
+S3_REGION = os.getenv('S3_REGION', '')
+S3_ENDPOINT_URL = os.getenv('S3_ENDPOINT_URL', '')
+S3_ADDRESSING_STYLE = os.getenv('S3_ADDRESSING_STYLE', '')
+S3_PUBLIC_CUSTOM_DOMAIN = os.getenv('S3_PUBLIC_CUSTOM_DOMAIN', '')
+S3_PRIVATE_KMS_KEY_ID = os.getenv('S3_PRIVATE_KMS_KEY_ID', '')
+S3_SIGNED_URL_SECONDS = int(os.getenv('S3_SIGNED_URL_SECONDS', '300'))
+from vrcrides.storage_config import build_storages  # noqa: E402
+
+STORAGES = build_storages(
+    STORAGE_BACKEND=STORAGE_BACKEND, S3_PUBLIC_BUCKET=S3_PUBLIC_BUCKET, S3_PRIVATE_BUCKET=S3_PRIVATE_BUCKET,
+    S3_REGION=S3_REGION, S3_ENDPOINT_URL=S3_ENDPOINT_URL, S3_PUBLIC_CUSTOM_DOMAIN=S3_PUBLIC_CUSTOM_DOMAIN,
+    S3_SIGNED_URL_SECONDS=S3_SIGNED_URL_SECONDS, S3_PRIVATE_KMS_KEY_ID=S3_PRIVATE_KMS_KEY_ID,
+    S3_ADDRESSING_STYLE=S3_ADDRESSING_STYLE,
+)
+# Delete trip/claim photos and renter insurance proofs this many days after a trip closes
+# (no open claim or dispute). 0 = off (default): turn on only once the retention period is decided.
+PRIVATE_FILE_RETENTION_DAYS = int(os.getenv('PRIVATE_FILE_RETENTION_DAYS', '0'))
 MEDIA_URL = 'media/'
 MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
@@ -151,7 +167,7 @@ REST_FRAMEWORK = {
     'DEFAULT_FILTER_BACKENDS': ['django_filters.rest_framework.DjangoFilterBackend'],
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'vrcrides.authentication.CookieJWTAuthentication',
-        'rest_framework_simplejwt.authentication.JWTAuthentication',
+        'vrcrides.authentication.VersionedJWTAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -166,6 +182,11 @@ REST_FRAMEWORK = {
         'auth_login': os.getenv('THROTTLE_AUTH_LOGIN', '10/min'),
         'auth_register': os.getenv('THROTTLE_AUTH_REGISTER', '5/min'),
         'auth_refresh': os.getenv('THROTTLE_AUTH_REFRESH', '60/min'),
+        'auth_password': os.getenv('THROTTLE_AUTH_PASSWORD', '5/hour'),
+        'auth_email': os.getenv('THROTTLE_AUTH_EMAIL', '5/hour'),
+        'account_export': os.getenv('THROTTLE_ACCOUNT_EXPORT', '5/hour'),
+        'account_delete': os.getenv('THROTTLE_ACCOUNT_DELETE', '10/hour'),
+        'geocode': os.getenv('THROTTLE_GEOCODE', '60/min'),
         'payments_mutate': os.getenv('THROTTLE_PAYMENTS_MUTATE', '20/min'),
         'payments_read': os.getenv('THROTTLE_PAYMENTS_READ', '120/min'),
         'messages': os.getenv('THROTTLE_MESSAGES', '20/min'),
@@ -178,6 +199,22 @@ REST_FRAMEWORK = {
 SIMPLE_JWT = {
     'ACCESS_TOKEN_LIFETIME': timedelta(minutes=int(os.getenv('JWT_ACCESS_MINUTES', '5'))),
     'REFRESH_TOKEN_LIFETIME': timedelta(days=int(os.getenv('JWT_REFRESH_DAYS', '7'))),
+    'TOKEN_OBTAIN_SERIALIZER': 'accounts.tokens.VRCTokenObtainPairSerializer',
+    'TOKEN_REFRESH_SERIALIZER': 'accounts.tokens.VRCTokenRefreshSerializer',
+}
+
+# Password reset links: single use (the token is tied to the password hash), valid 1 hour.
+PASSWORD_RESET_TIMEOUT = int(os.getenv('PASSWORD_RESET_TIMEOUT', '3600'))
+PASSWORD_RESET_EMAILS_PER_HOUR = int(os.getenv('PASSWORD_RESET_EMAILS_PER_HOUR', '3'))
+EMAIL_VERIFY_MAX_AGE = int(os.getenv('EMAIL_VERIFY_MAX_AGE', str(3 * 24 * 3600)))
+
+# Shared cache (rate limits must hold across gunicorn workers): Redis when CACHE_URL is set.
+_cache_url = os.getenv('CACHE_URL', '').strip()
+CACHES = {
+    'default': (
+        {'BACKEND': 'django.core.cache.backends.redis.RedisCache', 'LOCATION': _cache_url}
+        if _cache_url else {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}
+    )
 }
 
 ACCESS_COOKIE_NAME = os.getenv('ACCESS_COOKIE_NAME', 'access')
@@ -249,6 +286,15 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'marketplace.tasks.send_saved_search_alerts',
         'schedule': _seconds('SAVED_SEARCH_SWEEP_SECONDS', '3600'),
     },
+    'send-trip-reminders': {
+        'task': 'bookings.tasks.send_trip_reminders',
+        'schedule': _seconds('TRIP_REMINDER_SWEEP_SECONDS', '900'),
+    },
+    'purge-expired-private-files': {
+        # Off unless PRIVATE_FILE_RETENTION_DAYS > 0 (the task returns at once).
+        'task': 'adminops.tasks.purge_expired_private_files',
+        'schedule': _seconds('RETENTION_SWEEP_SECONDS', '86400'),
+    },
 }
 
 # ---------------------------------------------------------------------------
@@ -298,6 +344,17 @@ else:
 
 # Customer/host-facing links in emails point at the web app.
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:3000')
+
+# Map / distance search: approximate car coordinates. GEOCODING_PROVIDER=mapbox needs a key;
+# without one a built-in table of city centres is used (see vrcrides/geocoding.py).
+GEOCODING_PROVIDER = os.getenv('GEOCODING_PROVIDER', '').strip().lower()
+GEOCODING_API_KEY = os.getenv('GEOCODING_API_KEY', '')
+
+# Push notifications via Expo (mobile). Off unless PUSH_ENABLED; EXPO_ACCESS_TOKEN is optional
+# (needed only if "enhanced push security" is turned on for the Expo project).
+PUSH_ENABLED = os.getenv('PUSH_ENABLED', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+EXPO_ACCESS_TOKEN = os.getenv('EXPO_ACCESS_TOKEN', '')
+TRIP_REMINDER_HOURS = int(os.getenv('TRIP_REMINDER_HOURS', '24'))
 
 SESSION_COOKIE_SECURE = os.getenv('SESSION_COOKIE_SECURE', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 CSRF_COOKIE_SECURE = os.getenv('CSRF_COOKIE_SECURE', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}

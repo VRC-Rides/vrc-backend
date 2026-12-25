@@ -149,6 +149,8 @@ SIMPLE = {
     "offer_declined": ("Offer declined: {listing_title}", "Your offer was declined.", "/dashboard/buying"),
     "saved_search_match": ("New cars match your saved search", "{count} new car(s) match \"{name}\".", "{path}"),
     "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim. Payout and deposit release are paused while an admin reviews it.", "/dashboard/bookings/{booking_id}"),
+    "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check pickup details and your licence before you go.", "/dashboard/bookings/{booking_id}"),
+    "owner_trip_reminder": ("Trip tomorrow: {vehicle_name}", "Booking #{booking_id} for {vehicle_name} starts {start_date}. Get the car ready for check-in.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
     "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document within {window_minutes} minutes to keep the booking.", "/dashboard/bookings/{booking_id}"),
     "insurance_verified": ("Insurance accepted: you can pay now", "Your insurance proof for booking #{booking_id} was accepted. Pay within {window_minutes} minutes to confirm the booking.", "/dashboard/bookings/{booking_id}"),

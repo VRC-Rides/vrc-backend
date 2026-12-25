@@ -1,3 +1,4 @@
+from accounts.verification import require_verified_email
 import os
 from datetime import datetime, time, timedelta
 
@@ -20,10 +21,11 @@ from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
 from vrcrides.geo import regions_payload
-from vrcrides.storage import EXTENSION_FOR_TYPE, validate_image_upload
+from vrcrides.storage import validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from .listing import publicly_listed
-from .search import _int, search_vehicles
+from .geo_tasks import locate_vehicle
+from .search import _int, apply_distance, search_vehicles
 from .models import Package, Vehicle, VehicleImage
 from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwnerSerializer, VehiclePublicSerializer
 
@@ -76,11 +78,12 @@ class VehicleViewSet(ModelViewSet):
         return base.filter(organization_id__in=org_ids_for(user))
 
     def _search(self, queryset):
-        return search_vehicles(queryset, self.request.query_params)
+        return apply_distance(search_vehicles(queryset, self.request.query_params), self.request.query_params)
 
     # ---- owner actions ---------------------------------------------------
     def perform_create(self, serializer):
         user = self.request.user
+        require_verified_email(user)
         org_id = self.request.data.get('organization')
         if org_id:
             organization = get_object_or_404(Organization, pk=org_id)
@@ -88,13 +91,15 @@ class VehicleViewSet(ModelViewSet):
                 raise PermissionDenied('You can only list cars for your own organization.')
         else:
             organization = personal_organization_for(user)
-        serializer.save(organization=organization)
+        vehicle = serializer.save(organization=organization)
+        locate_vehicle(vehicle.pk)
 
     def perform_update(self, serializer):
         vehicle = serializer.instance
         if not (is_admin(self.request.user) or owns_vehicle(self.request.user, vehicle)):
             raise PermissionDenied('You can only edit your own cars.')
-        serializer.save()
+        vehicle = serializer.save()
+        locate_vehicle(vehicle.pk)
 
     def destroy(self, request, *args, **kwargs):
         vehicle = self.get_object()
@@ -126,12 +131,13 @@ class VehicleViewSet(ModelViewSet):
         if not file:
             raise ValidationError('No image file provided. Use form field "image".')
         try:  # judged by the bytes, not the name or the browser's claim
-            detected = validate_image_upload(
-                file, max_bytes=int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(5 * 1024 * 1024)))
+            validate_image_upload(
+                file, max_bytes=int(os.getenv('VEHICLE_IMAGE_MAX_BYTES', str(20 * 1024 * 1024)))
             )
+            # Resized and re-encoded: no camera metadata or GPS location is ever stored.
+            file = clean_photo(file, max_side=PUBLIC_PHOTO_MAX_SIDE)
         except DjangoValidationError as exc:
             raise ValidationError(exc.messages) from exc
-        file.name = f'photo{EXTENSION_FOR_TYPE[detected]}'  # name from the real type
         max_images = int(os.getenv('VEHICLE_IMAGE_MAX_COUNT', '20'))
         if vehicle.images.count() >= max_images:
             raise ValidationError(f'A vehicle can have at most {max_images} images.')
@@ -262,6 +268,17 @@ class PackageViewSet(ModelViewSet):
         if not (owns_vehicle(self.request.user, vehicle) or is_admin(self.request.user)):
             raise PermissionDenied('You can only add add-ons to your own cars.')
         serializer.save(vehicle=vehicle)
+
+
+class MapMetaView(APIView):
+    """Which geocoding provider the API uses (information only; the web map has its own key)."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        from vrcrides.geocoding import provider
+
+        return Response({'provider': provider()})
 
 
 class RegionsView(APIView):

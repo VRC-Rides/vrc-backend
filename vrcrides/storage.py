@@ -1,19 +1,25 @@
 """
 Private file storage for identity, ownership, insurance, sale paperwork and trip
-photos. Files live under PRIVATE_MEDIA_ROOT (outside MEDIA_ROOT), have no public
-URL, and are only returned by authenticated download views after a permission
-check. In production, point PRIVATE_MEDIA_ROOT at an encrypted volume or swap
-this class for a private object-storage bucket (see GO_LIVE_READINESS.md).
+photos, upload checks, and photo cleaning.
+
+Private files are only returned by authenticated download views after a permission
+check: streamed from PRIVATE_MEDIA_ROOT in development, or answered with a
+short-lived signed link to the private, encrypted S3 bucket (STORAGE_BACKEND=s3).
+See vrcrides/storage_config.py.
 """
 
+import io
 import os
 import uuid
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.core.files.storage import FileSystemStorage
-from django.http import FileResponse
+from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage, Storage, storages
+from django.http import FileResponse, HttpResponseRedirect
 from django.utils.deconstruct import deconstructible
+
+from .storage_config import build_storages  # noqa: F401 - re-exported for settings/tests
 
 ALLOWED_DOC_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'}
 ALLOWED_PHOTO_TYPES = {'image/jpeg', 'image/png', 'image/webp', 'image/heic'}
@@ -68,8 +74,9 @@ def validate_image_upload(file, *, max_bytes: int) -> str:
     return detected
 
 
-@deconstructible
-class PrivateStorage(FileSystemStorage):
+class LocalPrivateStorage(FileSystemStorage):
+    """Development: files under PRIVATE_MEDIA_ROOT, never under MEDIA_ROOT, no URL."""
+
     def __init__(self, **kwargs):
         super().__init__(location=None, base_url=None, **kwargs)
 
@@ -83,6 +90,64 @@ class PrivateStorage(FileSystemStorage):
 
     def url(self, name):  # never expose a URL
         raise ValueError('Private files have no public URL.')
+
+
+@deconstructible
+class PrivateStorage(Storage):
+    """The storage that private FileFields name in their migrations. It forwards every call to
+    STORAGES["private"] (local disk or the private S3 bucket), chosen at run time."""
+
+    @property
+    def backend(self):
+        return storages['private']
+
+    def open(self, name, mode='rb'):
+        return self.backend.open(name, mode)
+
+    def save(self, name, content, max_length=None):
+        return self.backend.save(name, content, max_length=max_length)
+
+    def delete(self, name):
+        return self.backend.delete(name)
+
+    def exists(self, name):
+        return self.backend.exists(name)
+
+    def listdir(self, path):
+        return self.backend.listdir(path)
+
+    def size(self, name):
+        return self.backend.size(name)
+
+    def path(self, name):
+        return self.backend.path(name)
+
+    def url(self, name, **kwargs):
+        if not is_signed_url_storage(self.backend):
+            raise ValueError('Private files have no public URL.')
+        return self.backend.url(name, **kwargs)
+
+    def generate_filename(self, filename):
+        return self.backend.generate_filename(filename)
+
+    def get_available_name(self, name, max_length=None):
+        return self.backend.get_available_name(name, max_length=max_length)
+
+    def get_valid_name(self, name):
+        return self.backend.get_valid_name(name)
+
+    def get_modified_time(self, name):
+        return self.backend.get_modified_time(name)
+
+    def get_created_time(self, name):
+        return self.backend.get_created_time(name)
+
+    def get_accessed_time(self, name):
+        return self.backend.get_accessed_time(name)
+
+
+def is_signed_url_storage(backend) -> bool:
+    return bool(getattr(backend, 'querystring_auth', False))
 
 
 private_storage = PrivateStorage()
@@ -125,14 +190,32 @@ def validate_private_upload(file, *, photos_only: bool = False) -> None:
 
 
 def private_file_response(field_file):
-    """Serve a private file with a type taken from its bytes, sandboxed, never as HTML.
+    """Serve a private file (call only after the permission check).
 
+    Local disk: streamed with a type taken from its bytes, sandboxed, never as HTML.
     Files stored before upload checks were tightened may have any extension, so the
-    stored name is not trusted: unknown content is sent as an octet-stream download."""
+    stored name is not trusted: unknown content is sent as an octet-stream download.
+
+    S3: a 302 to a signed link that expires after S3_SIGNED_URL_SECONDS, on the bucket's
+    own domain (never ours), with the type and download behaviour fixed by the link."""
     if not field_file:
         from django.http import Http404
 
         raise Http404('No file.')
+    backend = getattr(field_file.storage, 'backend', field_file.storage)
+    if is_signed_url_storage(backend):
+        content_type = TYPE_FOR_EXTENSION.get(safe_extension(field_file.name), 'application/octet-stream')
+        inline = content_type in ALLOWED_PHOTO_TYPES
+        ext = EXTENSION_FOR_TYPE.get(content_type, '')
+        disposition = f'{"inline" if inline else "attachment"}; filename="document{ext}"'
+        url = backend.url(field_file.name, parameters={
+            'ResponseContentType': content_type, 'ResponseContentDisposition': disposition,
+            'ResponseCacheControl': 'private, no-store',
+        })
+        response = HttpResponseRedirect(url)
+        response['Cache-Control'] = 'private, no-store'
+        response['Referrer-Policy'] = 'no-referrer'
+        return response
     handle = field_file.open('rb')
     content_type = sniff_type(handle) or 'application/octet-stream'
     inline = content_type in ALLOWED_PHOTO_TYPES
@@ -142,3 +225,53 @@ def private_file_response(field_file):
     response['X-Content-Type-Options'] = 'nosniff'
     response['Content-Security-Policy'] = "sandbox; default-src 'none'; img-src 'self'"
     return response
+
+
+# ---- photo cleaning -------------------------------------------------------------
+
+PUBLIC_PHOTO_MAX_SIDE = 2048  # car and sale photos
+PRIVATE_PHOTO_MAX_SIDE = 2048  # trip and claim photos
+DOCUMENT_PHOTO_MAX_SIDE = 3000  # licence, ID, insurance: keep small print legible
+MAX_PHOTO_PIXELS = 80_000_000  # refuse decompression bombs before decoding
+
+
+def clean_photo(file, *, max_side: int = 2048, name: str = 'photo') -> ContentFile:
+    """Decode an uploaded photo, apply the camera rotation, shrink it so the longest side is at
+    most `max_side`, and re-encode it without any metadata (EXIF, GPS location, ICC, XMP).
+
+    PNG stays PNG and WebP stays WebP; JPEG and HEIC (iPhone) become JPEG."""
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    try:
+        import pillow_heif
+
+        pillow_heif.register_heif_opener()
+    except ImportError:  # pragma: no cover - HEIC then fails as an unreadable image
+        pass
+    try:
+        file.seek(0)
+    except (AttributeError, OSError):
+        pass
+    try:
+        with Image.open(file) as source:
+            source_format = (source.format or '').upper()
+            if source.width * source.height > MAX_PHOTO_PIXELS:
+                raise ValidationError('This photo is too large to process. Upload a smaller photo.')
+            image = ImageOps.exif_transpose(source)
+            image.load()
+    except (UnidentifiedImageError, OSError, SyntaxError, ValueError, Image.DecompressionBombError) as exc:
+        raise ValidationError('This file is not a readable photo.') from exc
+    has_alpha = image.mode in ('RGBA', 'LA') or (image.mode == 'P' and 'transparency' in image.info)
+    if max(image.size) > max_side:
+        image.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    out = io.BytesIO()
+    if source_format == 'PNG':
+        image.convert('RGBA' if has_alpha else 'RGB').save(out, 'PNG', optimize=True)
+        ext = '.png'
+    elif source_format == 'WEBP':
+        image.convert('RGBA' if has_alpha else 'RGB').save(out, 'WEBP', quality=85)
+        ext = '.webp'
+    else:
+        image.convert('RGB').save(out, 'JPEG', quality=85, optimize=True, progressive=True)
+        ext = '.jpg'
+    return ContentFile(out.getvalue(), name=f'{name}{ext}')

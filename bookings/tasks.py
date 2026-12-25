@@ -96,6 +96,35 @@ def advance_trips() -> dict:
     return stats
 
 
+@shared_task
+def send_trip_reminders() -> int:
+    """Remind renter and owner once, when a confirmed trip starts within TRIP_REMINDER_HOURS (24)."""
+    from datetime import timedelta
+
+    from django.conf import settings
+
+    from notifications.services import notify
+    from .services import _owner_users
+
+    now = timezone.now()
+    horizon = now + timedelta(hours=getattr(settings, 'TRIP_REMINDER_HOURS', 24))
+    sent = 0
+    due = Booking.objects.filter(status=Booking.Status.CONFIRMED, reminder_sent_at__isnull=True,
+                                 start_at__gt=now, start_at__lte=horizon).select_related('vehicle__organization')
+    for booking in due:
+        with transaction.atomic():
+            claimed = Booking.objects.filter(pk=booking.pk, reminder_sent_at__isnull=True).update(reminder_sent_at=now)
+            if not claimed:
+                continue  # another worker took it
+            ctx = {'booking_id': booking.id, 'vehicle_name': str(booking.vehicle),
+                   'start_date': timezone.localtime(booking.start_at).strftime('%b %d, %H:%M')}
+            notify(user=booking.user, event='trip_reminder', context=ctx)
+            for owner in _owner_users(booking):
+                notify(user=owner, event='owner_trip_reminder', context=ctx)
+        sent += 1
+    return sent
+
+
 # Backwards-compatible name for the old beat entry.
 expire_abandoned_bookings = expire_bookings
 

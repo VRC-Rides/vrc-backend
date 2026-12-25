@@ -8,12 +8,14 @@ at my own price, rent them out, rent someone else's car, sell one of mine and
 make an offer on another."
 """
 
+import re
 import shutil
 import tempfile
 from datetime import date, timedelta
 from decimal import Decimal
 from unittest.mock import patch
 
+from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -30,7 +32,7 @@ from vrcrides.access import personal_organization_for
 from vrcrides.testing import StripeMixin, make_car, make_org, make_user
 
 D = Decimal
-PNG = b'\x89PNG\r\n\x1a\n' + b'0' * 64
+from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
 
 
 def png(name='photo.png'):
@@ -62,11 +64,17 @@ class E2EBase(StripeMixin, APITestCase):
     def signup(self, email, country='US'):
         cache.clear()  # the register throttle would otherwise stop the fourth signup in one test
         self.client.force_authenticate(None)
-        self.ok(self.client.post('/api/auth/register/', {
-            'email': email, 'password': 'Collector@1977', 'country': country, 'first_name': 'Sam',
-            'last_name': 'Owner', 'accept_terms': True,
-        }, format='json'), 201)
+        with self.captureOnCommitCallbacks(execute=True):
+            self.ok(self.client.post('/api/auth/register/', {
+                'email': email, 'password': 'Collector@1977', 'country': country, 'first_name': 'Sam',
+                'last_name': 'Owner', 'accept_terms': True,
+            }, format='json'), 201)
+        # New accounts confirm their email (link from the sign-up email) before booking or listing.
+        link = next(m for m in reversed(mail.outbox) if m.to == [email])
+        token = re.search(r'/verify-email\?token=([\w:.\-]+)', link.body).group(1)
+        self.ok(self.client.post('/api/auth/email/verify/', {'token': token}, format='json'))
         user = User.objects.get(email=email)
+        self.assertTrue(user.email_verified)
         self.assertEqual(user.role, User.Role.MEMBER)
         return user
 

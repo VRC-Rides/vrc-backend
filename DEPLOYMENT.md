@@ -8,7 +8,7 @@ Status legend: `[ ]` = open, `[x]` = done.
 
 ## 0. Sanity & secret rotation (do this first)
 
-- [ ] **Rotate the local DB password** that was in `vrc-backend/.env` (`A6undanc3!!!`). The file is gitignored and never pushed, but a laptop password should be treated as compromised once you say it out loud. Pick a new one and update local + cloud envs together.
+- [ ] **Rotate the local database password.** An earlier version of this guide quoted it, and it is still in git history (history is not rewritten). Treat it as compromised: pick a new one and update the local `.env` and every environment that reused it.
 - [ ] **Confirm `.env` is not in git history** anywhere:
   ```bash
   cd vrc-backend

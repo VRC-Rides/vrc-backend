@@ -13,7 +13,7 @@ PUBLIC_FIELDS = [
     'transmission', 'fuel', 'condition', 'capacity', 'seats', 'country', 'state', 'city', 'timezone',
     'min_renter_age', 'daily_distance_limit', 'drive_mode', 'currency', 'daily_rate', 'weekend_rate', 'min_days',
     'security_deposit', 'cancellation_policy', 'instant_book', 'is_active', 'created_at', 'images', 'owner',
-    'addons', 'for_sale_listing_id',
+    'addons', 'for_sale_listing_id', 'approx_latitude', 'approx_longitude',
 ]
 
 # Never public: registration_number, address_line, postal_code, pickup_instructions.
@@ -83,6 +83,13 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
 
     def get_images(self, obj):
         return VehicleImageSerializer(obj.images.all(), many=True, context=self.context).data
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        distance = getattr(instance, 'distance_km', None)
+        if distance is not None:  # only in a distance search
+            data['distance_km'] = round(float(distance), 1)
+        return data
 
     def get_owner(self, obj):
         return owner_summary(obj.organization)

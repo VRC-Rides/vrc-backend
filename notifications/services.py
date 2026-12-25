@@ -53,6 +53,12 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     # Send only after the surrounding transaction commits, so a rolled-back
     # change never produces an email.
     transaction.on_commit(_enqueue)
+    try:
+        from .push import queue_push
+
+        queue_push(user, event, ctx)
+    except Exception:  # noqa: BLE001 - push is best effort
+        logger.exception("Failed to queue push for event=%s", event)
     return task
 
 

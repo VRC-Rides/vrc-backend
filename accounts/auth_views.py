@@ -9,12 +9,13 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
-from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenObtainPairView
 
 from organizations.models import OrganizationMember
 
 from .models import User
 from .register_serializer import RegisterSerializer
+from .tokens import issue_tokens, user_for_refresh
 
 
 def _set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None) -> None:
@@ -71,6 +72,11 @@ def _user_response_payload(user):
         "is_admin": user.is_platform_admin,
         "country": user.country,
         "is_owner": bool(memberships),
+        "email_verified": user.email_verified,
+        "email_verification_deadline": (
+            user.email_verification_deadline.isoformat() if user.email_verification_deadline and not user.email_verified
+            else None
+        ),
         "organizations": [
             {
                 "organization_id": m["organization_id"],
@@ -105,9 +111,13 @@ class AuthRegisterView(APIView):
             first_name=(data.get("first_name") or "").strip(),
             last_name=(data.get("last_name") or "").strip(),
             phone_number=(data.get("phone_number") or "").strip(),
+            email_verified_at=None,
         )
+        from .emails import send_verification
 
-        refresh = RefreshToken.for_user(user)
+        send_verification(user)
+
+        refresh = issue_tokens(user)
         response = Response(
             {"ok": True, "user": _user_response_payload(user)},
             status=status.HTTP_201_CREATED,
@@ -133,7 +143,7 @@ class AuthLoginView(APIView):
         if user is None:
             return Response({"detail": "Invalid credentials."}, status=status.HTTP_401_UNAUTHORIZED)
 
-        refresh = RefreshToken.for_user(user)
+        refresh = issue_tokens(user)
         response = Response(
             {"ok": True, "user": _user_response_payload(user)},
             status=status.HTTP_200_OK,
@@ -155,13 +165,13 @@ class AuthRefreshView(APIView):
             return Response({"detail": "Refresh token cookie missing."}, status=status.HTTP_401_UNAUTHORIZED)
 
         try:
-            refresh = RefreshToken(raw_refresh)
-            user_id = refresh.get("user_id")
-            user = get_user_model().objects.get(id=user_id, is_active=True)
+            user = user_for_refresh(raw_refresh)  # also refuses a session ended by a password change
         except Exception:
-            return Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
+            response = Response({"detail": "Invalid refresh token."}, status=status.HTTP_401_UNAUTHORIZED)
+            _clear_auth_cookies(response)
+            return response
 
-        new_refresh = RefreshToken.for_user(user)
+        new_refresh = issue_tokens(user)
         response = Response({"ok": True}, status=status.HTTP_200_OK)
         _set_auth_cookies(response, str(new_refresh.access_token), str(new_refresh))
         return response
@@ -195,3 +205,10 @@ class AuthMeView(APIView):
 
     def get(self, request):
         return Response(_user_response_payload(request.user), status=status.HTTP_200_OK)
+
+
+class ThrottledTokenObtainPairView(TokenObtainPairView):
+    """Mobile sign-in (Bearer tokens): same rate limit as the web sign-in."""
+
+    throttle_classes = [ScopedRateThrottle]
+    throttle_scope = "auth_login"
