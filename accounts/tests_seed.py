@@ -36,6 +36,7 @@ class SeedCatalogueTests(TestCase):
         with override_settings(MEDIA_ROOT=cls.tmp, ENVIRONMENT='development'), \
                 patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
             call_command('seed_demo_data', verbosity=0)
+            cls.first_photos = sorted(VehicleImage.objects.values_list('pk', 'image'))
             call_command('seed_demo_data', verbosity=0)  # idempotent
 
     @classmethod
@@ -78,3 +79,7 @@ class SeedCatalogueTests(TestCase):
         for car in Vehicle.objects.all():
             self.assertIn(car.cancellation_policy, allowed, car)
             car.full_clean(validate_unique=False, exclude=['location'])  # every field the model checks
+
+    def test_seeding_again_keeps_the_same_photo_files(self):
+        # Pages cache photo addresses; replacing files on every run would break them.
+        self.assertEqual(sorted(VehicleImage.objects.values_list('pk', 'image')), self.first_photos)

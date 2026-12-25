@@ -184,15 +184,23 @@ class Command(BaseCommand):
         return listing
 
     def photos(self, related, model, owner_kwargs, e):
-        """Set the listing's photos from the manifest, replacing any that differ (e.g. old generated ones)."""
+        """Set the listing's photos from the manifest. Keeps the stored files when they already match,
+        so addresses that pages have cached keep working; replaces them otherwise (e.g. old generated ones).
+        Stored files get random names on upload, so they are compared by order and size."""
         sources = [CATALOGUE / e['slug'] / Path(p['file']).name for p in e['photos']]
-        wanted = [f"{e['slug']}-{src.stem}" for src in sources]
-        current = [Path(n).stem for n in related.order_by('position').values_list('image', flat=True)]
-        if len(current) == len(wanted) and all(c.startswith(w) for c, w in zip(current, wanted)):
+        current = list(related.order_by('position'))
+
+        def stored_size(img):
+            try:
+                return img.image.size
+            except (FileNotFoundError, OSError, ValueError):
+                return None
+
+        if [stored_size(i) for i in current] == [src.stat().st_size for src in sources]:
             return
-        for old in related.all():
+        for old in current:
             old.image.delete(save=False)
             old.delete()
-        for position, (src, name) in enumerate(zip(sources, wanted), start=1):
+        for position, src in enumerate(sources, start=1):
             image = model(position=position, **owner_kwargs)
-            image.image.save(f'{name}{src.suffix}', ContentFile(src.read_bytes()), save=True)
+            image.image.save(f"{e['slug']}-{src.name}", ContentFile(src.read_bytes()), save=True)
