@@ -1,0 +1,1208 @@
+[
+  {
+    "slug": "1977-chevrolet-corvette-stingray",
+    "year": 1977,
+    "make": "Chevrolet",
+    "model": "Corvette",
+    "trim": "Stingray",
+    "body": "coupe",
+    "colour": "Black with white hood stripe",
+    "transmission": "automatic",
+    "seats": 2,
+    "city": "Boise",
+    "region": "ID",
+    "country": "US",
+    "daily_rate": 285,
+    "weekend_rate": 520,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "Third-generation Corvette Stingray with the 350 cubic inch V8 and a three-speed automatic. Black paint, a white hood stripe, T-tops and a chrome luggage rack on the rear deck. Low, loud and unmistakably late-seventies; it rewards a relaxed right foot on the open road.",
+    "owner": {
+      "key": "sam",
+      "first": "Sam",
+      "last": "Collector",
+      "email": "owner@example.com",
+      "city": "Boise",
+      "region": "ID",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1977-chevrolet-corvette-stingray/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Chevrolet_Corvette_Stingray_Coupe,_1977_(1).jpg",
+        "author": "Cjp24",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1977-chevrolet-corvette-stingray/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Chevrolet_Corvette_Stingray_Coupe,_1977_(2).jpg",
+        "author": "Cjp24",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1977-chevrolet-corvette-stingray/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Chevrolet_Corvette_Stingray_Coupe,_1977_(3).jpg",
+        "author": "Cjp24",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1977-chevrolet-corvette-stingray/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Chevrolet_Corvette_Stingray_Coupe,_1977_(4).jpg",
+        "author": "Cjp24",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1977-ford-bronco-ranger",
+    "year": 1977,
+    "make": "Ford",
+    "model": "Bronco",
+    "trim": "Ranger",
+    "body": "suv",
+    "colour": "Light blue and white",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Boise",
+    "region": "ID",
+    "country": "US",
+    "daily_rate": 240,
+    "weekend_rate": 430,
+    "instant_book": false,
+    "cancellation_policy": "flexible",
+    "description": "First-generation Bronco finished in light blue and white with the Ranger trim package and a removable hardtop. A body-on-frame 4x4 with a V8 and a manual gearbox, built for dirt roads and trailheads. Expect a firm ride, big steering wheel and plenty of attention.",
+    "owner": {
+      "key": "sam",
+      "first": "Sam",
+      "last": "Collector",
+      "email": "owner@example.com",
+      "city": "Boise",
+      "region": "ID",
+      "country": "US"
+    },
+    "for_sale": {
+      "asking_price": 38500,
+      "title_status": "clean",
+      "vin_last4": "4K27"
+    },
+    "photos": [
+      {
+        "file": "1977-ford-bronco-ranger/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51838964434).jpg",
+        "author": "Eric Friedebach",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1977-ford-bronco-ranger/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51838723703).jpg",
+        "author": "Eric Friedebach",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1977-ford-bronco-ranger/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Ford_Bronco_(51839345395).jpg",
+        "author": "Eric Friedebach",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1979-mercury-cougar-xr7",
+    "year": 1979,
+    "make": "Mercury",
+    "model": "Cougar",
+    "trim": "XR-7",
+    "body": "coupe",
+    "colour": "Maroon with white vinyl roof",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Toronto",
+    "region": "ON",
+    "country": "CA",
+    "daily_rate": 215,
+    "weekend_rate": 390,
+    "instant_book": true,
+    "cancellation_policy": "moderate",
+    "description": "A 1979 Cougar XR-7 in maroon with a white vinyl landau roof, wire wheel covers and a plush red cloth interior. Powered by a V8 and automatic, it is a soft-riding personal luxury coupe from the end of the big-Cougar era. Comfortable for four adults and made for cruising.",
+    "owner": {
+      "key": "lee",
+      "first": "Lee",
+      "last": "T",
+      "email": "owner.ca@example.com",
+      "city": "Toronto",
+      "region": "ON",
+      "country": "CA"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1979-mercury-cougar-xr7/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:79_Mercury_Cougar_XR7_(6087181337).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1979-mercury-cougar-xr7/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:79_Mercury_Cougar_XR7_(6087179925).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1979-mercury-cougar-xr7/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:79_Mercury_Cougar_XR7_(6087719144).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1979-mercury-cougar-xr7/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:79_Mercury_Cougar_XR7_(6087723490).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1965-ford-mustang-convertible",
+    "year": 1965,
+    "make": "Ford",
+    "model": "Mustang",
+    "trim": "Convertible",
+    "body": "convertible",
+    "colour": "Red with white top",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Los Angeles",
+    "region": "CA",
+    "country": "US",
+    "daily_rate": 260,
+    "weekend_rate": 480,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "An early Mustang convertible in Poppy Red with a cream soft top, wheel covers and the 289 V8. A four-speed manual, light steering and a top that folds down by hand make it as simple and fun as a first-year pony car should be. Ideal for the coast road.",
+    "owner": {
+      "key": "la",
+      "first": "Marcus",
+      "last": "D",
+      "email": "owner.la@example.com",
+      "city": "Los Angeles",
+      "region": "CA",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1965-ford-mustang-convertible/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1965_Ford_Mustang_convertible,_front_left,_08-27-2023.jpg",
+        "author": "MercurySable99",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1965-ford-mustang-convertible/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1965_Ford_Mustang_convertible,_rear_right,_08-27-2023.jpg",
+        "author": "MercurySable99",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1965-ford-mustang-convertible/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1965_Ford_Mustang_convertible,_front_right,_06-01-2024.jpg",
+        "author": "MercurySable99",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1967-chevrolet-camaro-ss",
+    "year": 1967,
+    "make": "Chevrolet",
+    "model": "Camaro",
+    "trim": "SS 350",
+    "body": "coupe",
+    "colour": "Orange with silver stripes",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Austin",
+    "region": "TX",
+    "country": "US",
+    "daily_rate": 295,
+    "weekend_rate": 540,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "A first-year Camaro SS finished in orange with silver hood and deck stripes, and a black bucket-seat interior with a floor shifter. The 350 V8 and manual gearbox give it the classic muscle-car feel. Heavy steering at parking speed, then wonderfully direct at cruising speed.",
+    "owner": {
+      "key": "south",
+      "first": "Dana",
+      "last": "W",
+      "email": "owner.south@example.com",
+      "city": "Austin",
+      "region": "TX",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1967-chevrolet-camaro-ss/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Chevrolet_Camaro_SS,_orange,_front_right_side,_Golden_Super_Cruise_2026-07-04.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1967-chevrolet-camaro-ss/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Chevrolet_Camaro_SS,_orange,_interior,_Golden_Super_Cruise_2026-07-04.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1967-chevrolet-camaro-ss/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Chevrolet_Camaro_SS,_orange,_rear_right_side,_Golden_Super_Cruise_2026-07-04.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1967-chevrolet-camaro-ss/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Chevrolet_Camaro_SS,_orange,_front,_Golden_Super_Cruise_2026-07-04.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1957-chevrolet-bel-air",
+    "year": 1957,
+    "make": "Chevrolet",
+    "model": "Bel Air",
+    "trim": "Sedan",
+    "body": "sedan",
+    "colour": "Sand and white two-tone",
+    "transmission": "automatic",
+    "seats": 6,
+    "city": "Nashville",
+    "region": "TN",
+    "country": "US",
+    "daily_rate": 230,
+    "weekend_rate": 420,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "A 1957 Bel Air in sand and white two-tone with the classic chrome grille, bumper bullets and tailfins. The V8 and Powerglide automatic make it an easy, comfortable cruiser with a bench seat for six. A rolling piece of fifties Americana for weddings, photo shoots or a weekend drive.",
+    "owner": {
+      "key": "south",
+      "first": "Dana",
+      "last": "W",
+      "email": "owner.south@example.com",
+      "city": "Austin",
+      "region": "TX",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1957-chevrolet-bel-air/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_01.jpg",
+        "author": "Oleg Yunakov",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1957-chevrolet-bel-air/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_02.jpg",
+        "author": "Oleg Yunakov",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1957-chevrolet-bel-air/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_03.jpg",
+        "author": "Oleg Yunakov",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1969-dodge-charger-rt",
+    "year": 1969,
+    "make": "Dodge",
+    "model": "Charger",
+    "trim": "R/T",
+    "body": "coupe",
+    "colour": "Dark metallic green",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Detroit",
+    "region": "MI",
+    "country": "US",
+    "daily_rate": 340,
+    "weekend_rate": 620,
+    "instant_book": false,
+    "cancellation_policy": "strict",
+    "description": "A 1969 Charger R/T in dark metallic green with a black interior and woodgrain wheel. The big-block V8 and TorqueFlite automatic deliver proper Detroit muscle, with the Charger's split grille and hidden-headlight look. A rare chance to drive one without owning it.",
+    "owner": {
+      "key": "mw",
+      "first": "Chris",
+      "last": "H",
+      "email": "owner.mw@example.com",
+      "city": "Chicago",
+      "region": "IL",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1969-dodge-charger-rt/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_F.jpg",
+        "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
+        "licence": "Public domain",
+        "licence_url": ""
+      },
+      {
+        "file": "1969-dodge-charger-rt/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_I.jpg",
+        "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
+        "licence": "CC BY-SA 3.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/3.0"
+      },
+      {
+        "file": "1969-dodge-charger-rt/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_R.jpg",
+        "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
+        "licence": "Public domain",
+        "licence_url": ""
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1966-ford-thunderbird",
+    "year": 1966,
+    "make": "Ford",
+    "model": "Thunderbird",
+    "trim": "Hardtop",
+    "body": "coupe",
+    "colour": "Black",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Vancouver",
+    "region": "BC",
+    "country": "CA",
+    "daily_rate": 250,
+    "weekend_rate": 460,
+    "instant_book": true,
+    "cancellation_policy": "moderate",
+    "description": "A black 1966 Thunderbird hardtop with wire wheels, whitewall tires and the sequential-looking full-width tail lights. A 390 V8 and automatic make it a smooth long-distance cruiser, wide and quiet inside. Pair it with the Sea-to-Sky Highway.",
+    "owner": {
+      "key": "van",
+      "first": "Priya",
+      "last": "S",
+      "email": "owner.van@example.com",
+      "city": "Vancouver",
+      "region": "BC",
+      "country": "CA"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1966-ford-thunderbird/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic2.JPG",
+        "author": "Alf van Beem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1966-ford-thunderbird/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic3.JPG",
+        "author": "Alf van Beem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1966-ford-thunderbird/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic10.JPG",
+        "author": "Alf van Beem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1966-ford-thunderbird/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Black_1966_Ford_thunderbird_pic9.JPG",
+        "author": "Alf van Beem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1973-porsche-911s",
+    "year": 1973,
+    "make": "Porsche",
+    "model": "911",
+    "trim": "2.4 S",
+    "body": "coupe",
+    "colour": "Guards red",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Seattle",
+    "region": "WA",
+    "country": "US",
+    "daily_rate": 420,
+    "weekend_rate": 780,
+    "instant_book": false,
+    "cancellation_policy": "strict",
+    "description": "An early long-hood 911 S in red with the 2.4 litre air-cooled flat-six and a five-speed manual. Light, direct and mechanical, with the classic five-dial dashboard and Fuchs-style alloys. Best enjoyed on twisty roads with the windows down and the flat-six behind you.",
+    "owner": {
+      "key": "pnw",
+      "first": "Taylor",
+      "last": "B",
+      "email": "owner.pnw@example.com",
+      "city": "Seattle",
+      "region": "WA",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1973-porsche-911s/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Porsche_911_S,_2.4_Coupé._(1973)._(55028811231).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1973-porsche-911s/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Porsche_911_S,_2.4_Coupé._(1973)._(55028811336).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1973-porsche-911s/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Porsche_911_S,_2.4_Coupé._(1973)._(55029143105).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1987-buick-grand-national",
+    "year": 1987,
+    "make": "Buick",
+    "model": "Regal",
+    "trim": "Grand National",
+    "body": "coupe",
+    "colour": "Black",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Chicago",
+    "region": "IL",
+    "country": "US",
+    "daily_rate": 275,
+    "weekend_rate": 500,
+    "instant_book": true,
+    "cancellation_policy": "moderate",
+    "description": "The turbocharged V6 Regal that out-ran sports cars in the eighties, in all-black with grey velour and a digital dash. Intercooled turbo power through a four-speed automatic makes for a surprisingly quick, straightforward drive. A cult-favourite for anyone who grew up with them.",
+    "owner": {
+      "key": "mw",
+      "first": "Chris",
+      "last": "H",
+      "email": "owner.mw@example.com",
+      "city": "Chicago",
+      "region": "IL",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1987-buick-grand-national/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1987_Buick_Grand_National_(14686439269).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1987-buick-grand-national/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1987_Buick_Grand_National_(14872754372).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1987-buick-grand-national/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1987_Buick_Grand_National_(14686449619).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1987-buick-grand-national/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1987_Buick_Grand_National_(14686566967).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1970-mercedes-benz-280sl",
+    "year": 1970,
+    "make": "Mercedes-Benz",
+    "model": "280 SL",
+    "trim": "W113 Pagoda",
+    "body": "convertible",
+    "colour": "Signal red",
+    "transmission": "automatic",
+    "seats": 2,
+    "city": "Miami",
+    "region": "FL",
+    "country": "US",
+    "daily_rate": 380,
+    "weekend_rate": 700,
+    "instant_book": false,
+    "cancellation_policy": "strict",
+    "description": "A W113 'Pagoda' 280 SL in red with the 2.8 litre fuel-injected six, an automatic and a classic cream-toned interior. The roadster's concave hardtop roof, slim pillars and big thin-rimmed wheel give excellent visibility. Elegant, quiet and ideal for sunny coastal drives.",
+    "owner": {
+      "key": "south",
+      "first": "Dana",
+      "last": "W",
+      "email": "owner.south@example.com",
+      "city": "Austin",
+      "region": "TX",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1970-mercedes-benz-280sl/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609503).jpg",
+        "author": "先従隗始",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1970-mercedes-benz-280sl/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609505).jpg",
+        "author": "先従隗始",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1970-mercedes-benz-280sl/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052609510).jpg",
+        "author": "先従隗始",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1970-mercedes-benz-280sl/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Mercedes-Benz_W113_280_SL_(No.07)_(24052610571).jpg",
+        "author": "先従隗始",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1964-jaguar-e-type",
+    "year": 1964,
+    "make": "Jaguar",
+    "model": "E-Type",
+    "trim": "Series 1 3.8 Coupe",
+    "body": "coupe",
+    "colour": "Bronze",
+    "transmission": "manual",
+    "seats": 2,
+    "city": "Ottawa",
+    "region": "ON",
+    "country": "CA",
+    "daily_rate": 390,
+    "weekend_rate": 720,
+    "instant_book": false,
+    "cancellation_policy": "strict",
+    "description": "A Series 1 E-Type coupe in bronze with wire wheels and the 3.8 litre XK straight-six. Four-speed manual, long bonnet and a tight cockpit, as Enzo Ferrari reportedly never said but everyone repeats. Expect plenty of attention and a heavy clutch.",
+    "owner": {
+      "key": "lee",
+      "first": "Lee",
+      "last": "T",
+      "email": "owner.ca@example.com",
+      "city": "Toronto",
+      "region": "ON",
+      "country": "CA"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1964-jaguar-e-type/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Jaguar_E-Type_3.8_Cabiolet._(1964)._(55029916407).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1964-jaguar-e-type/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Jaguar_E-Type_3.8_Cabiolet._(1964)._(55030809201).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1964-jaguar-e-type/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Jaguar_E-Type_3.8_Cabiolet._(1964)._(55031060949).jpg",
+        "author": "Txemari. (Navarra). from Navarra, España",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1978-jeep-cj7",
+    "year": 1978,
+    "make": "Jeep",
+    "model": "CJ-7",
+    "trim": "Renegade",
+    "body": "suv",
+    "colour": "White with tan hardtop",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Calgary",
+    "region": "AB",
+    "country": "CA",
+    "daily_rate": 190,
+    "weekend_rate": 340,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "A 1978 CJ-7 in white with a tan hardtop and removable doors, with the 304 V8 and a three-speed manual. Short wheelbase and tall tires, built for gravel roads and mountain trails around Kananaskis. Noisy, bouncy and grin-inducing.",
+    "owner": {
+      "key": "van",
+      "first": "Priya",
+      "last": "S",
+      "email": "owner.van@example.com",
+      "city": "Vancouver",
+      "region": "BC",
+      "country": "CA"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1978-jeep-cj7/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Jeep_CJ-7_(18812569062).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1978-jeep-cj7/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Jeep_CJ-7_(18812573922).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1978-jeep-cj7/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Jeep_CJ-7_(18791327246).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1978-pontiac-firebird-esprit",
+    "year": 1978,
+    "make": "Pontiac",
+    "model": "Firebird",
+    "trim": "Esprit",
+    "body": "coupe",
+    "colour": "Gold",
+    "transmission": "automatic",
+    "seats": 4,
+    "city": "Toronto",
+    "region": "ON",
+    "country": "CA",
+    "daily_rate": null,
+    "weekend_rate": null,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "Gold 1978 Firebird Esprit with the quad-rectangular headlight nose, split-grille and wide tail lights of the late second generation. V8 power with an automatic transmission, whitewall tires and a tidy exterior. Sold with a clean title and a straightforward history to discuss with the owner.",
+    "owner": {
+      "key": "lee",
+      "first": "Lee",
+      "last": "T",
+      "email": "owner.ca@example.com",
+      "city": "Toronto",
+      "region": "ON",
+      "country": "CA"
+    },
+    "for_sale": {
+      "asking_price": 21900,
+      "title_status": "clean",
+      "vin_last4": "2Q91"
+    },
+    "photos": [
+      {
+        "file": "1978-pontiac-firebird-esprit/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Pontiac_Firebird_-_as_used_in_the_TV_show_\"The_Rockford_Files\"_(25709154022).jpg",
+        "author": "Jeremy from Sydney, Australia",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1978-pontiac-firebird-esprit/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Pontiac_Firebird_-_as_used_in_the_TV_show_\"The_Rockford_Files\"_(25804027446).jpg",
+        "author": "Jeremy from Sydney, Australia",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1978-pontiac-firebird-esprit/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1978_Pontiac_Firebird_-_as_used_in_the_TV_show_\"The_Rockford_Files\"_(25735024631).jpg",
+        "author": "Jeremy from Sydney, Australia",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": false
+  },
+  {
+    "slug": "1968-ford-mustang-fastback",
+    "year": 1968,
+    "make": "Ford",
+    "model": "Mustang",
+    "trim": "Fastback",
+    "body": "coupe",
+    "colour": "Candy apple red",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Denver",
+    "region": "CO",
+    "country": "US",
+    "daily_rate": null,
+    "weekend_rate": null,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "A 1968 Mustang fastback in deep candy-apple red with polished five-spoke wheels, a black interior and a built V8 with an aftermarket air cleaner. The fastback roofline and quad tail lights are the classic late-sixties look, with a manual gearbox to match. Offered with a clean title; viewing in Denver by appointment.",
+    "owner": {
+      "key": "sam",
+      "first": "Sam",
+      "last": "Collector",
+      "email": "owner@example.com",
+      "city": "Boise",
+      "region": "ID",
+      "country": "US"
+    },
+    "for_sale": {
+      "asking_price": 42500,
+      "title_status": "clean",
+      "vin_last4": "8F63"
+    },
+    "photos": [
+      {
+        "file": "1968-ford-mustang-fastback/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1968_Ford_Mustang_fastback,_red,_front_left_side,_hood_up,_DQ_Littleton_Car_Show_2026-07-12.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1968-ford-mustang-fastback/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1968_Ford_Mustang_fastback,_427_Cobra_engine,_DQ_Littleton_Car_Show_2026-07-12.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1968-ford-mustang-fastback/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1968_Ford_Mustang_fastback,_red,_rear,_DQ_Littleton_Car_Show_2026-07-12.jpg",
+        "author": "Xnatedawgx",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": false
+  },
+  {
+    "slug": "1962-lincoln-continental",
+    "year": 1962,
+    "make": "Lincoln",
+    "model": "Continental",
+    "trim": "Sedan",
+    "body": "sedan",
+    "colour": "Cream",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Atlanta",
+    "region": "GA",
+    "country": "US",
+    "daily_rate": null,
+    "weekend_rate": null,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "A 1962 Continental four-door sedan in cream with whitewall tires, slab sides and the rear-hinged back doors that define the model. The 430 V8 and automatic move it quietly, and the cabin is wide and formal. A straight, well-kept example offered with a clean title in Atlanta.",
+    "owner": {
+      "key": "south",
+      "first": "Dana",
+      "last": "W",
+      "email": "owner.south@example.com",
+      "city": "Austin",
+      "region": "TX",
+      "country": "US"
+    },
+    "for_sale": {
+      "asking_price": 34900,
+      "title_status": "clean",
+      "vin_last4": "1L62"
+    },
+    "photos": [
+      {
+        "file": "1962-lincoln-continental/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1962_Lincoln_Continental_(29992973951).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1962-lincoln-continental/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1962_Lincoln_Continental_(27707539852).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1962-lincoln-continental/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1962_Lincoln_Continental_(29448525194).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1962-lincoln-continental/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1962_Lincoln_Continental_(22110307291).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": false
+  },
+  {
+    "slug": "1966-volkswagen-beetle",
+    "year": 1966,
+    "make": "Volkswagen",
+    "model": "Beetle",
+    "trim": "1300",
+    "body": "sedan",
+    "colour": "Blue",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "San Diego",
+    "region": "CA",
+    "country": "US",
+    "daily_rate": 165,
+    "weekend_rate": 290,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "A restored 1966 Beetle in a deep blue with chrome bumpers, hubcaps and a cream interior. The air-cooled flat-four and four-speed manual are simple, slow and endlessly charming. A cheerful way to see San Diego, and the easiest classic here to learn to drive.",
+    "owner": {
+      "key": "la",
+      "first": "Marcus",
+      "last": "D",
+      "email": "owner.la@example.com",
+      "city": "Los Angeles",
+      "region": "CA",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1966-volkswagen-beetle/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1966_Volkswagen_Beetle_(48909181116).jpg",
+        "author": "George",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
+      },
+      {
+        "file": "1966-volkswagen-beetle/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1966_Volkswagen_Beetle_(48908651628).jpg",
+        "author": "George",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
+      },
+      {
+        "file": "1966-volkswagen-beetle/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Restored_1966_Volkswagen_Beetle_(49375117447).jpg",
+        "author": "George",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
+      },
+      {
+        "file": "1966-volkswagen-beetle/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1966_Volkswagen_Beetle_(48909388627).jpg",
+        "author": "George",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1966-volkswagen-type-2-double-cab",
+    "year": 1966,
+    "make": "Volkswagen",
+    "model": "Type 2",
+    "trim": "Double Cab Pickup",
+    "body": "truck",
+    "colour": "Red and white",
+    "transmission": "manual",
+    "seats": 5,
+    "city": "Portland",
+    "region": "OR",
+    "country": "US",
+    "daily_rate": 205,
+    "weekend_rate": 370,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "A Type 2 double-cab pickup in red and white with whitewall tires, a wooden-slat roof rack and a canvas tonneau over the load bed. Seats five across two rows, with the air-cooled engine at the back and a lazy four-speed gearbox. Slow, charming and surprisingly practical for camping gear.",
+    "owner": {
+      "key": "pnw",
+      "first": "Taylor",
+      "last": "B",
+      "email": "owner.pnw@example.com",
+      "city": "Seattle",
+      "region": "WA",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1966-volkswagen-type-2-double-cab/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Paris_-_Bonhams_2016_-_Volkswagen_type_2_T1_pickup_à_cabine_-_1966_-_001.jpg",
+        "author": "Thesupermat",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1966-volkswagen-type-2-double-cab/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Paris_-_Bonhams_2016_-_Volkswagen_type_2_T1_pickup_à_cabine_-_1966_-_002.jpg",
+        "author": "Thesupermat",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1966-volkswagen-type-2-double-cab/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Paris_-_Bonhams_2016_-_Volkswagen_type_2_T1_pickup_à_cabine_-_1966_-_003.jpg",
+        "author": "Thesupermat",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      },
+      {
+        "file": "1966-volkswagen-type-2-double-cab/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Paris_-_Bonhams_2016_-_Volkswagen_type_2_T1_pickup_à_cabine_-_1966_-_004.jpg",
+        "author": "Thesupermat",
+        "licence": "CC BY-SA 4.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1959-cadillac-eldorado-biarritz",
+    "year": 1959,
+    "make": "Cadillac",
+    "model": "Eldorado Biarritz",
+    "trim": "Convertible",
+    "body": "convertible",
+    "colour": "Red",
+    "transmission": "automatic",
+    "seats": 5,
+    "city": "Palm Springs",
+    "region": "CA",
+    "country": "US",
+    "daily_rate": 430,
+    "weekend_rate": 780,
+    "instant_book": false,
+    "cancellation_policy": "strict",
+    "description": "A 1959 Eldorado Biarritz convertible in red with the tallest tailfins Cadillac ever built, bullet tail lights and whitewall tires. The 390 V8 and automatic carry the long body smoothly, with a power top and leather bench seats. A desert-boulevard cruiser that draws a crowd wherever it parks.",
+    "owner": {
+      "key": "la",
+      "first": "Marcus",
+      "last": "D",
+      "email": "owner.la@example.com",
+      "city": "Los Angeles",
+      "region": "CA",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1959-cadillac-eldorado-biarritz/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic1.JPG",
+        "author": "AlfvanBeem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1959-cadillac-eldorado-biarritz/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic3.JPG",
+        "author": "AlfvanBeem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1959-cadillac-eldorado-biarritz/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic4.JPG",
+        "author": "AlfvanBeem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      },
+      {
+        "file": "1959-cadillac-eldorado-biarritz/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1959_Cadillac_Eldorado_Biarritz_pic2.JPG",
+        "author": "AlfvanBeem",
+        "licence": "CC0",
+        "licence_url": "http://creativecommons.org/publicdomain/zero/1.0/deed.en"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1967-pontiac-gto-convertible",
+    "year": 1967,
+    "make": "Pontiac",
+    "model": "GTO",
+    "trim": "Convertible",
+    "body": "convertible",
+    "colour": "Maroon with white top",
+    "transmission": "manual",
+    "seats": 4,
+    "city": "Montréal",
+    "region": "QC",
+    "country": "CA",
+    "daily_rate": 310,
+    "weekend_rate": 560,
+    "instant_book": false,
+    "cancellation_policy": "moderate",
+    "description": "A 1967 GTO convertible in maroon with a white top, white interior and hood-mounted scoops. The 400 V8 and a four-speed manual are all muscle, with the long hood and the stacked headlights of the era. Dry-season weekends only; bring a sense of adventure.",
+    "owner": {
+      "key": "mtl",
+      "first": "Luc",
+      "last": "M",
+      "email": "owner.mtl@example.com",
+      "city": "Montréal",
+      "region": "QC",
+      "country": "CA"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1967-pontiac-gto-convertible/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Pontiac_GTO_Convertible_(20214278665).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1967-pontiac-gto-convertible/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Pontiac_GTO_Convertible_(20027680549).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1967-pontiac-gto-convertible/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Pontiac_GTO_Convertible_(20188011216).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1967-pontiac-gto-convertible/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1967_Pontiac_GTO_Convertible_(20027660709).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  },
+  {
+    "slug": "1965-chevrolet-impala-ss",
+    "year": 1965,
+    "make": "Chevrolet",
+    "model": "Impala",
+    "trim": "SS",
+    "body": "coupe",
+    "colour": "Black",
+    "transmission": "automatic",
+    "seats": 6,
+    "city": "Milwaukee",
+    "region": "WI",
+    "country": "US",
+    "daily_rate": 245,
+    "weekend_rate": 440,
+    "instant_book": true,
+    "cancellation_policy": "flexible",
+    "description": "A 1965 Impala SS hardtop in black with whitewall tires and wire wheel covers. The big V8 and Powerglide automatic make for a long, effortless cruiser with the three-round tail lights and bench seats of the period. Roomy for six and very easy to drive.",
+    "owner": {
+      "key": "mw",
+      "first": "Chris",
+      "last": "H",
+      "email": "owner.mw@example.com",
+      "city": "Chicago",
+      "region": "IL",
+      "country": "US"
+    },
+    "for_sale": null,
+    "photos": [
+      {
+        "file": "1965-chevrolet-impala-ss/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:65_Chevrolet_Impala_SS_(9456317692).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1965-chevrolet-impala-ss/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:65_Chevrolet_Impala_SS_(9453544843).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      },
+      {
+        "file": "1965-chevrolet-impala-ss/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:65_Chevrolet_Impala_SS_(9456327210).jpg",
+        "author": "Greg Gjerdingen from Willmar, USA",
+        "licence": "CC BY 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+      }
+    ],
+    "rental": true
+  }
+]
