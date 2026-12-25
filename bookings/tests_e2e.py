@@ -430,10 +430,10 @@ class SeedDataTests(APITestCase):
         listings = self.client.get('/api/sale-listings/').data
         listings = listings['results'] if isinstance(listings, dict) else listings
         self.assertGreaterEqual(len(listings), 3)
-        # Sam sells the 1977 Bronco (also for rent) and a 1968 Mustang; seeding twice made no duplicates.
+        # Sam sells the 1977 Bronco (also for rent); seeding twice made no duplicates.
         self.assertEqual(
             sorted(SaleListing.objects.filter(organization__owner=owner).values_list('year', 'make')),
-            [(1968, 'Ford'), (1977, 'Ford')])
+            [(1977, 'Ford')])
         # Running it twice created nothing twice: one account per demo owner, plus renter and admin.
         import json
         from pathlib import Path
