@@ -1,0 +1,73 @@
+"""Demo catalogue: test sites only, never production; believable cars with real photos."""
+import os
+import shutil
+import tempfile
+from collections import Counter
+from unittest.mock import patch
+
+from django.core.management import CommandError, call_command
+from django.test import TestCase, override_settings
+
+from accounts.models import User
+from assets.models import Vehicle, VehicleImage
+from marketplace.models import SaleListing, SaleListingImage
+
+
+class SeedRefusesProductionTests(TestCase):
+    @override_settings(DEBUG=True, ENVIRONMENT='production')
+    def test_refuses_on_production_even_when_forced(self):
+        with patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
+            with self.assertRaises(CommandError):
+                call_command('seed_demo_data', verbosity=0)
+        self.assertFalse(User.objects.filter(email__endswith='@example.com').exists())
+        self.assertFalse(Vehicle.objects.exists())
+
+    @override_settings(DEBUG=False, ENVIRONMENT='staging')
+    def test_refuses_without_debug_unless_allowed(self):
+        with patch.dict(os.environ, {'ALLOW_DEMO_SEED': ''}):
+            with self.assertRaises(CommandError):
+                call_command('seed_demo_data', verbosity=0)
+
+
+class SeedCatalogueTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.tmp = tempfile.mkdtemp(prefix='vrc-seed-')
+        with override_settings(MEDIA_ROOT=cls.tmp, ENVIRONMENT='development'), \
+                patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
+            call_command('seed_demo_data', verbosity=0)
+            call_command('seed_demo_data', verbosity=0)  # idempotent
+
+    @classmethod
+    def tearDownClass(cls):
+        super().tearDownClass()
+        shutil.rmtree(cls.tmp, True)
+
+    def test_at_least_sixteen_cars_in_us_and_canadian_cities(self):
+        cars = Vehicle.objects.filter(is_active=True)
+        self.assertGreaterEqual(cars.count(), 16)
+        self.assertEqual(set(cars.values_list('country', flat=True)), {'US', 'CA'})
+        self.assertGreaterEqual(len(set(cars.values_list('city', flat=True))), 10)
+
+    def test_several_owners_and_one_has_two_1977_cars(self):
+        owners = Counter(Vehicle.objects.values_list('organization__owner__email', flat=True))
+        self.assertGreaterEqual(len(owners), 6)
+        sam = Vehicle.objects.filter(organization__owner__email='owner@example.com')
+        self.assertEqual(sorted(sam.filter(year=1977).values_list('make', flat=True)), ['Chevrolet', 'Ford'])
+
+    def test_every_listing_has_several_real_photos(self):
+        for car in Vehicle.objects.all():
+            names = list(car.images.values_list('image', flat=True))
+            self.assertGreaterEqual(len(names), 3, car)
+            self.assertTrue(all(n.endswith('.webp') for n in names), (car, names))
+        for listing in SaleListing.objects.all():
+            self.assertGreaterEqual(listing.images.count(), 3, listing)
+        # No generated solid-colour images anywhere.
+        self.assertFalse(VehicleImage.objects.filter(image__endswith='.png').exists())
+        self.assertFalse(SaleListingImage.objects.filter(image__endswith='.png').exists())
+
+    def test_descriptions_and_prices_are_filled_in(self):
+        for car in Vehicle.objects.all():
+            self.assertGreater(len(car.description), 80, car)
+            self.assertTrue(car.daily_rate and car.daily_rate >= 100, car)
+        self.assertGreaterEqual(SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).count(), 3)
