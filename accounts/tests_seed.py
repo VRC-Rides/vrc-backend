@@ -74,6 +74,12 @@ class SeedCatalogueTests(TestCase):
             self.assertTrue(car.daily_rate and car.daily_rate >= 100, car)
         self.assertGreaterEqual(SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).count(), 3)
 
+    def test_cars_for_sale_give_mileage_and_transmission(self):
+        for listing in SaleListing.objects.filter(status=SaleListing.Status.ACTIVE):
+            self.assertTrue(listing.mileage and listing.mileage > 1000, listing)
+            self.assertIn(listing.transmission, ('Automatic', 'Manual'), listing)
+            self.assertEqual(listing.distance_unit, 'km' if listing.country == 'CA' else 'mi', listing)
+
     def test_weekend_rates_are_a_believable_step_above_weekdays(self):
         # Weekends cost roughly 10-25% more than weekdays, never double.
         cars = Vehicle.objects.filter(daily_rate__isnull=False, weekend_rate__isnull=False)

@@ -62,6 +62,10 @@ Demo catalogue photographs for the VRC Rides test site. All images come from Wik
 | 1966 Oldsmobile Toronado (Phoenix) | `1966-oldsmobile-toronado/2.webp` | Greg Gjerdingen from Willmar, USA | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) | [Commons](https://commons.wikimedia.org/wiki/File:1966_Oldsmobile_Toronado_(28578517720).jpg) |
 | 1966 Oldsmobile Toronado (Phoenix) | `1966-oldsmobile-toronado/3.webp` | Greg Gjerdingen from Willmar, USA | [CC BY 2.0](https://creativecommons.org/licenses/by/2.0) | [Commons](https://commons.wikimedia.org/wiki/File:1966_Oldsmobile_Toronado_(28862800095).jpg) |
 
+## Changes per photo
+
+What was changed in each photo (crops, covered plates) is recorded as `changes` in `accounts/management/commands/demo_photos/manifest.json` and shown on the web app's public Photo credits page (`/photo-credits`, from `GET /api/photo-credits/`), which credits demo photos only while those demo cars are on the site. On 2026-12-25 a readable New York plate left on `1957-chevrolet-two-ten/3.webp` was covered.
+
 ## Checks
 
 Every source page was checked for the stated year and model (file title, description and Commons category). Changes made on 2026-12-25: the 1977 Ford Bronco set was dropped because the photos show a 1975 Bronco and no suitable genuine 1977 Bronco set exists (the only one is a museum hall with other vehicles); it is replaced by a 1977 Cadillac DeVille Coupe. The Dodge Charger is described as an SE (the Commons description says SE, not R/T). The Chevrolet is described as a Two-Ten sedan (Commons category) instead of a Bel Air. Third photos of the Wagoneer and Toronado are detail crops of the second photo (only two distinct photos of those cars exist).

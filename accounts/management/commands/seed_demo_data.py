@@ -177,6 +177,9 @@ class Command(BaseCommand):
         trim = f" {e['trim']}" if e.get('trim') else ''
         title = sale.get('title') or f"{e['year']} {e['make']} {e['model']}{trim}"
         description = sale.get('description') or e['description']
+        transmission = Vehicle.Transmission(e['transmission']).label if e.get('transmission') in ('manual', 'automatic') else ''
+        details = {'mileage': sale.get('mileage') or e.get('mileage'), 'transmission': transmission,
+                   'distance_unit': 'km' if e['country'] == 'CA' else 'mi'}
         # A car whose demo details changed (e.g. a corrected year or model) keeps its one open listing.
         open_states = [SaleListing.Status.DRAFT, SaleListing.Status.ACTIVE, SaleListing.Status.UNDER_OFFER]
         renamed = (SaleListing.objects.filter(organization=org, vehicle=vehicle, status__in=open_states)
@@ -191,11 +194,11 @@ class Command(BaseCommand):
             'asking_price': Decimal(str(sale['asking_price'])), 'negotiable': True,
             'vin': f"DEMO{e['year']}{sale.get('vin_last4') or '0000'}",
             'title_status': SaleListing.TitleStatus.CLEAN, 'description': description,
-            'status': SaleListing.Status.ACTIVE, 'published_at': timezone.now(),
+            'status': SaleListing.Status.ACTIVE, 'published_at': timezone.now(), **details,
         })
-        if not created:  # keep the demo text and price current; leave the status (offers) alone
+        if not created:  # keep the demo text, price and details current; leave the status (offers) alone
             SaleListing.objects.filter(pk=listing.pk).update(
-                description=description, asking_price=Decimal(str(sale['asking_price'])))
+                description=description, asking_price=Decimal(str(sale['asking_price'])), **details)
         self.photos(listing.images, SaleListingImage, {'listing': listing}, e)
         return listing
 
