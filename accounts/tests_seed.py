@@ -55,7 +55,7 @@ class SeedCatalogueTests(TestCase):
         owners = Counter(Vehicle.objects.values_list('organization__owner__email', flat=True))
         self.assertGreaterEqual(len(owners), 6)
         sam = Vehicle.objects.filter(organization__owner__email='owner@example.com')
-        self.assertEqual(sorted(sam.filter(year=1977).values_list('make', flat=True)), ['Chevrolet', 'Ford'])
+        self.assertEqual(sorted(sam.filter(year=1977).values_list('make', flat=True)), ['Cadillac', 'Chevrolet'])
 
     def test_every_listing_has_several_real_photos(self):
         for car in Vehicle.objects.all():
@@ -89,6 +89,38 @@ class SeedCatalogueTests(TestCase):
         for car in Vehicle.objects.all():
             self.assertIn(car.cancellation_policy, allowed, car)
             car.full_clean(validate_unique=False, exclude=['location'])  # every field the model checks
+
+    def test_photo_sources_name_the_same_year_as_the_listing(self):
+        # A "1977" listing must not show a file called "1975 ..." (the Bronco mix-up).
+        import json
+        import re
+        from urllib.parse import unquote
+
+        from accounts.management.commands.seed_demo_data import CATALOGUE
+
+        for entry in json.loads((CATALOGUE / 'manifest.json').read_text(encoding='utf-8')):
+            for photo in entry['photos']:
+                name = unquote(photo['source_url'].split('File:')[-1]).replace('_', ' ')
+                years = {int(y) for y in re.findall(r'(?<!\d)(19[5-9]\d)(?!\d)', name)}
+                short = re.match(r'(\d\d) [A-Z]', name)
+                if short:
+                    years.add(1900 + int(short.group(1)))
+                # Dates such as 08-27-2023 are not model years; keep only plausible car years.
+                years = {y for y in years if y <= 1999}
+                if years:
+                    self.assertEqual(years, {entry['year']}, (entry['slug'], name))
+
+    def test_a_renamed_demo_car_keeps_its_single_open_listing(self):
+        # Seeding an older database after a demo car's year or model was corrected must not
+        # try to open a second listing for the same car.
+        listing = SaleListing.objects.get(vehicle__registration_number='DEMO-US-2')
+        SaleListing.objects.filter(pk=listing.pk).update(title='1977 Ford Bronco Ranger', make='Ford', model='Bronco')
+        with override_settings(MEDIA_ROOT=self.tmp, ENVIRONMENT='development'), \
+                patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
+            call_command('seed_demo_data', verbosity=0)
+        listing.refresh_from_db()
+        self.assertEqual((listing.make, listing.model), ('Cadillac', 'DeVille'))
+        self.assertEqual(SaleListing.objects.filter(vehicle=listing.vehicle).count(), 1)
 
     def test_seeding_again_keeps_the_same_photo_files(self):
         # Pages cache photo addresses; replacing files on every run would break them.

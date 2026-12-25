@@ -60,23 +60,23 @@
     "rental": true
   },
   {
-    "slug": "1977-ford-bronco-ranger",
+    "slug": "1977-cadillac-coupe-deville",
     "year": 1977,
-    "make": "Ford",
-    "model": "Bronco",
-    "trim": "Ranger",
-    "body": "suv",
-    "colour": "Orange and white",
-    "transmission": "manual",
-    "seats": 5,
+    "make": "Cadillac",
+    "model": "DeVille",
+    "trim": "Coupe",
+    "body": "coupe",
+    "colour": "Black with black vinyl roof",
+    "transmission": "automatic",
+    "seats": 6,
     "city": "Boise",
     "region": "ID",
     "country": "US",
-    "daily_rate": 240,
-    "weekend_rate": 275,
+    "daily_rate": 210,
+    "weekend_rate": 240,
     "instant_book": false,
     "cancellation_policy": "flexible",
-    "description": "Early-generation Bronco finished in orange with a white removable hardtop, chrome bumpers and a spare wheel on the tailgate. A body-on-frame 4x4 with a V8 and a manual gearbox, built for dirt roads and trailheads. Expect a firm ride, a big steering wheel and plenty of attention.",
+    "description": "A 1977 Coupe de Ville in black with a black vinyl half-roof, red pinstriping and wire wheel covers with whitewall tires. The big V8 and automatic make it a plush, quiet cruiser with a bench seat for six and a long, low hood. Best enjoyed unhurried, on wide roads with the windows down.",
     "owner": {
       "key": "sam",
       "first": "Sam",
@@ -87,31 +87,38 @@
       "country": "US"
     },
     "for_sale": {
-      "asking_price": 38500,
+      "asking_price": 14900,
       "title_status": "clean",
-      "vin_last4": "4K27"
+      "vin_last4": "7Q52"
     },
     "photos": [
       {
-        "file": "1977-ford-bronco-ranger/1.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco_(41456623830).jpg",
-        "author": "Greg Gjerdingen from Willmar, USA",
-        "licence": "CC BY 2.0",
-        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+        "file": "1977-cadillac-coupe-deville/1.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Cadillac_Coupe_Deville_(01).jpg",
+        "author": "That Hartford Guy from Hartford, Connecticut, USA",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
       },
       {
-        "file": "1977-ford-bronco-ranger/2.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco_(42383275805).jpg",
-        "author": "Greg Gjerdingen from Willmar, USA",
-        "licence": "CC BY 2.0",
-        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+        "file": "1977-cadillac-coupe-deville/2.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Cadillac_Coupe_Deville_(02).jpg",
+        "author": "That Hartford Guy from Hartford, Connecticut, USA",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
       },
       {
-        "file": "1977-ford-bronco-ranger/3.webp",
-        "source_url": "https://commons.wikimedia.org/wiki/File:1975_Ford_Bronco;_Annandale,_MN_(28396973647).jpg",
-        "author": "Greg Gjerdingen from Willmar, USA",
-        "licence": "CC BY 2.0",
-        "licence_url": "https://creativecommons.org/licenses/by/2.0"
+        "file": "1977-cadillac-coupe-deville/3.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Cadillac_Coupe_Deville_(04).jpg",
+        "author": "That Hartford Guy from Hartford, Connecticut, USA",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
+      },
+      {
+        "file": "1977-cadillac-coupe-deville/4.webp",
+        "source_url": "https://commons.wikimedia.org/wiki/File:1977_Cadillac_Coupe_Deville_(07).jpg",
+        "author": "That Hartford Guy from Hartford, Connecticut, USA",
+        "licence": "CC BY-SA 2.0",
+        "licence_url": "https://creativecommons.org/licenses/by-sa/2.0"
       }
     ],
     "rental": true
@@ -294,10 +301,10 @@
     "rental": true
   },
   {
-    "slug": "1957-chevrolet-bel-air",
+    "slug": "1957-chevrolet-two-ten",
     "year": 1957,
     "make": "Chevrolet",
-    "model": "Bel Air",
+    "model": "Two-Ten",
     "trim": "Sedan",
     "body": "sedan",
     "colour": "Sand and white two-tone",
@@ -310,7 +317,7 @@
     "weekend_rate": 280,
     "instant_book": true,
     "cancellation_policy": "flexible",
-    "description": "A 1957 Bel Air in sand and white two-tone with the classic chrome grille, bumper bullets and tailfins. The V8 and Powerglide automatic make it an easy, comfortable cruiser with a bench seat for six. A rolling piece of fifties Americana for weddings, photo shoots or a weekend drive.",
+    "description": "A 1957 Chevrolet four-door sedan in sand and white two-tone with the classic chrome grille, bumper bullets and tailfins. Plain, honest bodywork and a bench seat for six make it an easy, comfortable cruiser. A rolling piece of fifties Americana for weddings, photo shoots or a weekend drive.",
     "owner": {
       "key": "south",
       "first": "Dana",
@@ -323,21 +330,21 @@
     "for_sale": null,
     "photos": [
       {
-        "file": "1957-chevrolet-bel-air/1.webp",
+        "file": "1957-chevrolet-two-ten/1.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_01.jpg",
         "author": "Oleg Yunakov",
         "licence": "CC BY-SA 4.0",
         "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
       },
       {
-        "file": "1957-chevrolet-bel-air/2.webp",
+        "file": "1957-chevrolet-two-ten/2.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_02.jpg",
         "author": "Oleg Yunakov",
         "licence": "CC BY-SA 4.0",
         "licence_url": "https://creativecommons.org/licenses/by-sa/4.0"
       },
       {
-        "file": "1957-chevrolet-bel-air/3.webp",
+        "file": "1957-chevrolet-two-ten/3.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1957_Chevrolet_Bel_Air_-_03.jpg",
         "author": "Oleg Yunakov",
         "licence": "CC BY-SA 4.0",
@@ -347,13 +354,13 @@
     "rental": true
   },
   {
-    "slug": "1969-dodge-charger-rt",
+    "slug": "1969-dodge-charger-se",
     "year": 1969,
     "make": "Dodge",
     "model": "Charger",
-    "trim": "R/T",
+    "trim": "SE",
     "body": "coupe",
-    "colour": "Dark metallic green",
+    "colour": "Green with black vinyl roof",
     "transmission": "automatic",
     "seats": 5,
     "city": "Detroit",
@@ -363,7 +370,7 @@
     "weekend_rate": 395,
     "instant_book": false,
     "cancellation_policy": "strict",
-    "description": "A 1969 Charger R/T in dark metallic green with a black interior and woodgrain wheel. The big-block V8 and TorqueFlite automatic deliver proper Detroit muscle, with the Charger's split grille and hidden-headlight look. A rare chance to drive one without owning it.",
+    "description": "A 1969 Charger SE in green with a black vinyl roof, a green interior and a column-mounted automatic. The Charger's split grille and hidden-headlight look are unmistakable, and the SE package adds a plusher cabin than the standard car. A rare chance to drive one without owning it.",
     "owner": {
       "key": "mw",
       "first": "Chris",
@@ -376,21 +383,21 @@
     "for_sale": null,
     "photos": [
       {
-        "file": "1969-dodge-charger-rt/1.webp",
+        "file": "1969-dodge-charger-se/1.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_F.jpg",
         "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
         "licence": "Public domain",
         "licence_url": ""
       },
       {
-        "file": "1969-dodge-charger-rt/2.webp",
+        "file": "1969-dodge-charger-se/2.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_I.jpg",
         "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
         "licence": "CC BY-SA 3.0",
         "licence_url": "https://creativecommons.org/licenses/by-sa/3.0"
       },
       {
-        "file": "1969-dodge-charger-rt/3.webp",
+        "file": "1969-dodge-charger-se/3.webp",
         "source_url": "https://commons.wikimedia.org/wiki/File:1969_Dodge_Charger_green_R.jpg",
         "author": "CZmarlin  — Christopher Ziemnowicz, a photo credit would be appreciated if this image is used anywhere other than Wikipedia. Please leave a note at Wikipedia here. Thank you!",
         "licence": "Public domain",

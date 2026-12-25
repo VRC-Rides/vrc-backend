@@ -38,7 +38,7 @@ CATALOGUE = Path(__file__).resolve().parent / 'demo_photos'
 # Registration numbers that tests and earlier demo data rely on.
 FIXED_REGISTRATION = {
     ('Chevrolet', 1977): 'DEMO-US-1',
-    ('Ford', 1977): 'DEMO-US-2',
+    ('Cadillac', 1977): 'DEMO-US-2',
     ('Mercury', 1979): 'DEMO-CA-1',
 }
 
@@ -169,6 +169,14 @@ class Command(BaseCommand):
         trim = f" {e['trim']}" if e.get('trim') else ''
         title = sale.get('title') or f"{e['year']} {e['make']} {e['model']}{trim}"
         description = sale.get('description') or e['description']
+        # A car whose demo details changed (e.g. a corrected year or model) keeps its one open listing.
+        open_states = [SaleListing.Status.DRAFT, SaleListing.Status.ACTIVE, SaleListing.Status.UNDER_OFFER]
+        renamed = (SaleListing.objects.filter(organization=org, vehicle=vehicle, status__in=open_states)
+                   .exclude(title=title).first()) if vehicle else None
+        if renamed:
+            SaleListing.objects.filter(pk=renamed.pk).update(
+                title=title, year=e['year'], make=e['make'], model=e['model'],
+                vin=f"DEMO{e['year']}{sale.get('vin_last4') or '0000'}")
         listing, created = SaleListing.objects.get_or_create(organization=org, title=title, defaults={
             'vehicle': vehicle, 'year': e['year'], 'make': e['make'], 'model': e['model'],
             'country': e['country'], 'state': e['region'], 'city': e['city'],
