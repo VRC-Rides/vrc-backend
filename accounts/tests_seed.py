@@ -122,6 +122,29 @@ class SeedCatalogueTests(TestCase):
         self.assertEqual((listing.make, listing.model), ('Cadillac', 'DeVille'))
         self.assertEqual(SaleListing.objects.filter(vehicle=listing.vehicle).count(), 1)
 
+    def test_demo_cars_no_longer_in_the_catalogue_are_taken_off_the_site(self):
+        # A demo car whose listing was relabelled (new slug) or dropped must not stay live
+        # next to its replacement. Cars that are not demo cars are never touched.
+        current = Vehicle.objects.filter(is_active=True).first()
+        stale = Vehicle.objects.create(
+            organization=current.organization, registration_number='DEMO-1957-CHEVROLET-BEL-AIR',
+            year=1957, make='Chevrolet', model='Bel Air', country='US', state='TN', city='Nashville',
+            daily_rate=Decimal('230'), is_active=True,
+        )
+        real = Vehicle.objects.create(
+            organization=current.organization, registration_number='ABC-123',
+            year=1970, make='Ford', model='Torino', country='US', state='TN', city='Nashville',
+            daily_rate=Decimal('200'), is_active=True,
+        )
+        with override_settings(MEDIA_ROOT=self.tmp, ENVIRONMENT='development'), \
+                patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
+            call_command('seed_demo_data', verbosity=0)
+        stale.refresh_from_db()
+        real.refresh_from_db()
+        self.assertFalse(stale.is_active)
+        self.assertTrue(real.is_active)
+        self.assertTrue(Vehicle.objects.filter(registration_number=current.registration_number, is_active=True).exists())
+
     def test_seeding_again_keeps_the_same_photo_files(self):
         # Pages cache photo addresses; replacing files on every run would break them.
         self.assertEqual(sorted(VehicleImage.objects.values_list('pk', 'image')), self.first_photos)

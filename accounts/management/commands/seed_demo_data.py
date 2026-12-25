@@ -77,14 +77,22 @@ class Command(BaseCommand):
                     orgs[owner['email']] = self.verified_org(user, garage, country, admin)
 
             rentals = 0
+            kept = set()
             for entry in manifest:
                 org = orgs[entry['owner']['email']]
                 car = None
                 if entry.get('rental', True) and entry.get('daily_rate'):
                     car = self.car(org, entry)
+                    kept.add(car.pk)
                     rentals += 1
                 if entry.get('for_sale'):
                     self.listing(org, car, entry)
+
+            # Demo cars that are no longer in the catalogue (dropped, or relabelled under a new
+            # name) come off the site. Rows are kept for booking history; real cars are untouched.
+            Vehicle.objects.filter(
+                organization__in=orgs.values(), registration_number__startswith='DEMO-', is_active=True,
+            ).exclude(pk__in=kept).update(is_active=False)
 
         self.stdout.write(self.style.SUCCESS(
             f'Demo data ready: {rentals} cars to rent, {len(orgs)} owners. Logins (password {PASSWORD}): '
