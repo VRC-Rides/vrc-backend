@@ -8,7 +8,7 @@ from vrcrides.testing import make_car, make_org, make_user
 
 
 def ids(response):
-    return sorted(r['id'] for r in response.data)
+    return sorted(r['id'] for r in response.data['results'])
 
 
 class EraTests(APITestCase):
@@ -29,7 +29,7 @@ class EraTests(APITestCase):
             organization=org, created_by=owner, year=1957, make='Chevrolet', model='Bel Air', asking_price='42000',
             vin='VC57S123456', country='US', state='ID', city='Boise', status='active')
         SaleListingImage.objects.create(listing=sale, image='sale-listings/1/a.jpg', position=1)
-        self.assertEqual([r['id'] for r in self.client.get('/api/sale-listings/', {'era': 'classic'}).data],
+        self.assertEqual([r['id'] for r in self.client.get('/api/sale-listings/', {'era': 'classic'}).data['results']],
                          [sale.id])
 
     def test_regions_lists_the_eras_with_their_years(self):
@@ -72,7 +72,7 @@ class ChoiceTests(APITestCase):
         for choice in price:
             self.assertGreater(choice['count'], 0, choice)
             params = {k: choice[k] for k in ('price_min', 'price_max') if choice.get(k)}
-            self.assertEqual(len(self.client.get('/api/vehicles/', params).data), choice['count'], choice)
+            self.assertEqual(self.client.get('/api/vehicles/', params).data['count'], choice['count'], choice)
         self.assertTrue(price[0]['label'].startswith('Under $'), price)
         self.assertTrue(price[-1]['label'].endswith(' and up'), price)
 

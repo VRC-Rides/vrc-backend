@@ -32,6 +32,11 @@ def _real_png() -> bytes:
 REAL_PNG = _real_png()
 
 
+def page_rows(data):
+    """The cars of a search answer: its `results` page (search lists come in pages)."""
+    return data['results'] if isinstance(data, dict) and 'results' in data else data
+
+
 def make_user(email=None, *, admin=False, country='US', password='Pass@12345', **extra):
     n = next(_seq)
     return User.objects.create_user(

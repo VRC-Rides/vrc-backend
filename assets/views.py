@@ -21,6 +21,8 @@ from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
 from vrcrides.geo import ERAS, regions_payload
+from vrcrides.imaging import build_versions, delete_versions
+from vrcrides.pagination import ResultsPagination
 from vrcrides.storage import validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from .listing import publicly_listed
@@ -28,6 +30,9 @@ from .geo_tasks import locate_vehicle
 from .search import _int, apply_distance, search_vehicles
 from .models import Package, Vehicle, VehicleImage
 from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwnerSerializer, VehiclePublicSerializer
+
+PIN_LIMIT = 2000
+
 
 def _clean_order(order, existing_ids) -> list[int]:
     """A photo order must list exactly the listing's own image ids, once each."""
@@ -49,9 +54,10 @@ class VehicleViewSet(ModelViewSet):
     personal organization is used (created on first listing)."""
 
     parser_classes = [JSONParser, FormParser, MultiPartParser]
+    pagination_class = ResultsPagination
 
     def get_permissions(self):
-        if self.action in {'list', 'retrieve', 'available_slots', 'calendar', 'similar'}:
+        if self.action in {'list', 'pins', 'retrieve', 'available_slots', 'calendar', 'similar'}:
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -77,6 +83,8 @@ class VehicleViewSet(ModelViewSet):
         base = self._base()
         if self.action == 'list':
             return self._search(publicly_listed(base))
+        if self.action == 'pins':
+            return self._search(publicly_listed(Vehicle.objects.all()))
         if self.action in {'retrieve', 'available_slots', 'calendar'}:
             return self._visible(base)
         # Mutations: own cars only (admins: all).
@@ -132,6 +140,19 @@ class VehicleViewSet(ModelViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     @action(detail=False, methods=['get'])
+    def pins(self, request):
+        """Every car matching the search, as light map pins (no photos, no owner): id, name, price, area."""
+        rows = self.get_queryset().values(
+            'id', 'year', 'make', 'model', 'daily_rate', 'currency', 'approx_latitude', 'approx_longitude'
+        )[:PIN_LIMIT]
+        return Response([
+            {'id': r['id'], 'name': ' '.join(str(x) for x in (r['year'], r['make'], r['model']) if x),
+             'daily_rate': r['daily_rate'], 'currency': r['currency'],
+             'approx_latitude': r['approx_latitude'], 'approx_longitude': r['approx_longitude']}
+            for r in rows if r['approx_latitude'] is not None
+        ])
+
+    @action(detail=False, methods=['get'])
     def mine(self, request):
         queryset = self._base().filter(organization_id__in=org_ids_for(request.user)).order_by('-id')
         return Response(VehicleOwnerSerializer(queryset, many=True, context={'request': request}).data)
@@ -161,6 +182,8 @@ class VehicleViewSet(ModelViewSet):
             raise ValidationError(f'A vehicle can have at most {max_images} images.')
         next_pos = (vehicle.images.aggregate(m=Max('position'))['m'] or 0) + 1
         vi = VehicleImage.objects.create(vehicle=vehicle, image=file, position=next_pos)
+        vi.versions = build_versions(vi.image)
+        vi.save(update_fields=['versions'])
         return Response(VehicleImageSerializer(vi, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='images/(?P<image_id>[0-9]+)/remove')
@@ -169,6 +192,7 @@ class VehicleViewSet(ModelViewSet):
         img = VehicleImage.objects.filter(vehicle=vehicle, id=image_id).first()
         if not img:
             raise ValidationError('Image not found.')
+        delete_versions(img.image)
         img.image.delete(save=False)
         img.delete()
         return Response({}, status=status.HTTP_200_OK)
@@ -284,12 +308,15 @@ class VehicleViewSet(ModelViewSet):
 
         car = get_object_or_404(publicly_listed(self._base()), pk=pk)
         source = (float(car.approx_latitude), float(car.approx_longitude)) if car.approx_latitude is not None else None
-        others = list(publicly_listed(self._base()).exclude(pk=car.pk))
+        # Rank on three small columns for every listed car, then load only the four picked.
+        others = list(publicly_listed(Vehicle.objects.all()).exclude(pk=car.pk)
+                      .values_list('id', 'approx_latitude', 'approx_longitude', 'era'))
         picked = order_similar(source, car.era, [
-            (o, (float(o.approx_latitude), float(o.approx_longitude)) if o.approx_latitude is not None else None, o.era)
-            for o in others])
+            (pk, (float(lat), float(lng)) if lat is not None else None, era) for pk, lat, lng, era in others])
+        by_id = self._base().in_bulk([pk for pk, _ in picked])
         rows = []
-        for o, km in picked:
+        for pk, km in picked:
+            o = by_id[pk]
             o.distance_km = km
             rows.append(o)
         return Response(VehiclePublicSerializer(rows, many=True, context={'request': request}).data)

@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from organizations.models import OrganizationMember
 from vrcrides.geo import SUPPORTED_COUNTRIES, normalize_region, valid_postal_code
+from vrcrides.imaging import image_urls
 
 from .listing import listing_checklist
 from .models import Package, Vehicle, VehicleImage
@@ -24,18 +25,22 @@ OWNER_EXTRA_FIELDS = [
 
 
 class VehicleImageSerializer(serializers.ModelSerializer):
-    url = serializers.SerializerMethodField()
-
     class Meta:
         model = VehicleImage
-        fields = ['id', 'url', 'position']
+        fields = ['id', 'url', 'thumb', 'medium', 'large', 'srcset', 'position']
         read_only_fields = fields
 
-    def get_url(self, obj):
+    def to_representation(self, obj):
+        data = {'id': obj.id, 'position': obj.position}
+        if not obj.image:
+            return {**data, 'url': None, 'thumb': None, 'medium': None, 'large': None, 'srcset': ''}
         request = self.context.get('request')
-        if request and obj.image:
-            return request.build_absolute_uri(obj.image.url)
-        return obj.image.url if obj.image else None
+
+        def build(name):
+            url = obj.image.storage.url(name)
+            return request.build_absolute_uri(url) if request else url
+
+        return {**data, **image_urls(obj.image, obj.versions, build)}
 
 
 class PackageSerializer(serializers.ModelSerializer):

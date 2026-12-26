@@ -15,6 +15,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from vrcrides.access import is_admin, org_ids_for, personal_organization_for
+from vrcrides.imaging import build_versions, delete_versions
+from vrcrides.pagination import ResultsPagination
 from vrcrides.storage import private_file_response, validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from . import services
@@ -41,6 +43,7 @@ class SaleListingViewSet(ModelViewSet):
     """Buy: public browse of active and under-offer listings. Sellers manage their own."""
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
+    pagination_class = ResultsPagination
 
     def get_permissions(self):
         if self.action in ('list', 'retrieve', 'similar'):
@@ -113,11 +116,13 @@ class SaleListingViewSet(ModelViewSet):
         from .search import listing_point
 
         listing = get_object_or_404(self._base().filter(status__in=['active', 'under_offer', 'sold']), pk=pk)
-        others = list(public_listings(self._base()).exclude(pk=listing.pk))
+        others = list(public_listings(SaleListing.objects.select_related('vehicle')).exclude(pk=listing.pk))
         picked = order_similar(listing_point(listing), listing.era,
-                               [(o, listing_point(o), o.era) for o in others])
+                               [(o.pk, listing_point(o), o.era) for o in others])
+        by_id = self._base().in_bulk([pk for pk, _ in picked])
         rows = []
-        for o, km in picked:
+        for pk, km in picked:
+            o = by_id[pk]
             o.distance_km = km
             rows.append(o)
         return Response(SaleListingSerializer(rows, many=True, context={'request': request}).data)
@@ -188,6 +193,8 @@ class SaleListingViewSet(ModelViewSet):
             raise ValidationError('A listing can have at most 30 photos.')
         position = (listing.images.aggregate(m=Max('position'))['m'] or 0) + 1
         image = SaleListingImage.objects.create(listing=listing, image=file, position=position)
+        image.versions = build_versions(image.image)
+        image.save(update_fields=['versions'])
         return Response(SaleListingImageSerializer(image, context={'request': request}).data,
                         status=status.HTTP_201_CREATED)
 
@@ -195,6 +202,7 @@ class SaleListingViewSet(ModelViewSet):
     def remove_image(self, request, pk=None, image_id=None):
         listing = self._owned(pk)
         image = get_object_or_404(SaleListingImage, listing=listing, pk=image_id)
+        delete_versions(image.image)
         image.image.delete(save=False)
         image.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

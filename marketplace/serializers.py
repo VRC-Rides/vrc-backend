@@ -3,6 +3,7 @@ from rest_framework import serializers
 
 from users.serializers import _check_file
 from vrcrides.geo import normalize_region
+from vrcrides.imaging import image_urls
 
 from .models import Favorite, Offer, SaleDocument, SaleListing, SaleListingImage, SavedSearch
 from .services import contacts_for, is_seller, publish_issues
@@ -12,16 +13,18 @@ SALE_NOTE = ('VRC Rides connects buyers and sellers only. We do not take payment
 
 
 class SaleListingImageSerializer(serializers.ModelSerializer):
-    url = serializers.SerializerMethodField()
-
     class Meta:
         model = SaleListingImage
-        fields = ['id', 'url', 'position']
+        fields = ['id', 'url', 'thumb', 'medium', 'large', 'srcset', 'position']
 
-    def get_url(self, obj):
+    def to_representation(self, obj):
         request = self.context.get('request')
-        url = obj.image.url
-        return request.build_absolute_uri(url) if request else url
+
+        def build(name):
+            url = obj.image.storage.url(name)
+            return request.build_absolute_uri(url) if request else url
+
+        return {'id': obj.id, 'position': obj.position, **image_urls(obj.image, obj.versions, build)}
 
 
 PUBLIC_FIELDS = [

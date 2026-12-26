@@ -72,7 +72,7 @@ class ListMyCarTests(StripeMixin, APITestCase):
         self.assertEqual(checklist, {'owner_approved': False, 'payouts_enabled': False, 'daily_rate': True,
                                      'photo': False, 'active': True, 'not_under_offer': True})
         self.client.force_authenticate(None)
-        self.assertEqual(self.client.get(reverse('vehicle-list')).data, [])
+        self.assertEqual(self.client.get(reverse('vehicle-list')).data['results'], [])
         self.assertEqual(self.client.get(reverse('vehicle-detail', args=[res.data['id']])).status_code, 404)
 
     def test_checklist_labels_are_true_when_ticked_and_say_what_to_do_when_not(self):
@@ -149,7 +149,7 @@ class PublicPrivacyTests(StripeMixin, APITestCase):
 
     def test_existing_car_without_rate_is_unlisted(self):
         owner, org, car = owner_with_car(daily_rate=None)
-        self.assertEqual(self.client.get(reverse('vehicle-list')).data, [])
+        self.assertEqual(self.client.get(reverse('vehicle-list')).data['results'], [])
         renter = make_user()
         self.client.force_authenticate(renter)
         start = days_from_now(3)
@@ -222,7 +222,7 @@ class SearchTests(StripeMixin, APITestCase):
         a = make_car(org, year=1965, make='Ford', model='Mustang', daily_rate='150')
         b = make_car(org, year=1988, make='BMW', model='M3', daily_rate='300')
         make_car(org, year=1930, make='Ford', model='Model A', daily_rate='120', photo=False)  # unlisted
-        ids = lambda params: [v['id'] for v in self.client.get(reverse('vehicle-list'), params).data]  # noqa: E731
+        ids = lambda params: [v['id'] for v in self.client.get(reverse('vehicle-list'), params).data['results']]  # noqa: E731
         self.assertEqual(ids({'era': 'classic'}), [a.id])
         self.assertEqual(ids({'make': 'ford'}), [a.id])
         self.assertEqual(sorted(ids({'year_min': 1960, 'year_max': 1990})), sorted([a.id, b.id]))
