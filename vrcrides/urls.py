@@ -16,7 +16,7 @@ from users.views import DriverLicenseViewSet, KYCProfileViewSet
 from trips.views import DamageClaimViewSet, ReviewViewSet, TripPhotoView
 from organizations.views import OrganizationViewSet
 from assets.views import MapMetaView, PackageViewSet, RegionsView, VehicleViewSet
-from assets.search_views import SearchSummaryView
+from assets.search_views import PlaceSuggestionsView, SearchSummaryView
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
@@ -74,6 +74,7 @@ urlpatterns = [
     path('api/meta/regions/', RegionsView.as_view(), name='regions'),
     path('api/meta/map/', MapMetaView.as_view(), name='map_meta'),
     path('api/search/', SearchSummaryView.as_view(), name='search_summary'),
+    path('api/places/', PlaceSuggestionsView.as_view(), name='place_suggestions'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),
     path('api/', include(router.urls)),
 ]

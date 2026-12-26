@@ -4,6 +4,7 @@ and city names, for both renting and buying."""
 import difflib
 import re
 
+from vrcrides import places
 from vrcrides.geocoding import CITY_CENTRES
 
 # Common names people type for a make, lower-case -> the make as listings spell it.
@@ -115,3 +116,125 @@ def resolve_place(text, listed_cities=()):
     display = next((c for c, k in listed_cities if c.lower() == key), None) or (
         'St. Louis' if key == 'st. louis' else key.title())
     return display, country
+
+
+# --- Any real town, ZIP or postal area, state or province -------------------------------------
+
+MAX_CHOICES = 5
+COUNTRY_WORDS = {'canada': 'CA', 'us': 'US', 'usa': 'US', 'united states': 'US'}
+
+
+def _unit(country):
+    return 'km' if country == 'CA' else 'mi'
+
+
+def _town_place(town, extra=None):
+    place = {'kind': 'town', 'city': town.name, 'state': town.state, 'country': town.country,
+             'label': town.label, 'unit': _unit(town.country), 'point': (town.lat, town.lng)}
+    place.update(extra or {})
+    return place
+
+
+def _state_place(state):
+    return {'kind': 'state', 'city': None, 'state': state.code, 'country': state.country, 'label': state.name,
+            'unit': _unit(state.country), 'point': (state.lat, state.lng), 'state_name': state.name}
+
+
+def _choice(town):
+    return {'label': town.label, 'near': town.label, 'country': town.country}
+
+
+def _has_cars(town, listed):
+    if not listed:
+        return False
+    key, code = places.normalize(town.name), town.state
+    return any(places.normalize(c) == key and k == town.country and (not s or places.state_code(s, k) == code)
+               for c, s, k in listed)
+
+
+def _pick(towns, listed):
+    """One town, or one with the other likely towns of that name as choices.
+
+    Towns with cars come first, then the biggest. A name is only ambiguous when another town
+    in a different state also has cars or is big enough that it may well be the one meant."""
+    ranked = sorted(towns, key=lambda t: (not _has_cars(t, listed), -t.population))
+    with_cars = [t for t in ranked if _has_cars(t, listed)]
+    likely = with_cars if len(with_cars) == 1 else [
+        t for t in ranked if t in with_cars or t.population >= places.CLEAR_POPULATION]
+    seen, choices = set(), []
+    for t in likely or ranked[:1]:
+        if (t.state, t.country) not in seen:
+            seen.add((t.state, t.country))
+            choices.append(t)
+    best = ranked[0]
+    if len(choices) < 2:
+        return _town_place(best)
+    return _town_place(best, {'ambiguous': True, 'choices': [_choice(t) for t in choices[:MAX_CHOICES]]})
+
+
+def _legacy_town(text, listed):
+    """A typo or nickname of a city with cars or in the city table, as a town."""
+    found = resolve_place(text, [(c, k) for c, _, k in listed])
+    if not found:
+        return []
+    return places.towns_named(found[0], country=found[1]) or []
+
+
+def resolve_where(text, listed=(), country=None):
+    """What a typed Where means: a place dict, or None when unknown.
+
+    {'kind': 'town'|'postal'|'state', 'city', 'state', 'country', 'label', 'unit', 'point': (lat, lng)},
+    plus 'ambiguous' and 'choices' when a name belongs to several towns and none is clearly meant.
+    `listed` is [(city, state, country)] of places that have cars; `country` is "US" or "CA" if known."""
+    text = _clean(text)
+    if not text:
+        return None
+    country = (country or '').upper() or None
+    parts = [p.strip() for p in text.split(',')]
+    first, second = parts[0], parts[1] if len(parts) > 1 else ''
+
+    if places.is_postal_text(' '.join(parts)) or places.is_postal_text(first):
+        hit = places.postal_for(' '.join(parts) if places.is_postal_text(' '.join(parts)) else first)
+        if hit and (not country or hit.country == country):
+            return {'kind': 'postal', 'city': hit.name, 'state': hit.state, 'country': hit.country,
+                    'label': hit.label, 'unit': _unit(hit.country), 'point': (hit.lat, hit.lng)}
+
+    if second:
+        if second.lower() in COUNTRY_WORDS:
+            country, second = COUNTRY_WORDS[second.lower()], ''
+        else:
+            state = places.state_for(second, country)
+            if state:
+                towns = places.towns_named(first, state.code, state.country) or [
+                    t for t in places.similar_towns(first) if t.state == state.code]
+                if towns:
+                    return _town_place(towns[0])
+                if places.normalize(first) == places.normalize(state.name):
+                    return _state_place(state)
+                return None
+            return _legacy_place(text, listed, country)
+
+    key = places.normalize(first)
+    in_city_table = any(places.normalize(c) == key and (not country or k == country) for k, c in CITY_CENTRES)
+    has_cars = any(places.normalize(c) == key for c, _, k in listed)
+    state = places.state_for(first, country)
+    if state and not (in_city_table or has_cars):
+        return _state_place(state)
+    towns = places.towns_named(first, country=country)
+    if towns:
+        return _pick(towns, listed)
+    return _legacy_place(first, listed, country)
+
+
+def _legacy_place(text, listed, country):
+    name = _clean(text).split(',')[0]
+    towns = _legacy_town(name, listed) or places.similar_towns(name)
+    if country:
+        towns = [t for t in towns if t.country == country] or towns
+    if towns:
+        return _pick(towns, listed)
+    if len(name) >= 5:
+        found = difflib.get_close_matches(places.normalize(name), list(places.data().states_by_name), n=1, cutoff=0.85)
+        if found:
+            return _state_place(places.data().states_by_name[found[0]][0])
+    return None

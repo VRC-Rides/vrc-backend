@@ -17,11 +17,12 @@ from marketplace.search import (
     search_listings,
 )
 from marketplace.serializers import SaleListingSerializer
-from vrcrides.geocoding import geocode, haversine_km
+from vrcrides import places
+from vrcrides.geocoding import haversine_km
 
 from .listing import publicly_listed
 from .models import Vehicle
-from .search import apply_distance, resolve_near, search_vehicles, vocabulary
+from .search import apply_distance, locate_near, search_vehicles, vocabulary
 from .search_terms import understand
 from .serializers import VehiclePublicSerializer
 
@@ -67,11 +68,13 @@ class SearchSummaryView(APIView):
         mode = 'buy' if query.pop('mode', 'rent') == 'buy' else 'rent'
         p = _params(query)
 
-        place = None
+        place, point = None, None
         if p.get('near'):
-            found = resolve_near(p['near'], p.get('country'))
-            place = {'city': found[0], 'country': found[1], 'unit': 'km' if found[1] == 'CA' else 'mi'} \
-                if found else {'city': p['near'], 'country': None, 'unit': None, 'unknown': True}
+            found = locate_near(p['near'], p.get('country'))
+            place = {k: v for k, v in found.items() if k != 'point'} if found else {
+                'city': p['near'], 'state': None, 'label': p['near'], 'country': None, 'unit': None,
+                'kind': None, 'unknown': True}
+            point = found['point'] if found else None
         unit = (place or {}).get('unit') or ({'CA': 'km', 'US': 'mi'}.get((p.get('country') or '').upper()))
 
         rows = _results(mode, p) or []
@@ -88,13 +91,13 @@ class SearchSummaryView(APIView):
                        for (c, s, k), n in sorted(cities.items(), key=lambda x: (-x[1], x[0][0]))],
         }
         if not rows:
-            data['help'] = self._help(mode, p, place, request)
+            data['help'] = self._help(mode, p, place, point, request)
         return Response(data)
 
-    def _help(self, mode, p, place, request):
+    def _help(self, mode, p, place, point, request):
         out = {'nearest': [], 'other_mode': None, 'drop': []}
-        if place and not place.get('unknown'):
-            out['nearest'] = self._nearest(mode, p, place, request)
+        if place and point:
+            out['nearest'] = self._nearest(mode, p, point, request)
         other = 'buy' if mode == 'rent' else 'rent'
         shared = {k: v for k, v in p.items() if k in SHARED_KEYS}
         if shared.get('q') or shared.get('make'):
@@ -108,11 +111,8 @@ class SearchSummaryView(APIView):
                     out['drop'].append({'filter': name, 'keys': list(keys), 'count': count})
         return out
 
-    def _nearest(self, mode, p, place, request):
-        centre = geocode(country=place['country'], city=place['city'])
-        if not centre:
-            return []
-        lat, lng = map(float, centre)
+    def _nearest(self, mode, p, point, request):
+        lat, lng = map(float, point)
         rows = _results(mode, _params(p, PLACE_KEYS)) or []
         if mode == 'buy':
             ids = {r.pk: r for r in rows}
@@ -129,3 +129,33 @@ class SearchSummaryView(APIView):
             row.distance_km = km
             picked.append(row)
         return serializer(picked, many=True, context={'request': request}).data
+
+
+class PlaceSuggestionsView(APIView):
+    """Where suggestions: cities with cars first (with counts), then real towns, ZIP and postal
+    areas, states and provinces that start with what was typed."""
+
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
+    LIMIT = 8
+
+    def get(self, request):
+        q = ' '.join((request.query_params.get('q') or '').split())
+        mode = 'buy' if request.query_params.get('mode') == 'buy' else 'rent'
+        key = places.normalize(q)
+        if len(key) < 2:
+            return Response([])
+        rows = (SaleListing.objects.filter(status__in=['active', 'under_offer']) if mode == 'buy'
+                else publicly_listed(Vehicle.objects.all())).values_list('city', 'state', 'country')
+        counts = Counter((c, places.state_code(s, k), k) for c, s, k in rows if c and places.normalize(c).startswith(key))
+        out, seen = [], set()
+        for (city, state, country), n in sorted(counts.items(), key=lambda x: (-x[1], x[0][0])):
+            label = f'{city}, {state}' if state else city
+            if label.lower() not in seen:
+                seen.add(label.lower())
+                out.append({'label': label, 'near': label, 'country': country, 'count': n, 'kind': 'city'})
+        for kind, label, near, country in places.suggest(q, self.LIMIT):
+            if label.lower() not in seen:
+                seen.add(label.lower())
+                out.append({'label': label, 'near': near, 'country': country, 'count': 0, 'kind': kind})
+        return Response(out[:self.LIMIT])
