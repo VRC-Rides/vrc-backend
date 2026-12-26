@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from datetime import timedelta
 from dotenv import load_dotenv
@@ -180,6 +181,8 @@ AUTH_USER_MODEL = 'accounts.User'
 # so rate limits count visitors, not the web server. Long random value (32+ characters); unset = off.
 VISITOR_FORWARD_SECRET = os.getenv('VISITOR_FORWARD_SECRET', '')
 
+_RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
 REST_FRAMEWORK = {
     # Rate-limit replies in plain words (vrcrides/exceptions.py).
     'EXCEPTION_HANDLER': 'vrcrides.exceptions.exception_handler',
@@ -199,7 +202,9 @@ REST_FRAMEWORK = {
         'rest_framework.throttling.UserRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
-        'anon': os.getenv('THROTTLE_ANON', '60/min'),
+        # The test suite makes many anonymous calls from one address within a minute; tests that
+        # check a limit set their own rate.
+        'anon': os.getenv('THROTTLE_ANON', '100000/min' if _RUNNING_TESTS else '60/min'),
         # Per visitor, for pages the website's server renders (a page makes a couple of API calls).
         'anon_web': os.getenv('THROTTLE_ANON_WEB', '300/min'),
         'user': os.getenv('THROTTLE_USER', '600/min'),
