@@ -9,7 +9,7 @@ like nothing is there. Outside production every response says noindex.
 import hmac
 
 from django.conf import settings
-from django.http import HttpResponseNotFound
+from django.http import HttpResponse, HttpResponseNotFound
 
 from vrcrides.throttling import VIA_WEBSITE_META
 
@@ -73,3 +73,50 @@ class VisitorAddressMiddleware:
             request.META['HTTP_X_FORWARDED_FOR'] = address
             request.META[VIA_WEBSITE_META] = True
         return self.get_response(request)
+
+
+def _parse_window(rate: str) -> tuple[int, int]:
+    """'5/15m' -> (5, 900). Units: s, m, h."""
+    count, _, window = rate.partition('/')
+    unit = window[-1:] if window[-1:] in 'smh' else 's'
+    amount = int(window[:-1] or 1) if window[-1:] in 'smh' else int(window or 1)
+    return int(count), amount * {'s': 1, 'm': 60, 'h': 3600}[unit]
+
+
+class AdminLoginLimitMiddleware:
+    """Limits sign-in attempts on the Django admin (which has no limit of its own): per address and per
+    account, ADMIN_LOGIN_ATTEMPTS (default 5 every 15 minutes). Further attempts get 429 until the window passes."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        if request.method == 'POST' and request.path == self._login_path():
+            from django.core.cache import cache
+            from rest_framework.throttling import BaseThrottle
+
+            limit, window = _parse_window(getattr(settings, 'ADMIN_LOGIN_ATTEMPTS', '5/15m'))
+            who = (request.POST.get('username') or '').strip().lower()
+            keys = [f'admin-login:ip:{BaseThrottle().get_ident(request)}']
+            if who:
+                keys.append(f'admin-login:user:{who}')
+            counts = []
+            for key in keys:
+                cache.add(key, 0, window)
+                try:
+                    counts.append(cache.incr(key))
+                except ValueError:  # expired between add and incr
+                    cache.set(key, 1, window)
+                    counts.append(1)
+            if max(counts) > limit:
+                response = HttpResponse('Too many sign-in attempts. Try again later.', status=429,
+                                        content_type='text/plain')
+                response['Retry-After'] = str(window)
+                return response
+        return self.get_response(request)
+
+    @staticmethod
+    def _login_path():
+        from django.urls import reverse
+
+        return reverse('admin:login')
