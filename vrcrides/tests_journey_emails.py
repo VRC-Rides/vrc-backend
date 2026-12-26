@@ -348,6 +348,31 @@ class OfferEmailTests(MarketBase):
         self.assertIn(f'{SITE}/dashboard/buying', mail.outbox[0].body)
 
 
+@override_settings(FRONTEND_BASE_URL=SITE)
+class SavedSearchEmailTests(MarketBase):
+    def test_alert_goes_to_the_searcher_only_and_stops_when_alerts_are_off(self):
+        from marketplace.models import SavedSearch
+        from marketplace.tasks import send_saved_search_alerts
+
+        saved = SavedSearch.objects.create(user=self.buyer, kind='buy', name='Pontiacs', params={'make': 'Pontiac'})
+        SavedSearch.objects.filter(pk=saved.pk).update(created_at=timezone.now() - timedelta(hours=1))
+        self.listing()
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(send_saved_search_alerts(), 1)
+        self.assertEqual([m.to for m in mail.outbox], [[self.buyer.email]])
+        body = mail.outbox[0].body
+        self.assertIn('"Pontiacs"', body)
+        self.assertIn(f'{SITE}/buy', body)
+
+        SavedSearch.objects.filter(pk=saved.pk).update(alerts_enabled=False, last_alerted_at=timezone.now() - timedelta(hours=2))
+        self.listing(model='Trans Am')
+        mail.outbox.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertEqual(send_saved_search_alerts(), 0)
+        self.assertEqual(mail.outbox, [])
+
+
 class ClockAndDaysTests(TrustBase):
     """Last-minute pickups and the US clock change."""
 
