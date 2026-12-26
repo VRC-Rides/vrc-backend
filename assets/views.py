@@ -124,6 +124,11 @@ class VehicleViewSet(ModelViewSet):
             raise PermissionDenied('You can only edit your own cars.')
         if serializer.validated_data.get('is_active') and not vehicle.is_active:
             require_verified_email(self.request.user)  # listing it again counts as listing
+            rate = serializer.validated_data.get('daily_rate', vehicle.daily_rate)
+            if not (rate and rate > 0):
+                raise ValidationError({'is_active': 'Set a daily rate before turning the listing on.'})
+            if not vehicle.images.exists():
+                raise ValidationError({'is_active': 'Add at least one photo before turning the listing on.'})
         vehicle = serializer.save()
         locate_vehicle(vehicle.pk)
 

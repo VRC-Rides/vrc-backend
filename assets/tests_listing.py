@@ -75,6 +75,23 @@ class ListMyCarTests(StripeMixin, APITestCase):
         self.assertEqual(self.client.get(reverse('vehicle-list')).data['results'], [])
         self.assertEqual(self.client.get(reverse('vehicle-detail', args=[res.data['id']])).status_code, 404)
 
+    def test_turning_a_car_on_needs_a_photo_and_a_daily_rate(self):
+        res = self.client.post(reverse('vehicle-list'), {**CAR, 'is_active': False}, format='json')
+        self.assertEqual(res.status_code, 201, res.data)
+        url = reverse('vehicle-detail', args=[res.data['id']])
+        no_photo = self.client.patch(url, {'is_active': True}, format='json')
+        self.assertEqual(no_photo.status_code, 400)
+        self.assertIn('photo', str(no_photo.data).lower())
+        self.assertFalse(Vehicle.objects.get(pk=res.data['id']).is_active)
+        Vehicle.objects.filter(pk=res.data['id']).update(daily_rate=None)
+        no_rate = self.client.patch(url, {'is_active': True}, format='json')
+        self.assertEqual(no_rate.status_code, 400)
+        self.assertIn('daily rate', str(no_rate.data).lower())
+        Vehicle.objects.get(pk=res.data['id']).images.create(image='vehicles/x/photo.jpg', position=1)
+        ok = self.client.patch(url, {'is_active': True, 'daily_rate': '150.00'}, format='json')
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertTrue(ok.data['is_active'])
+
     def test_checklist_labels_are_true_when_ticked_and_say_what_to_do_when_not(self):
         res = self.client.post(reverse('vehicle-list'), CAR, format='json')
         items = {c['code']: c for c in res.data['checklist']}
