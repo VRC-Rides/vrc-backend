@@ -107,7 +107,7 @@ def make_listing_view(request):
         vin='E2E1977000012345', country=country, state='ON' if country == 'CA' else 'ID',
         city='Toronto' if country == 'CA' else 'Boise', currency='CAD' if country == 'CA' else 'USD',
         status=SaleListing.Status.ACTIVE, published_at=timezone.now(), title_status='clean',
-        description='Two owners, original paint.',
+        description='Two owners, original paint.', transmission='manual', mileage=84000,
     )
     image = SaleListingImage(listing=listing, position=1)
     image.image.save(f'e2e-sale-{listing.id}.png', ContentFile(REAL_PNG), save=True)
