@@ -271,8 +271,8 @@ def export_user_data(user) -> dict:
             'issuing_country': licence.issuing_country, 'issuing_region': licence.issuing_region,
             'expiry_date': _iso(licence.expiry_date), 'date_of_birth': _iso(licence.date_of_birth),
             'status': licence.status}
-        data['files_we_hold'] += [name for name, f in (('Licence front', licence.front_image),
-                                                       ('Licence back', licence.back_image)) if f]
+        data['files_we_hold'] += [name for name, f in (('License front', licence.front_image),
+                                                       ('License back', licence.back_image)) if f]
     try:
         from notifications.models import NotificationPreference
 

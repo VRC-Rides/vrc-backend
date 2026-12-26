@@ -138,7 +138,7 @@ class Offer(models.Model):
         DECLINED = 'declined', 'Declined'
         WITHDRAWN = 'withdrawn', 'Withdrawn'
         EXPIRED = 'expired', 'Expired'
-        CANCELLED = 'cancelled', 'Cancelled (deal fell through)'
+        CANCELLED = 'cancelled', 'Canceled (deal fell through)'
 
     class Party(models.TextChoices):
         BUYER = 'buyer', 'Buyer'

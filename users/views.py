@@ -141,5 +141,5 @@ class DriverLicenseViewSet(_ReviewableViewSet):
     model = DriverLicense
     queryset = DriverLicense.objects.none()
     serializer_class = DriverLicenseSerializer
-    kind_label = 'driving licence'
+    kind_label = "driver's license"
     file_fields = ('front_image', 'back_image')

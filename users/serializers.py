@@ -103,7 +103,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         country = attrs.get('issuing_country', getattr(self.instance, 'issuing_country', '')).upper()
         if country not in ('US', 'CA'):
-            raise serializers.ValidationError({'issuing_country': 'Licences from the US or Canada only.'})
+            raise serializers.ValidationError({'issuing_country': 'Licenses from the US or Canada only.'})
         attrs['issuing_country'] = country
         region = attrs.get('issuing_region', getattr(self.instance, 'issuing_region', ''))
         code = normalize_region(country, region)
@@ -116,7 +116,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({'date_of_birth': 'Enter a valid date of birth.'})
         expiry = attrs.get('expiry_date', getattr(self.instance, 'expiry_date', None))
         if expiry and expiry < today:
-            raise serializers.ValidationError({'expiry_date': 'This licence has expired.'})
+            raise serializers.ValidationError({'expiry_date': 'This license has expired.'})
         return attrs
 
 

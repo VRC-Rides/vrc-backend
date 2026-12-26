@@ -107,7 +107,7 @@ class Command(BaseCommand):
         self.stdout.write(self.style.SUCCESS(
             f'Demo data ready: {rentals} cars to rent, {len(orgs)} owners. Logins (password {PASSWORD}): '
             'admin@example.com, owner@example.com (Boise, two 1977 cars), owner.ca@example.com (Toronto), '
-            'renter@example.com (approved licence), plus the other owners in the manifest.'
+            'renter@example.com (approved license), plus the other owners in the manifest.'
         ))
 
     @staticmethod

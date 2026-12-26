@@ -60,10 +60,10 @@ def payment_failed(ctx: dict) -> tuple[str, str]:
 
 
 def booking_cancelled(ctx: dict) -> tuple[str, str]:
-    subject = f"Booking #{ctx['booking_id']} cancelled"
+    subject = f"Booking #{ctx['booking_id']} canceled"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"Booking #{ctx['booking_id']} has been cancelled"
+        f"Booking #{ctx['booking_id']} has been canceled"
         f"{' because payment was not completed in time' if ctx.get('reason') == 'expired' else ''}.\n\n"
         f"You can browse and book again any time: {_frontend('/vehicles')}\n\n"
         f"VRC Rides"
@@ -128,7 +128,7 @@ SIMPLE = {
     "booking_declined": ("Request declined", "The owner declined your request for {vehicle_name}. You were not charged.", "/vehicles"),
     "booking_expired": ("Booking expired", "Your booking for {vehicle_name} expired before it was confirmed. You were not charged.", "/vehicles"),
     "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}. Your payout of {currency} {amount} is sent 24 hours after the trip is completed.", "/dashboard/bookings/{booking_id}"),
-    "owner_booking_cancelled": ("Booking #{booking_id} cancelled", "Booking #{booking_id} for {vehicle_name} was cancelled by the {cancelled_by}.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_cancelled": ("Booking #{booking_id} canceled", "Booking #{booking_id} for {vehicle_name} was canceled by the {cancelled_by}.", "/dashboard/bookings/{booking_id}"),
     "payout_sent": ("Payout sent: {currency} {amount}", "We sent {currency} {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank: {reason}. Update your details in Stripe.", "/dashboard/payouts"),
     "deposit_declined": ("Your deposit hold was declined", "We could not place the {currency} {amount} security deposit hold for booking #{booking_id}. Please contact the owner or support before pickup.", "/dashboard/bookings/{booking_id}"),
@@ -149,7 +149,7 @@ SIMPLE = {
     "offer_declined": ("Offer declined: {listing_title}", "Your offer was declined.", "/dashboard/buying"),
     "saved_search_match": ("New cars match your saved search", "{count} new car(s) match \"{name}\".", "{path}"),
     "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim. Payout and deposit release are paused while an admin reviews it.", "/dashboard/bookings/{booking_id}"),
-    "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check pickup details and your licence before you go.", "/dashboard/bookings/{booking_id}"),
+    "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check pickup details and your license before you go.", "/dashboard/bookings/{booking_id}"),
     "owner_trip_reminder": ("Trip tomorrow: {vehicle_name}", "Booking #{booking_id} for {vehicle_name} starts {start_date}. Get the car ready for check-in.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
     "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document within {window_minutes} minutes to keep the booking.", "/dashboard/bookings/{booking_id}"),
