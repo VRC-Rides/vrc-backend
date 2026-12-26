@@ -111,7 +111,7 @@ def resolve_place(text, listed_cities=()):
             return None
         key = found[0]
     countries = candidates[key]
-    country = wanted_country if wanted_country in countries else ('US' if 'US' in countries else sorted(countries)[0])
+    country = wanted_country if wanted_country in countries else ('US' if 'US' in countries else min(countries))
     display = next((c for c, k in listed_cities if c.lower() == key), None) or (
         'St. Louis' if key == 'st. louis' else key.title())
     return display, country

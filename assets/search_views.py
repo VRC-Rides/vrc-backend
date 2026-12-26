@@ -10,7 +10,12 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from marketplace.models import SaleListing
-from marketplace.search import apply_listing_distance, listing_distances, public_listings, search_listings
+from marketplace.search import (
+    apply_listing_distance,
+    listing_distances,
+    public_listings,
+    search_listings,
+)
 from marketplace.serializers import SaleListingSerializer
 from vrcrides.geocoding import geocode, haversine_km
 
@@ -54,8 +59,8 @@ def _results(mode, p):
 
 
 class SearchSummaryView(APIView):
-    permission_classes = [AllowAny]
-    authentication_classes = []
+    permission_classes = (AllowAny,)
+    authentication_classes = ()
 
     def get(self, request):
         query = {k: request.query_params.get(k) for k in request.query_params}

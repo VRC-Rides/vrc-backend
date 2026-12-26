@@ -143,7 +143,15 @@ def apply_distance(queryset, p):
     import math
 
     from django.db.models import F, FloatField, Value
-    from django.db.models.functions import ACos, Cast, Cos, Greatest, Least, Radians, Sin
+    from django.db.models.functions import (
+        ACos,
+        Cast,
+        Cos,
+        Greatest,
+        Least,
+        Radians,
+        Sin,
+    )
     from rest_framework.exceptions import ValidationError
 
     from vrcrides.geocoding import geocode, valid_coordinates
