@@ -125,7 +125,23 @@ def verify_user(request):
     return JsonResponse({'ok': True})
 
 
+@csrf_exempt
+def retire(request):
+    """POST {cars: [ids], listings: [ids]}: switch the test's own cars and listings off, so they drop out of every
+    search list that other specs read."""
+    _guard()
+    from assets.models import Vehicle
+    from marketplace.models import SaleListing
+
+    data = json.loads(request.body or '{}')
+    Vehicle.objects.filter(pk__in=data.get('cars', [])).update(is_active=False)
+    SaleListing.objects.filter(pk__in=data.get('listings', []), status=SaleListing.Status.ACTIVE).update(
+        status=SaleListing.Status.WITHDRAWN)
+    return JsonResponse({'ok': True})
+
+
 urlpatterns = [
+    path('__e2e__/retire/', retire),
     path('__e2e__/make-car/', make_car_view),
     path('__e2e__/make-listing/', make_listing_view),
     path('__e2e__/verify-user/', verify_user),
