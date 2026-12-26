@@ -13,7 +13,7 @@ class VersionedJWTAuthentication(JWTAuthentication):
 
         user = super().get_user(validated_token)
         if not token_is_current(validated_token, user):
-            raise exceptions.AuthenticationFailed('Session ended. Sign in again.', code='session_ended')
+            raise exceptions.AuthenticationFailed('Session ended. Log in again.', code='session_ended')
         return user
 
 

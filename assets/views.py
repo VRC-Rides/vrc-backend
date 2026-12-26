@@ -32,7 +32,7 @@ from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwner
 class VehicleViewSet(ModelViewSet):
     """Public search over listed cars; owners manage their own cars.
 
-    Anyone signed in can list a car: if no organization is given, the user's
+    Anyone logged in can list a car: if no organization is given, the user's
     personal organization is used (created on first listing)."""
 
     parser_classes = [JSONParser, FormParser, MultiPartParser]

@@ -26,7 +26,7 @@ def send_contact_message(message_id: int) -> None:
     body = (
         f'From: {msg.name} <{msg.email}>\n'
         f'Topic: {msg.get_topic_display()}\n'
-        f'Signed in: {"yes, user " + str(msg.user_id) if msg.user_id else "no"}\n\n'
+        f'Logged in: {"yes, user " + str(msg.user_id) if msg.user_id else "no"}\n\n'
         f'{msg.message}\n'
     )
     EmailMessage(

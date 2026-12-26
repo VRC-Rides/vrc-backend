@@ -208,7 +208,7 @@ class AuthMeView(APIView):
 
 
 class ThrottledTokenObtainPairView(TokenObtainPairView):
-    """Mobile sign-in (Bearer tokens): same rate limit as the web sign-in."""
+    """Mobile login (Bearer tokens): same rate limit as the web login."""
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth_login"
