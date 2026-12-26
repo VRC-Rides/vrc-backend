@@ -168,6 +168,17 @@ class PhotoVersionsTests(APITestCase):
         self.assertEqual(row.versions, first)
         self.assertIn('0 photos', out.getvalue())
 
+    def test_backfill_second_run_skips_photos_narrower_than_the_largest_copy(self):
+        # A 1200 px photo gets 480 and 960 copies only; a second run must not open it again.
+        car = make_car(self.org, photo=False)
+        row = VehicleImage.objects.create(vehicle=car, image=ContentFile(jpeg(1200, 900), name='mid.jpg'))
+        call_command('make_photo_versions', stdout=io.StringIO())
+        row.refresh_from_db()
+        self.assertEqual(set(row.versions), {'480', '960'})
+        out = io.StringIO()
+        call_command('make_photo_versions', stdout=out)
+        self.assertIn('copies for 0 photos', out.getvalue())
+
     def test_photo_with_no_file_still_serialises(self):
         car = make_car(self.org)
         data = self.client.get(f'/api/vehicles/{car.id}/').data['images'][0]

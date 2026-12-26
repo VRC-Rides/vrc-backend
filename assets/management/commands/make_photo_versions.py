@@ -9,7 +9,7 @@ from django.core.management.base import BaseCommand
 
 from assets.models import VehicleImage
 from marketplace.models import SaleListingImage
-from vrcrides.imaging import WIDTHS, build_versions
+from vrcrides.imaging import build_versions
 
 
 class Command(BaseCommand):
@@ -22,9 +22,10 @@ class Command(BaseCommand):
         done = skipped = 0
         for model in (VehicleImage, SaleListingImage):
             for image in model.objects.all().iterator():
-                # An image is complete when every width smaller than the original has a copy; building
-                # again is cheap when the files exist, so only rows with no record are opened.
-                if image.versions and set(image.versions) >= {str(w) for w in WIDTHS}:
+                # build_versions makes every width smaller than the original in one go, so a row with
+                # any copies recorded is done (a 1200 px photo has 480 and 960 only). Rows with none,
+                # such as photos narrower than 480 px, are checked again; that is cheap.
+                if image.versions:
                     skipped += 1
                     continue
                 if options['dry_run']:
