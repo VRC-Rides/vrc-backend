@@ -76,6 +76,13 @@ class ChoiceTests(APITestCase):
         self.assertTrue(price[0]['label'].startswith('Under $'), price)
         self.assertTrue(price[-1]['label'].endswith(' and up'), price)
 
+    def test_price_bands_do_not_overlap_so_counts_add_up(self):
+        org = make_org(make_user())
+        for rate in ('225', '250', '250'):  # prices right on the band edges
+            make_car(org, daily_rate=rate)
+        price = self.facets()['price']
+        self.assertEqual(sum(c['count'] for c in price), 9, price)
+
     def test_choices_follow_the_other_filters_but_not_their_own(self):
         facets = self.facets(transmission='manual', era='classic')
         self.assertEqual([(e['code'], e['count']) for e in facets['era']], [('classic', 2)])

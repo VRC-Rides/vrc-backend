@@ -66,7 +66,8 @@ def _money(value):
 
 def price_choices(rows, mode):
     """Up to three bands (under, between, and up) split where the listed prices fall, each with
-    the number of cars it shows. Bands follow the filter: price_min and price_max include the edge."""
+    the number of cars it shows. Bands do not overlap: a price on an edge belongs to the band above
+    (the filter includes both ends, so a band stops one cent below the next)."""
     prices = sorted(p for p in (_price(r) for r in rows) if p is not None)
     if not prices:
         return []
@@ -79,7 +80,7 @@ def price_choices(rows, mode):
         return []
 
     def count(low, high):
-        return sum(1 for p in prices if (low is None or p >= low) and (high is None or p <= high))
+        return sum(1 for p in prices if (low is None or p >= low) and (high is None or p < high))
 
     bands = [(None, cuts[0], f'Under {_money(cuts[0])}')]
     if len(cuts) == 2:
@@ -89,8 +90,8 @@ def price_choices(rows, mode):
     for low, high, label in bands:
         n = count(low, high)
         if n:
-            out.append({'label': label, 'price_min': str(low) if low else '', 'price_max': str(high) if high else '',
-                        'count': n})
+            out.append({'label': label, 'price_min': str(low) if low else '',
+                        'price_max': f'{high - 0.01:.2f}' if high else '', 'count': n})
     return out
 
 
