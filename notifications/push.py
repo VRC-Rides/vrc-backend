@@ -60,10 +60,10 @@ def queue_push(user, event: str, context: dict) -> None:
 
     if not PushDevice.objects.filter(user=user).exists() or not wants(user, field):
         return
-    from .emails import SIMPLE
+    from .emails import SIMPLE, _with_lines, prepare
 
     subject, body, _link = SIMPLE.get(event, (event.replace('_', ' ').capitalize(), '', ''))
-    ctx = _Blank({k: ('' if v is None else v) for k, v in context.items()})
+    ctx = _Blank({k: ('' if v is None else v) for k, v in _with_lines(prepare(context)).items()})
     title = subject.format_map(ctx)[:120]
     text = body.format_map(ctx)[:240]
     data = {'type': kind, 'url': route.format_map(ctx)}

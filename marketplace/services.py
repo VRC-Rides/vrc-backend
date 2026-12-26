@@ -118,7 +118,8 @@ def make_offer(listing: SaleListing, buyer, amount, message: str = '') -> Offer:
             expires_at=timezone.now() + timedelta(hours=settings.OFFER_EXPIRY_HOURS),
         )
     _notify(seller_user(listing), 'offer_received', listing_title=listing.title, listing_id=listing.id,
-            amount=str(amount), currency=listing.currency)
+            amount=str(amount), currency=listing.currency, buyer_name=buyer.first_name or 'A buyer',
+            message=(message or '')[:300])
     return offer
 
 
@@ -182,8 +183,13 @@ def decline_offer(offer: Offer, user) -> Offer:
         offer.status = O.DECLINED
         offer.responded_at = timezone.now()
         offer.save(update_fields=['status', 'responded_at'])
-    other = offer.buyer if offer.made_by == Offer.Party.BUYER else seller_user(listing)
-    _notify(other, 'offer_declined', listing_title=listing.title, listing_id=listing.id)
+    # offer.made_by wrote the offer being declined; the one who answered is the other side.
+    if offer.made_by == Offer.Party.BUYER:
+        _notify(offer.buyer, 'offer_declined', listing_title=listing.title, listing_id=listing.id,
+                path='/dashboard/buying', declined_text='The seller declined your offer.')
+    else:
+        _notify(seller_user(listing), 'offer_declined', listing_title=listing.title, listing_id=listing.id,
+                path=f'/dashboard/selling/{listing.id}', declined_text='The buyer declined your counter-offer.')
     return offer
 
 
@@ -206,9 +212,12 @@ def counter_offer(offer: Offer, user, amount, message: str = '') -> Offer:
             currency=listing.currency, message=(message or '')[:2000],
             expires_at=timezone.now() + timedelta(hours=settings.OFFER_EXPIRY_HOURS),
         )
-    other = offer.buyer if party == Offer.Party.SELLER else seller_user(listing)
+    if party == Offer.Party.SELLER:
+        other, path, who = offer.buyer, '/dashboard/buying', 'The seller'
+    else:
+        other, path, who = seller_user(listing), f'/dashboard/selling/{listing.id}', offer.buyer.first_name or 'The buyer'
     _notify(other, 'offer_countered', listing_title=listing.title, listing_id=listing.id, amount=str(amount),
-            currency=listing.currency)
+            currency=listing.currency, path=path, from_party=who, message=(message or '')[:300])
     return counter
 
 
@@ -307,5 +316,6 @@ def expire_offers(now=None) -> int:
         if updated:
             expired += 1
             target = offer.buyer if offer.made_by == Offer.Party.BUYER else seller_user(offer.listing)
-            _notify(target, 'offer_expired', listing_title=offer.listing.title, listing_id=offer.listing_id)
+            path = '/dashboard/buying' if target == offer.buyer else f'/dashboard/selling/{offer.listing_id}'
+            _notify(target, 'offer_expired', listing_title=offer.listing.title, listing_id=offer.listing_id, path=path)
     return expired

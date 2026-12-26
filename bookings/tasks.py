@@ -104,7 +104,7 @@ def send_trip_reminders() -> int:
     from django.conf import settings
 
     from notifications.services import notify
-    from .services import _owner_users
+    from .services import _owner_users, local_pickup_text
 
     now = timezone.now()
     horizon = now + timedelta(hours=getattr(settings, 'TRIP_REMINDER_HOURS', 24))
@@ -116,8 +116,8 @@ def send_trip_reminders() -> int:
             claimed = Booking.objects.filter(pk=booking.pk, reminder_sent_at__isnull=True).update(reminder_sent_at=now)
             if not claimed:
                 continue  # another worker took it
-            ctx = {'booking_id': booking.id, 'vehicle_name': str(booking.vehicle),
-                   'start_date': timezone.localtime(booking.start_at).strftime('%b %d, %H:%M')}
+            ctx = {'booking_id': booking.id, 'vehicle_name': booking.vehicle.name,
+                   'start_date': local_pickup_text(booking)}
             notify(user=booking.user, event='trip_reminder', context=ctx)
             for owner in _owner_users(booking):
                 notify(user=owner, event='owner_trip_reminder', context=ctx)
@@ -133,6 +133,10 @@ def _notify(booking, event):
     try:
         from notifications.services import notify
 
-        notify(user=booking.user, event=event, context={'booking_id': booking.id, 'vehicle_name': booking.vehicle.name})
+        from .services import local_day
+
+        notify(user=booking.user, event=event, context={
+            'booking_id': booking.id, 'vehicle_name': booking.vehicle.name,
+            'start_date': local_day(booking.vehicle, booking.start_at), 'end_date': local_day(booking.vehicle, booking.end_at)})
     except Exception:  # noqa: BLE001
         logger.exception('notify failed for booking %s', booking.id)

@@ -290,8 +290,13 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
             currency=payment.currency)
     org = payment.organization
     if org and org.owner_id:
+        from bookings.services import local_day
+
+        trip = payment.booking
         _notify(org.owner, 'owner_booking_confirmed', booking_id=payment.booking_id,
-                amount=str(payment.host_payout_amount), currency=payment.currency)
+                amount=str(payment.host_payout_amount), currency=payment.currency,
+                vehicle_name=trip.vehicle.name, start_date=local_day(trip.vehicle, trip.start_at),
+                end_date=local_day(trip.vehicle, trip.end_at))
     return payment
 
 
