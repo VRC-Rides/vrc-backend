@@ -87,7 +87,7 @@ MIDDLEWARE = [
     'vrcrides.middleware.StagingMiddleware',
     # Rate limits per real visitor for pages the website's server renders (see the middleware).
     'vrcrides.middleware.VisitorAddressMiddleware',
-    # The Django admin's sign-in page has no limit of its own: 5 tries per address and account per 15 minutes.
+    # The Django admin's log-in page has no limit of its own: 5 tries per address and account per 15 minutes.
     'vrcrides.middleware.AdminLoginLimitMiddleware',
     # WhiteNoise serves the Django admin's static assets in production without
     # a separate web server. Must come right after SecurityMiddleware.

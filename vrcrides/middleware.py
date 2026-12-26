@@ -84,7 +84,7 @@ def _parse_window(rate: str) -> tuple[int, int]:
 
 
 class AdminLoginLimitMiddleware:
-    """Limits sign-in attempts on the Django admin (which has no limit of its own): per address and per
+    """Limits log-in attempts on the Django admin (which has no limit of its own): per address and per
     account, ADMIN_LOGIN_ATTEMPTS (default 5 every 15 minutes). Further attempts get 429 until the window passes."""
 
     def __init__(self, get_response):
@@ -109,7 +109,7 @@ class AdminLoginLimitMiddleware:
                     cache.set(key, 1, window)
                     counts.append(1)
             if max(counts) > limit:
-                response = HttpResponse('Too many sign-in attempts. Try again later.', status=429,
+                response = HttpResponse('Too many log-in attempts. Try again later.', status=429,
                                         content_type='text/plain')
                 response['Retry-After'] = str(window)
                 return response
