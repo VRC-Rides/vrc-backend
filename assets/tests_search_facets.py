@@ -100,6 +100,19 @@ class MakeNameTests(APITestCase):
         self.assertEqual(self.client.get('/api/search/', {'make': 'chevy'}).data['make_label'], 'Chevrolet')
         self.assertEqual(self.client.get('/api/search/', {'make': 'ferrari'}).data['make_label'], 'Ferrari')
         self.assertIsNone(self.client.get('/api/search/').data['make_label'])
+        self.assertEqual(self.client.get('/api/search/', {'make': 'chevy impala'}).data['make_label'],
+                         'Chevrolet Impala')
+
+    def test_typed_q_gets_a_proper_label(self):
+        org = make_org(make_user())
+        make_car(org, make='Chevrolet')
+        get = lambda q: self.client.get('/api/search/', {'q': q}).data['q_label']  # noqa: E731
+        self.assertEqual(get('chevy impala'), 'Chevrolet Impala')
+        self.assertEqual(get('ferrari'), 'Ferrari')
+        self.assertEqual(get('gt500'), 'gt500')
+        self.assertIsNone(self.client.get('/api/search/').data['q_label'])
+        self.assertEqual(self.client.get('/api/search/', {'q': 'chevy impala', 'mode': 'buy'}).data['q_label'],
+                         'Chevrolet Impala')
 
     def test_a_make_typed_in_lower_case_is_stored_properly(self):
         owner = make_user()

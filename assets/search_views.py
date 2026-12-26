@@ -24,7 +24,7 @@ from vrcrides.geocoding import haversine_km
 from .listing import publicly_listed
 from .models import Vehicle
 from .search import apply_distance, locate_near, search_vehicles, vocabulary
-from .search_terms import make_name, proper_make, understand
+from .search_terms import make_name, proper_make, proper_terms, understand
 from .serializers import VehiclePublicSerializer
 
 PLACE_KEYS = ('near', 'radius_km', 'lat', 'lng', 'city')
@@ -143,6 +143,7 @@ class SearchSummaryView(APIView):
         unit = (place or {}).get('unit') or ({'CA': 'km', 'US': 'mi'}.get((p.get('country') or '').upper()))
 
         rows = _results(mode, p) or []
+        terms = understand(p.get('q', ''), vocabulary()) if p.get('q') else []
         makes = Counter(r.make for r in (_results(mode, _params(p, ('make',))) or []) if r.make)
         cities = Counter((r.city, r.state, r.country) for r in (_results(mode, _params(p, PLACE_KEYS)) or []) if r.city)
         data = {
@@ -150,11 +151,14 @@ class SearchSummaryView(APIView):
             'total': len(rows),
             'place': place,
             'unit': unit,
-            'terms': understand(p.get('q', ''), vocabulary()) if p.get('q') else [],
+            'terms': terms,
+            # What was typed in the q field, with makes and models spelled properly ("chevy impala" ->
+            # "Chevrolet Impala"); null when nothing was typed.
+            'q_label': ' '.join(proper_terms(terms)) or None,
             'makes': [{'make': m, 'count': n} for m, n in sorted(makes.items(), key=lambda x: (-x[1], x[0]))],
             'cities': [{'city': c, 'state': s, 'country': k, 'count': n}
                        for (c, s, k), n in sorted(cities.items(), key=lambda x: (-x[1], x[0][0]))],
-            'make_label': proper_make(make_name(p['make'], makes)) if p.get('make') else None,
+            'make_label': self._make_label(p.get('make'), makes),
             # Quick choices for the Era, Year, Price and Transmission filters, each counted with the
             # other filters applied but not its own.
             'facets': {
@@ -167,6 +171,16 @@ class SearchSummaryView(APIView):
         if not rows:
             data['help'] = self._help(mode, p, place, point, request)
         return Response(data)
+
+    @staticmethod
+    def _make_label(text, makes):
+        """The Make or model field as people should see it: "chevy" -> "Chevrolet", "chevy impala" -> "Chevrolet Impala"."""
+        text = ' '.join((text or '').split())
+        if not text:
+            return None
+        if ' ' not in text:
+            return proper_make(make_name(text, makes))
+        return ' '.join(proper_terms(understand(text, vocabulary()))) or text
 
     def _help(self, mode, p, place, point, request):
         out = {'nearest': [], 'other_mode': None, 'drop': []}

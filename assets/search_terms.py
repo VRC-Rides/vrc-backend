@@ -69,6 +69,24 @@ def proper_make(text):
     return text.title() if text == lowered else text
 
 
+def proper_terms(terms):
+    """Typed search terms as people should see them: "chevy impala" -> "Chevrolet Impala", "ferrari" -> "Ferrari".
+    Makes get their proper name; other words typed all lower-case get a capital first letter (letters only,
+    so "gt500" or "e-type" keep what was typed)."""
+    out = []
+    for term in terms:
+        term = ' '.join((term or '').split())
+        if not term:
+            continue
+        shown = term
+        if term.lower() in {m.lower() for m in KNOWN_MAKES} or term.lower() in MAKE_NICKNAMES:
+            shown = proper_make(term)
+        elif term == term.lower() and re.fullmatch(r"[a-z]+(?: [a-z]+)*", term):
+            shown = term.title()
+        out.append(shown)
+    return out
+
+
 def understand(q, vocabulary):
     """Split a free-text search into terms that each must match, with nicknames and typos fixed.
 
