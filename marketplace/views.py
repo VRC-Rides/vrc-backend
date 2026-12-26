@@ -3,6 +3,7 @@ import os
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Max, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status
 from rest_framework.decorators import action
@@ -240,6 +241,11 @@ class SaleListingViewSet(ModelViewSet):
     @action(detail=True, methods=['get', 'post'])
     def offers(self, request, pk=None):
         listing = get_object_or_404(self._base(), pk=pk)
+        # Drafts and closed listings are not found for others, except buyers who already made an offer.
+        if not (services.is_seller(request.user, listing) or is_admin(request.user)
+                or public_listings(SaleListing.objects.filter(pk=listing.pk)).exists()
+                or listing.offers.filter(buyer=request.user).exists()):
+            raise Http404
         if request.method == 'POST':
             require_verified_email(request.user)
             serializer = OfferCreateSerializer(data=request.data)
