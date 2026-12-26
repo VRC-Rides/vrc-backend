@@ -4,7 +4,7 @@
     DB_NAME=vrcrides_loadtest python manage.py seed_demo_data        # demo owners and photos first (or copy a dev database)
     DB_NAME=vrcrides_loadtest python manage.py seed_load_test --cars 1000
 
-Refuses unless the database name contains "loadtest". Photos are not copied: each made-up car points at
+Refuses unless the database name contains "loadtest" (or "e2e", for the browser tests). Photos are not copied: each made-up car points at
 the demo cars' stored photos, so the run adds rows, not files.
 """
 import random
@@ -47,8 +47,8 @@ class Command(BaseCommand):
 
     def handle(self, *args, **opts):
         name = connection.settings_dict['NAME']
-        if 'loadtest' not in name or getattr(settings, 'ENVIRONMENT', 'production') == 'production':
-            raise CommandError(f'Refusing: database {name!r} is not a load-test database.')
+        if not any(word in name for word in ('loadtest', 'e2e')) or getattr(settings, 'ENVIRONMENT', 'production') == 'production':
+            raise CommandError(f'Refusing: database {name!r} is not a load-test or e2e database.')
         demo_orgs = list({v.organization for v in Vehicle.objects.filter(registration_number__startswith='DEMO-')
                           .select_related('organization')})
         photo_sets = [list(v.images.order_by('position').values_list('image', flat=True))
