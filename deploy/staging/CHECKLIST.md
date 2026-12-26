@@ -52,9 +52,21 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 Before every update, take a backup (`docker compose -f docker-compose.staging.yml exec backup sh /usr/local/bin/backup.sh`)
 and note the commits running now (`git -C ../.. rev-parse --short HEAD`, same for vrc-web).
 - Update: `git pull` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
-- Roll back: `git checkout <previous commit>` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
-  If the update added migrations that the old code cannot run with, also restore the backup taken before the
-  update (below). Then check the site as in "Check it is private and safe".
+  Migrations run by themselves (the `migrate` service). Then run any one-off command the update needs:
+  - the update that adds photo sizes (migrations `assets.0009` and `marketplace.0003`) needs
+    `docker compose -f docker-compose.staging.yml exec api python manage.py make_photo_versions` once;
+    until then pages show the full-size photos. Running it again is harmless.
+- Roll back:
+  1. See which migrations the update added:
+     `git -C ../.. diff --name-only <previous commit> HEAD -- '*/migrations/*'`.
+  2. If there are any, undo them **while the new code is still running**, one app at a time, naming the last
+     migration the old code has, for example
+     `docker compose -f docker-compose.staging.yml exec api python manage.py migrate assets 0008`.
+     (The old code cannot do this: it does not know the new migrations.)
+  3. `git checkout <previous commit>` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
+  4. If step 2 fails (a migration that cannot be undone), restore the backup taken before the update (below)
+     instead; anything saved since the update is lost.
+  Then check the site as in "Check it is private and safe".
 
 ## Restoring the live database (after data loss)
 1. `docker compose -f docker-compose.staging.yml stop api worker beat web`
