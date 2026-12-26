@@ -131,6 +131,7 @@ class TodoTests(APITestCase):
                                      expires_at=days_from_now(2))
         row = item(self.get(self.owner), 'offer_to_answer')
         self.assertEqual(row['web_path'], f'/dashboard/selling/{listing.pk}')
+        self.assertEqual(row['app_path'], '/sell')  # the app answers offers on its Sell tab
         self.assertNotIn('offer_to_answer', kinds(self.get(buyer)))
         Offer.objects.filter(pk=offer.pk).update(made_by='seller')
         self.assertIn('counter_to_answer', kinds(self.get(buyer)))

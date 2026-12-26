@@ -82,7 +82,7 @@ def build_todo(user) -> list[dict]:
                                      expires_at__gt=now).select_related('listing').order_by('expires_at', 'id'))
     add(_item('offer_to_answer', rows, one='1 offer to answer', many='{count} offers to answer',
               single_path=lambda o: f'/dashboard/selling/{o.listing_id}', list_path='/dashboard/selling',
-              app_single=lambda o: f'/sell/{o.listing_id}', app_list='/sell', due=[r.expires_at for r in rows]))
+              app_single=lambda o: '/sell', app_list='/sell', due=[r.expires_at for r in rows]))
 
     # 3. Buyer: counters waiting on me.
     rows = list(Offer.objects.filter(buyer=user, made_by='seller', status='pending', expires_at__gt=now)
