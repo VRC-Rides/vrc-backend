@@ -54,6 +54,20 @@ def make_name(text, makes):
     return closest(text, set(makes) | set(KNOWN_MAKES), cutoff=0.75) or text
 
 
+def proper_make(text):
+    """A make as people should see it: "ferrari" -> "Ferrari", "chevy" -> "Chevrolet", "alfa romeo" ->
+    "Alfa Romeo". Makes we do not know keep their spelling, with a capital first letter if typed all lower-case."""
+    text = ' '.join((text or '').split())
+    if not text:
+        return text
+    lowered = text.lower()
+    known = {m.lower(): m for m in KNOWN_MAKES}
+    found = known.get(lowered) or (MAKE_NICKNAMES.get(lowered) if MAKE_NICKNAMES.get(lowered) in KNOWN_MAKES else None)
+    if found:
+        return found
+    return text.title() if text == lowered else text
+
+
 def understand(q, vocabulary):
     """Split a free-text search into terms that each must match, with nicknames and typos fixed.
 

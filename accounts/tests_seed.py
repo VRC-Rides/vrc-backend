@@ -74,6 +74,14 @@ class SeedCatalogueTests(TestCase):
             self.assertTrue(car.daily_rate and car.daily_rate >= 100, car)
         self.assertGreaterEqual(SaleListing.objects.filter(status=SaleListing.Status.ACTIVE).count(), 3)
 
+    def test_each_car_has_its_own_mileage_and_the_same_one_for_rent_and_sale(self):
+        rentals = Vehicle.objects.filter(registration_number__startswith='DEMO')
+        miles = [car.mileage for car in rentals]
+        self.assertTrue(all(m and m > 1000 for m in miles), miles)
+        self.assertGreaterEqual(len(set(miles)), len(miles) - 1, miles)
+        for listing in SaleListing.objects.exclude(vehicle=None):
+            self.assertEqual(listing.mileage, listing.vehicle.mileage, listing)
+
     def test_cars_for_sale_give_mileage_and_transmission(self):
         for listing in SaleListing.objects.filter(status=SaleListing.Status.ACTIVE):
             self.assertTrue(listing.mileage and listing.mileage > 1000, listing)

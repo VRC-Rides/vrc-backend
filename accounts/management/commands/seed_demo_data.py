@@ -173,7 +173,7 @@ class Command(BaseCommand):
             'cancellation_policy': policy,
             'instant_book': bool(e.get('instant_book')), 'description': e['description'],
             'drive_mode': Vehicle.DriveMode.SELF_DRIVE, 'capacity': e.get('seats') or 2, 'min_days': 1,
-            'security_deposit': Decimal(str(e.get('deposit', 500))), 'mileage': e.get('mileage', 61000),
+            'security_deposit': Decimal(str(e.get('deposit', 500))), 'mileage': e['mileage'],
             'is_active': True,
         }
         if e.get('transmission') in Vehicle.Transmission.values:
@@ -197,7 +197,8 @@ class Command(BaseCommand):
         title = sale.get('title') or f"{e['year']} {e['make']} {e['model']}{trim}"
         description = sale.get('description') or e['description']
         transmission = Vehicle.Transmission(e['transmission']).label if e.get('transmission') in ('manual', 'automatic') else ''
-        details = {'mileage': sale.get('mileage') or e.get('mileage'), 'transmission': transmission,
+        # One mileage per car, the same whether it is rented or sold.
+        details = {'mileage': e['mileage'], 'transmission': transmission,
                    'distance_unit': 'km' if e['country'] == 'CA' else 'mi'}
         # A car whose demo details changed (e.g. a corrected year or model) keeps its one open listing.
         open_states = [SaleListing.Status.DRAFT, SaleListing.Status.ACTIVE, SaleListing.Status.UNDER_OFFER]

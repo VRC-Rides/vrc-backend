@@ -1,6 +1,7 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
+from assets.search_terms import proper_make
 from vrcrides.geo import currency_for_country, default_timezone_for, era_for_year
 
 
@@ -113,6 +114,7 @@ class Vehicle(models.Model):
         return self.name
 
     def save(self, *args, **kwargs):
+        self.make = proper_make(self.make)
         self.era = era_for_year(self.year) or self.era or ''
         if self.era:
             self.category = self.era

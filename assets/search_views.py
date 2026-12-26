@@ -17,12 +17,13 @@ from marketplace.search import (
     search_listings,
 )
 from marketplace.serializers import SaleListingSerializer
+from vrcrides.geo import ERAS, era_for_year
 from vrcrides.geocoding import geocode, haversine_km
 
 from .listing import publicly_listed
 from .models import Vehicle
 from .search import apply_distance, resolve_near, search_vehicles, vocabulary
-from .search_terms import understand
+from .search_terms import make_name, proper_make, understand
 from .serializers import VehiclePublicSerializer
 
 PLACE_KEYS = ('near', 'radius_km', 'lat', 'lng', 'city')
@@ -42,6 +43,69 @@ DROPPABLE = {
 SHARED_KEYS = ('q', 'make', 'near', 'country', 'radius_km', 'year_min', 'year_max', 'era', 'transmission')
 
 NEAREST_LIMIT = 6
+
+# Steps that price choices are rounded to: per day for rentals, asking price for sales.
+PRICE_STEPS = {'rent': (25, 50, 100), 'buy': (1000, 5000, 10000)}
+
+
+def _price(row):
+    value = getattr(row, 'asking_price', None) if hasattr(row, 'asking_price') else getattr(row, 'daily_rate', None)
+    return float(value) if value is not None else None
+
+
+def _round_price(value, mode):
+    small, mid, big = PRICE_STEPS[mode]
+    step = small if value < small * 10 else (mid if value < mid * 10 else big)
+    return max(step, int(round(value / step)) * step)
+
+
+def _money(value):
+    return f'${value:,.0f}'
+
+
+def price_choices(rows, mode):
+    """Up to three bands (under, between, and up) split where the listed prices fall, each with
+    the number of cars it shows. Bands follow the filter: price_min and price_max include the edge."""
+    prices = sorted(p for p in (_price(r) for r in rows) if p is not None)
+    if not prices:
+        return []
+    cuts = []
+    for share in (1 / 3, 2 / 3):
+        cut = _round_price(prices[min(len(prices) - 1, int(len(prices) * share))], mode)
+        if prices[0] < cut <= prices[-1] and cut not in cuts:
+            cuts.append(cut)
+    if not cuts:
+        return []
+
+    def count(low, high):
+        return sum(1 for p in prices if (low is None or p >= low) and (high is None or p <= high))
+
+    bands = [(None, cuts[0], f'Under {_money(cuts[0])}')]
+    if len(cuts) == 2:
+        bands.append((cuts[0], cuts[1], f'{_money(cuts[0])} to {_money(cuts[1])}'))
+    bands.append((cuts[-1], None, f'{_money(cuts[-1])} and up'))
+    out = []
+    for low, high, label in bands:
+        n = count(low, high)
+        if n:
+            out.append({'label': label, 'price_min': str(low) if low else '', 'price_max': str(high) if high else '',
+                        'count': n})
+    return out
+
+
+def year_choices(rows):
+    decades = Counter(r.year // 10 * 10 for r in rows if r.year)
+    return [{'label': f'{d}s', 'year_min': d, 'year_max': d + 9, 'count': n} for d, n in sorted(decades.items())]
+
+
+def era_choices(rows):
+    counts = Counter(era_for_year(r.year) for r in rows if r.year)
+    return [{**era, 'count': counts[era['code']]} for era in ERAS if counts[era['code']]]
+
+
+def transmission_choices(rows):
+    counts = Counter((r.transmission or '').strip().lower() for r in rows)
+    return [{'value': v, 'label': v.title(), 'count': counts[v]} for v in ('automatic', 'manual') if counts[v]]
 
 
 def _params(query, drop=()):
@@ -86,6 +150,15 @@ class SearchSummaryView(APIView):
             'makes': [{'make': m, 'count': n} for m, n in sorted(makes.items(), key=lambda x: (-x[1], x[0]))],
             'cities': [{'city': c, 'state': s, 'country': k, 'count': n}
                        for (c, s, k), n in sorted(cities.items(), key=lambda x: (-x[1], x[0][0]))],
+            'make_label': proper_make(make_name(p['make'], makes)) if p.get('make') else None,
+            # Quick choices for the Era, Year, Price and Transmission filters, each counted with the
+            # other filters applied but not its own.
+            'facets': {
+                'era': era_choices(_results(mode, _params(p, ('era',))) or []),
+                'year': year_choices(_results(mode, _params(p, ('year_min', 'year_max'))) or []),
+                'price': price_choices(_results(mode, _params(p, ('price_min', 'price_max'))) or [], mode),
+                'transmission': transmission_choices(_results(mode, _params(p, ('transmission',))) or []),
+            },
         }
         if not rows:
             data['help'] = self._help(mode, p, place, request)

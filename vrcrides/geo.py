@@ -17,18 +17,25 @@ def currency_for_country(country: str | None) -> str:
     return CURRENCY_BY_COUNTRY.get((country or 'US').upper(), 'USD')
 
 
+# The one definition of the eras, used by search, the About page and both apps (via /api/meta/regions/
+# and the search choices). Years are inclusive; None means open-ended.
+ERAS = [
+    {'code': 'vintage', 'label': 'Vintage', 'years': 'Before 1946', 'year_min': None, 'year_max': 1945},
+    {'code': 'classic', 'label': 'Classic', 'years': '1946 to 1979', 'year_min': 1946, 'year_max': 1979},
+    {'code': 'retro', 'label': 'Retro', 'years': '1980 to 2000', 'year_min': 1980, 'year_max': 2000},
+    {'code': 'modern', 'label': 'Modern', 'years': '2001 and newer', 'year_min': 2001, 'year_max': None},
+]
+
+
 def era_for_year(year: int | None) -> str | None:
-    """Before 1946 = vintage, 1946-1979 = classic, 1980-2000 = retro, later = modern."""
+    """The era code for a model year (see ERAS)."""
     if not year:
         return None
     year = int(year)
-    if year < 1946:
-        return 'vintage'
-    if year <= 1979:
-        return 'classic'
-    if year <= 2000:
-        return 'retro'
-    return 'modern'
+    for era in ERAS:
+        if (era['year_min'] is None or year >= era['year_min']) and (era['year_max'] is None or year <= era['year_max']):
+            return era['code']
+    return None
 
 
 # code -> (name, default IANA time zone)
