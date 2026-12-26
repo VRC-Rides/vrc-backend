@@ -45,7 +45,7 @@ def listing_point(listing):
     car = listing.vehicle
     if car is not None and car.approx_latitude is not None:
         return float(car.approx_latitude), float(car.approx_longitude)
-    found = _table(listing.country, listing.city)
+    found = _table(listing.country, listing.city, listing.state)
     return (float(found[0]), float(found[1])) if found else None
 
 
@@ -66,16 +66,17 @@ def apply_listing_distance(queryset, p):
     from django.db.models import Case, FloatField, Value, When
     from rest_framework.exceptions import ValidationError
 
-    from assets.search import DEFAULT_RADIUS_KM, MAX_RADIUS_KM, resolve_near
-    from vrcrides.geocoding import geocode
+    from assets.search import DEFAULT_RADIUS_KM, MAX_RADIUS_KM, locate_near, place_filter
 
     near = ' '.join((p.get('near') or '').split())
     if not near:
         return queryset
-    place = resolve_near(near, p.get('country'))
-    found = geocode(country=place[1], city=place[0]) if place else None
-    if not found:
+    place = locate_near(near, p.get('country'))
+    if not place:
         raise ValidationError({'near': ['We could not find that place. Try a nearby city.']})
+    if place['kind'] == 'state':
+        return place_filter(queryset, place).order_by('-published_at', '-id')
+    found = place['point']
     radius = _decimal(p.get('radius_km'))
     radius = min(float(radius) if radius is not None and radius > 0 else DEFAULT_RADIUS_KM, MAX_RADIUS_KM)
     near_ids = {pk: km for pk, km in listing_distances(queryset, *map(float, found)).items() if km <= radius}

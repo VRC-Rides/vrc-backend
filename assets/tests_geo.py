@@ -135,7 +135,7 @@ class DistanceSearchTests(APITestCase):
         self.assertEqual(ids, [])  # Seattle: Boise (650 km) and Salt Lake City are beyond the 500 km cap
 
     def test_unknown_place_and_bad_numbers(self):
-        self.assertEqual(self.client.get('/api/vehicles/', {'near': 'Atlantis'}).status_code, 400)
+        self.assertEqual(self.client.get('/api/vehicles/', {'near': 'Zxqvland'}).status_code, 400)
         self.assertEqual(self.client.get('/api/vehicles/', {'lat': '999', 'lng': '0'}).status_code, 400)
 
     def test_list_without_location_still_returns_cars_without_coordinates(self):

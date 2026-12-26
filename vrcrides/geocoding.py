@@ -5,8 +5,9 @@ street address, and results are rounded to 2 decimals (about 1 km) before they a
 stored or shown. The exact address stays private until a booking is confirmed.
 
 Provider: GEOCODING_PROVIDER=mapbox with GEOCODING_API_KEY. With no key (or when the
-provider fails) a built-in table of US and Canadian city centres is used; places not in
-it get no coordinates and simply do not appear in distance searches or on the map.
+provider fails) a built-in table of city centres and an offline list of US and Canadian towns,
+ZIP and postal areas (GeoNames, see places.py) are used; places in neither get no coordinates
+and simply do not appear in distance searches or on the map.
 """
 
 import json
@@ -74,9 +75,26 @@ def provider() -> str:
     return 'none'
 
 
-def _table(country: str, city: str):
-    centre = CITY_CENTRES.get(((country or 'US').upper(), ' '.join((city or '').lower().split())))
-    return approximate(*centre) if centre else None
+def _table(country: str, city: str, state: str = '', postal_code: str = ''):
+    """Offline lookup: a town named with its state, then the city table, then the postal code, then
+    the biggest town of that name."""
+    from . import places
+
+    country = (country or 'US').upper()
+    name = ' '.join((city or '').split())
+    code = places.state_code(state, country) if state else ''
+    towns = places.towns_named(name, code or None, country) if name else []
+    if towns and code:
+        return approximate(towns[0].lat, towns[0].lng)
+    centre = CITY_CENTRES.get((country, name.lower()))
+    if centre:
+        return approximate(*centre)
+    postal = places.postal_for(postal_code)
+    if postal and postal.country == country:
+        return approximate(postal.lat, postal.lng)
+    if towns:
+        return approximate(towns[0].lat, towns[0].lng)
+    return None
 
 
 def _mapbox(country: str, state: str, city: str, postal_code: str):
@@ -103,8 +121,8 @@ def geocode(*, country: str, state: str = '', city: str = '', postal_code: str =
             if found:
                 return found
         except Exception:  # noqa: BLE001 - provider down or quota: fall back to the table
-            logger.warning('Geocoding provider failed; using the built-in city table')
-    return _table(country, city)
+            logger.warning('Geocoding provider failed; using the offline place list')
+    return _table(country, city, state, postal_code)
 
 
 def valid_coordinates(lat, lng) -> bool:

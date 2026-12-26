@@ -126,6 +126,32 @@ def listed_cities():
     return [(c, k) for c, k in rows if c]
 
 
+def listed_places():
+    """{(city, state, country)} of every place that has public cars of either kind."""
+    from marketplace.models import SaleListing
+
+    from .listing import publicly_listed
+    from .models import Vehicle
+
+    rows = set(publicly_listed(Vehicle.objects.all()).values_list('city', 'state', 'country'))
+    rows |= set(SaleListing.objects.filter(status__in=['active', 'under_offer']).values_list('city', 'state', 'country'))
+    return [(c, s, k) for c, s, k in rows if c]
+
+
+def locate_near(near, country=None):
+    """The place a typed `near` means (see search_terms.resolve_where), or None when unknown."""
+    from .search_terms import resolve_where
+
+    return resolve_where(near, listed_places(), country)
+
+
+def place_filter(queryset, place):
+    """Cars in a state or province, for a place of kind "state"."""
+    state_names = [place['state'], place.get('state_name') or place['state']]
+    query = Q(state__iexact=state_names[0]) | Q(state__iexact=state_names[1])
+    return queryset.filter(query, country__iexact=place['country'])
+
+
 def resolve_near(near, country=None):
     """(city, country) for a typed place, the country taken from the place when not given."""
     from .search_terms import resolve_place
@@ -160,11 +186,12 @@ def apply_distance(queryset, p):
     if not near and lat in (None, '') and lng in (None, ''):
         return queryset
     if near:
-        place = resolve_near(near, p.get('country'))
-        found = geocode(country=place[1], city=place[0]) if place else None
-        if not found:
+        place = locate_near(near, p.get('country'))
+        if not place:
             raise ValidationError({'near': ['We could not find that place. Try a nearby city.']})
-        lat, lng = found
+        if place['kind'] == 'state':
+            return place_filter(queryset, place).order_by('-id')
+        lat, lng = place['point']
     elif not valid_coordinates(lat, lng):
         raise ValidationError({'lat': ['Give a valid latitude and longitude.']})
     lat, lng = float(lat), float(lng)
