@@ -141,9 +141,15 @@ def similar_towns(name, cutoff=0.85):
     return data().by_name[found[0]] if found else []
 
 
+def _is_district(town) -> bool:
+    """A city district listed as a town ("Mercier-Hochelaga-Maisonneuve"): shown after ordinary towns."""
+    name = town.norm
+    return town.name.count('-') >= 2 and not name.startswith('st ')
+
+
 def suggest(prefix, limit=8):
     """Towns, ZIP/postal codes and states starting with `prefix`: a list of (kind, label, near, country).
-    Towns are ordered by population."""
+    Towns are ordered by population, with city districts after ordinary towns."""
     p = data()
     key = normalize(prefix)
     if len(key) < 2:
@@ -171,6 +177,6 @@ def suggest(prefix, limit=8):
     towns = []
     for name in p.sorted_names[i:j]:
         towns.extend(p.by_name[name])
-    towns.sort(key=lambda t: -t.population)
+    towns.sort(key=lambda t: (_is_district(t), -t.population))
     out.extend(('town', t.label, t.label, t.country) for t in towns[:limit])
     return out

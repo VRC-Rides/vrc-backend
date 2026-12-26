@@ -158,6 +158,14 @@ class SuggestionTests(APITestCase):
         self.assertTrue(all(i['count'] == 0 for i in items[1:]))
         self.assertLessEqual(len(items), 8)
 
+    def test_towns_without_cars_put_ordinary_towns_before_city_districts(self):
+        labels = [i['label'] for i in self.suggest('merc')]
+        self.assertNotEqual(labels[0], 'Mercier-Hochelaga-Maisonneuve, QC')
+        Vehicle.objects.all().delete()
+        items = self.suggest('mer')
+        self.assertEqual(items[0]['label'], 'Meridian, ID')
+        self.assertEqual(items[0]['kind'], 'town')
+
     def test_zip_and_state_and_mode(self):
         self.assertEqual(self.suggest('8364')[0]['kind'], 'postal')
         items = self.suggest('idah')
