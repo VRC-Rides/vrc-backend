@@ -191,7 +191,7 @@ def build_todo(user) -> list[dict]:
 
     # 13. Drafts with something missing.
     pieces = []  # (kind, id, name, issues)
-    for car in Vehicle.objects.filter(organization_id__in=org_ids, is_active=False).order_by('id'):
+    for car in Vehicle.objects.filter(organization_id__in=org_ids).order_by('id'):
         from assets.listing import listing_checklist
 
         missing = [i['todo'] for i in listing_checklist(car) if not i['done'] and i['code'] in ('daily_rate', 'photo')]
