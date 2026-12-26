@@ -38,7 +38,7 @@ class VehicleViewSet(ModelViewSet):
     parser_classes = [JSONParser, FormParser, MultiPartParser]
 
     def get_permissions(self):
-        if self.action in {'list', 'retrieve', 'available_slots', 'calendar'}:
+        if self.action in {'list', 'retrieve', 'available_slots', 'calendar', 'similar'}:
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -205,6 +205,23 @@ class VehicleViewSet(ModelViewSet):
             for b in blocks
         ]
         return Response(sorted(ranges, key=lambda r: r['start_date']))
+
+    @action(detail=True, methods=['get'])
+    def similar(self, request, pk=None):
+        """Public: up to 4 other listed cars, nearest first (within 160 km), then the same era, then the rest."""
+        from vrcrides.geocoding import order_similar
+
+        car = get_object_or_404(publicly_listed(self._base()), pk=pk)
+        source = (float(car.approx_latitude), float(car.approx_longitude)) if car.approx_latitude is not None else None
+        others = list(publicly_listed(self._base()).exclude(pk=car.pk))
+        picked = order_similar(source, car.era, [
+            (o, (float(o.approx_latitude), float(o.approx_longitude)) if o.approx_latitude is not None else None, o.era)
+            for o in others])
+        rows = []
+        for o, km in picked:
+            o.distance_km = km
+            rows.append(o)
+        return Response(VehiclePublicSerializer(rows, many=True, context={'request': request}).data)
 
     @action(detail=True, methods=['get'], url_path='available_slots')
     def available_slots(self, request, pk=None):

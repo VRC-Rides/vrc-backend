@@ -42,7 +42,7 @@ class SaleListingViewSet(ModelViewSet):
     parser_classes = [JSONParser, MultiPartParser, FormParser]
 
     def get_permissions(self):
-        if self.action in ('list', 'retrieve'):
+        if self.action in ('list', 'retrieve', 'similar'):
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -103,6 +103,23 @@ class SaleListingViewSet(ModelViewSet):
             raise ValidationError('Only a draft with no offers can be deleted; withdraw it instead.')
         listing.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['get'])
+    def similar(self, request, pk=None):
+        """Public: up to 4 other for-sale cars, nearest first (within 160 km), then the same era, then the rest."""
+        from vrcrides.geocoding import order_similar
+
+        from .search import listing_point
+
+        listing = get_object_or_404(self._base().filter(status__in=['active', 'under_offer', 'sold']), pk=pk)
+        others = list(public_listings(self._base()).exclude(pk=listing.pk))
+        picked = order_similar(listing_point(listing), listing.era,
+                               [(o, listing_point(o), o.era) for o in others])
+        rows = []
+        for o, km in picked:
+            o.distance_km = km
+            rows.append(o)
+        return Response(SaleListingSerializer(rows, many=True, context={'request': request}).data)
 
     @action(detail=False, methods=['get'])
     def mine(self, request):
