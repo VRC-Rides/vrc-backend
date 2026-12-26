@@ -2,6 +2,8 @@
 
 from assets.search import _decimal, _int, make_filter, text_filter
 
+from vrcrides.demo import hide_demo
+
 from .models import SaleListing
 
 SORTS = {'price': 'asking_price', '-price': '-asking_price', 'year': 'year', '-year': '-year',
@@ -10,7 +12,7 @@ SORTS = {'price': 'asking_price', '-price': '-asking_price', 'year': 'year', '-y
 
 def public_listings(queryset=None):
     queryset = queryset if queryset is not None else SaleListing.objects.all()
-    return queryset.filter(status__in=[SaleListing.Status.ACTIVE, SaleListing.Status.UNDER_OFFER])
+    return hide_demo(queryset).filter(status__in=[SaleListing.Status.ACTIVE, SaleListing.Status.UNDER_OFFER])
 
 
 def search_listings(queryset, p):
