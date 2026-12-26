@@ -84,6 +84,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'vrcrides.middleware.StagingMiddleware',
+    # Rate limits per real visitor for pages the website's server renders (see the middleware).
+    'vrcrides.middleware.VisitorAddressMiddleware',
     # WhiteNoise serves the Django admin's static assets in production without
     # a separate web server. Must come right after SecurityMiddleware.
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -174,6 +176,10 @@ MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'accounts.User'
 
+# Shared only by the website's server and the API: lets the web server pass each visitor's address
+# so rate limits count visitors, not the web server. Long random value (32+ characters); unset = off.
+VISITOR_FORWARD_SECRET = os.getenv('VISITOR_FORWARD_SECRET', '')
+
 REST_FRAMEWORK = {
     # Rate-limit replies in plain words (vrcrides/exceptions.py).
     'EXCEPTION_HANDLER': 'vrcrides.exceptions.exception_handler',
@@ -189,11 +195,13 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_THROTTLE_CLASSES': (
-        'rest_framework.throttling.AnonRateThrottle',
+        'vrcrides.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
         'anon': os.getenv('THROTTLE_ANON', '60/min'),
+        # Per visitor, for pages the website's server renders (a page makes a couple of API calls).
+        'anon_web': os.getenv('THROTTLE_ANON_WEB', '300/min'),
         'user': os.getenv('THROTTLE_USER', '600/min'),
         'auth_login': os.getenv('THROTTLE_AUTH_LOGIN', '10/min'),
         'auth_register': os.getenv('THROTTLE_AUTH_REGISTER', '5/min'),

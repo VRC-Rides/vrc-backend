@@ -6,6 +6,9 @@
 		{$STAGING_BASIC_USER} {$STAGING_BASIC_HASH}
 	}
 	header X-Robots-Tag "noindex, nofollow"
+	# No trusted_proxies here: Caddy replaces any X-Forwarded-For a visitor sends with the address it
+	# sees, so the web server (TRUSTED_PROXY_HOPS=1) passes the real visitor address to the API.
+	# If a load balancer or CDN is added in front, list it in trusted_proxies and set the hops to 2.
 	reverse_proxy web:3000
 }
 
