@@ -198,6 +198,18 @@ class SaleListingViewSet(ModelViewSet):
         image.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
+    @action(detail=True, methods=['post'], url_path='images/reorder')
+    def reorder_images(self, request, pk=None):
+        from assets.views import _clean_order
+
+        listing = self._owned(pk)
+        ids = _clean_order(request.data.get('order') if hasattr(request.data, 'get') else None,
+                           listing.images.values_list('id', flat=True))
+        for position, image_id in enumerate(ids, start=1):
+            SaleListingImage.objects.filter(listing=listing, pk=image_id).update(position=position)
+        return Response(SaleListingImageSerializer(listing.images.order_by('position', 'id'), many=True,
+                                                   context={'request': request}).data)
+
     @action(detail=True, methods=['get', 'post'], parser_classes=[MultiPartParser, FormParser, JSONParser])
     def documents(self, request, pk=None):
         """Private paperwork: the seller uploads; a buyer sees it only once their offer is accepted."""
