@@ -37,7 +37,7 @@ CITY_CENTRES = {
     ('US', 'minneapolis'): (44.978, -93.265), ('US', 'nashville'): (36.163, -86.781),
     ('US', 'new orleans'): (29.951, -90.072), ('US', 'new york'): (40.713, -74.006),
     ('US', 'orlando'): (28.538, -81.379), ('US', 'philadelphia'): (39.953, -75.165),
-    ('US', 'phoenix'): (33.448, -112.074), ('US', 'pittsburgh'): (40.441, -79.996),
+    ('US', 'palm springs'): (33.830, -116.545), ('US', 'phoenix'): (33.448, -112.074), ('US', 'pittsburgh'): (40.441, -79.996),
     ('US', 'portland'): (45.515, -122.679), ('US', 'raleigh'): (35.780, -78.639),
     ('US', 'sacramento'): (38.582, -121.494), ('US', 'salt lake city'): (40.761, -111.891),
     ('US', 'san antonio'): (29.424, -98.494), ('US', 'san diego'): (32.716, -117.161),

@@ -26,20 +26,65 @@ def _int(value):
         return None
 
 
+def vocabulary():
+    """Makes, models and cities people may type, from every public car of both kinds."""
+    from marketplace.models import SaleListing
+
+    from .listing import publicly_listed
+    from .models import Vehicle
+    from .search_terms import KNOWN_MAKES, city_names
+
+    words = set(KNOWN_MAKES) | city_names()
+    for model in (publicly_listed(Vehicle.objects.all()),
+                  SaleListing.objects.filter(status__in=['active', 'under_offer'])):
+        for row in model.values_list('make', 'model', 'city').distinct():
+            words.update(w for w in row if w)
+    return words
+
+
+def all_makes():
+    from marketplace.models import SaleListing
+
+    from .listing import publicly_listed
+    from .models import Vehicle
+
+    makes = set(publicly_listed(Vehicle.objects.all()).values_list('make', flat=True))
+    makes |= set(SaleListing.objects.filter(status__in=['active', 'under_offer']).values_list('make', flat=True))
+    return {m for m in makes if m}
+
+
+def text_filter(queryset, q, fields):
+    """Every typed term (nicknames and typos fixed) must match one of the fields."""
+    from .search_terms import understand
+
+    for term in understand(q, vocabulary()):
+        match = Q()
+        for field in fields:
+            match |= Q(**{f'{field}__icontains': term})
+        queryset = queryset.filter(match)
+    return queryset
+
+
+def make_filter(queryset, value):
+    from .search_terms import make_name
+
+    value = ' '.join((value or '').split())
+    return queryset.filter(make__iexact=make_name(value, all_makes())) if value else queryset
+
+
 def search_vehicles(queryset, p):
     """Public rental search filters (also used by saved-search alerts). `p` is a dict-like of strings."""
     city = ' '.join(p.get('city', '').split())
     if city:
         queryset = queryset.filter(city__iexact=city)
-    for key in ('country', 'state', 'era', 'transmission', 'drive_mode', 'make'):
+    for key in ('country', 'state', 'era', 'transmission', 'drive_mode'):
         value = p.get(key, '').strip()
         if value:
             queryset = queryset.filter(**{f'{key}__iexact': value})
+    queryset = make_filter(queryset, p.get('make'))
     q = p.get('q', '').strip()
     if q:
-        queryset = queryset.filter(
-            Q(make__icontains=q) | Q(model__icontains=q) | Q(name__icontains=q) | Q(city__icontains=q)
-        )
+        queryset = text_filter(queryset, q, ('make', 'model', 'name', 'city'))
     if _int(p.get('year_min')):
         queryset = queryset.filter(year__gte=_int(p.get('year_min')))
     if _int(p.get('year_max')):
@@ -68,6 +113,25 @@ def search_vehicles(queryset, p):
 
 
 MAX_RADIUS_KM = 500
+
+
+def listed_cities():
+    from marketplace.models import SaleListing
+
+    from .listing import publicly_listed
+    from .models import Vehicle
+
+    rows = set(publicly_listed(Vehicle.objects.all()).values_list('city', 'country'))
+    rows |= set(SaleListing.objects.filter(status__in=['active', 'under_offer']).values_list('city', 'country'))
+    return [(c, k) for c, k in rows if c]
+
+
+def resolve_near(near, country=None):
+    """(city, country) for a typed place, the country taken from the place when not given."""
+    from .search_terms import resolve_place
+
+    text = near if not country else f'{near.split(",")[0]}, {"Canada" if country.upper() == "CA" else "US"}'
+    return resolve_place(text, listed_cities())
 DEFAULT_RADIUS_KM = 50
 
 
@@ -88,7 +152,8 @@ def apply_distance(queryset, p):
     if not near and lat in (None, '') and lng in (None, ''):
         return queryset
     if near:
-        found = geocode(country=(p.get('country') or 'US').upper(), city=near)
+        place = resolve_near(near, p.get('country'))
+        found = geocode(country=place[1], city=place[0]) if place else None
         if not found:
             raise ValidationError({'near': ['We could not find that place. Try a nearby city.']})
         lat, lng = found

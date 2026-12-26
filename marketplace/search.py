@@ -1,8 +1,6 @@
 """Filters for the public "Buy" search (also used by saved-search alerts)."""
 
-from django.db.models import Q
-
-from assets.search import _decimal, _int
+from assets.search import _decimal, _int, make_filter, text_filter
 
 from .models import SaleListing
 
@@ -16,17 +14,17 @@ def public_listings(queryset=None):
 
 
 def search_listings(queryset, p):
-    for key in ('country', 'state', 'era', 'make', 'transmission', 'title_status'):
+    for key in ('country', 'state', 'era', 'transmission', 'title_status'):
         value = (p.get(key) or '').strip()
         if value:
             queryset = queryset.filter(**{f'{key}__iexact': value})
+    queryset = make_filter(queryset, p.get('make'))
     city = ' '.join((p.get('city') or '').split())
     if city:
         queryset = queryset.filter(city__iexact=city)
     q = (p.get('q') or '').strip()
     if q:
-        queryset = queryset.filter(Q(make__icontains=q) | Q(model__icontains=q) | Q(title__icontains=q)
-                                   | Q(city__icontains=q))
+        queryset = text_filter(queryset, q, ('make', 'model', 'title', 'city'))
     if _int(p.get('year_min')):
         queryset = queryset.filter(year__gte=_int(p.get('year_min')))
     if _int(p.get('year_max')):
@@ -38,3 +36,52 @@ def search_listings(queryset, p):
     if p.get('status') == 'active':
         queryset = queryset.filter(status=SaleListing.Status.ACTIVE)
     return queryset.order_by(SORTS.get(p.get('sort', ''), '-published_at'), '-id')
+
+
+def listing_point(listing):
+    """Approximate (lat, lng) of a listing: its car's, else its city centre; None if unknown."""
+    from vrcrides.geocoding import _table
+
+    car = listing.vehicle
+    if car is not None and car.approx_latitude is not None:
+        return float(car.approx_latitude), float(car.approx_longitude)
+    found = _table(listing.country, listing.city)
+    return (float(found[0]), float(found[1])) if found else None
+
+
+def listing_distances(queryset, lat, lng):
+    """{listing id: km} for listings we can place."""
+    from vrcrides.geocoding import haversine_km
+
+    out = {}
+    for listing in queryset.select_related('vehicle'):
+        point = listing_point(listing)
+        if point:
+            out[listing.pk] = haversine_km(lat, lng, *point)
+    return out
+
+
+def apply_listing_distance(queryset, p):
+    """Buy search around a place (`near`, optional `country`, `radius_km`), nearest first, with distance_km."""
+    from django.db.models import Case, FloatField, Value, When
+    from rest_framework.exceptions import ValidationError
+
+    from assets.search import DEFAULT_RADIUS_KM, MAX_RADIUS_KM, resolve_near
+    from vrcrides.geocoding import geocode
+
+    near = ' '.join((p.get('near') or '').split())
+    if not near:
+        return queryset
+    place = resolve_near(near, p.get('country'))
+    found = geocode(country=place[1], city=place[0]) if place else None
+    if not found:
+        raise ValidationError({'near': ['We could not find that place. Try a nearby city.']})
+    radius = _decimal(p.get('radius_km'))
+    radius = min(float(radius) if radius is not None and radius > 0 else DEFAULT_RADIUS_KM, MAX_RADIUS_KM)
+    near_ids = {pk: km for pk, km in listing_distances(queryset, *map(float, found)).items() if km <= radius}
+    if not near_ids:
+        return queryset.none()
+    return (queryset.filter(pk__in=near_ids)
+            .annotate(distance_km=Case(*[When(pk=pk, then=Value(km)) for pk, km in near_ids.items()],
+                                       output_field=FloatField()))
+            .order_by('distance_km', '-id'))
