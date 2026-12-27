@@ -52,7 +52,7 @@ def _car_label(b):
 
 
 def _offer_line(text, rows):
-    """'1 offer to answer: 1970 Ford Mustang, $18,000.00' (names the car and the amount when there is one offer)."""
+    """'1 offer to answer: 1970 Ford Mustang, $18,000' (names the car and the amount when there is one offer)."""
     if len(rows) != 1:
         return text
     from notifications.emails import money_text
@@ -60,7 +60,9 @@ def _offer_line(text, rows):
     offer = rows[0]
     listing = offer.listing
     car = ' '.join(str(p) for p in (listing.year, listing.make, listing.model) if p) or listing.title
-    return f'{text}: {car}, {money_text(offer.currency, offer.amount)}'
+    amount = money_text(offer.currency, offer.amount)
+    # Offers are shown in whole dollars on the website and in the app, so the to-do line matches them.
+    return f'{text}: {car}, {amount[:-3] if amount.endswith(".00") else amount}'
 
 
 def build_todo(user) -> list[dict]:
