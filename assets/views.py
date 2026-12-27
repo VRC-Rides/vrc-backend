@@ -20,7 +20,7 @@ from bookings.models import BlockedDate, Booking
 from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
-from vrcrides.geo import regions_payload
+from vrcrides.geo import ERAS, regions_payload
 from vrcrides.storage import validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from .listing import publicly_listed
@@ -32,7 +32,7 @@ from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwner
 class VehicleViewSet(ModelViewSet):
     """Public search over listed cars; owners manage their own cars.
 
-    Anyone signed in can list a car: if no organization is given, the user's
+    Anyone logged in can list a car: if no organization is given, the user's
     personal organization is used (created on first listing)."""
 
     parser_classes = [JSONParser, FormParser, MultiPartParser]
@@ -293,8 +293,5 @@ class RegionsView(APIView):
             'countries': [{'code': 'US', 'name': 'United States', 'currency': 'USD', 'distance_unit': 'mi'},
                           {'code': 'CA', 'name': 'Canada', 'currency': 'CAD', 'distance_unit': 'km'}],
             'regions': regions_payload(),
-            'eras': [{'code': 'vintage', 'label': 'Vintage (before 1946)'},
-                     {'code': 'classic', 'label': 'Classic (1946-1979)'},
-                     {'code': 'retro', 'label': 'Retro (1980-2000)'},
-                     {'code': 'modern', 'label': 'Modern (2001+)'}],
+            'eras': ERAS,
         })

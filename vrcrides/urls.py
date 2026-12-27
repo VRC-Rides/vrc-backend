@@ -1,4 +1,5 @@
 from django.conf import settings
+from accounts.photo_credits import PhotoCreditsView
 from django.conf.urls.static import static
 from django.contrib import admin
 from django.urls import include, path
@@ -15,6 +16,7 @@ from users.views import DriverLicenseViewSet, KYCProfileViewSet
 from trips.views import DamageClaimViewSet, ReviewViewSet, TripPhotoView
 from organizations.views import OrganizationViewSet
 from assets.views import MapMetaView, PackageViewSet, RegionsView, VehicleViewSet
+from assets.search_views import PlaceSuggestionsView, SearchSummaryView
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
@@ -22,7 +24,7 @@ from insurance.views import BookingInsuranceViewSet, ClaimViewSet, InsurancePoli
 from notifications.views import NotificationTaskViewSet
 from marketplace.views import FavoriteViewSet, OfferViewSet, SaleListingViewSet, SavedSearchViewSet
 from messaging.views import ConversationViewSet, ReportViewSet
-from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet
+from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet, ContactView
 
 router = DefaultRouter()
 router.register('users', UserViewSet)
@@ -67,8 +69,12 @@ urlpatterns = [
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),
     path('api/webhooks/stripe/accounts/', StripeAccountEventsWebhookView.as_view(), name='stripe_accounts_webhook'),
+    path('api/contact/', ContactView.as_view(), name='contact'),
+    path('api/photo-credits/', PhotoCreditsView.as_view(), name='photo_credits'),
     path('api/meta/regions/', RegionsView.as_view(), name='regions'),
     path('api/meta/map/', MapMetaView.as_view(), name='map_meta'),
+    path('api/search/', SearchSummaryView.as_view(), name='search_summary'),
+    path('api/places/', PlaceSuggestionsView.as_view(), name='place_suggestions'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),
     path('api/', include(router.urls)),
 ]

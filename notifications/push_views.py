@@ -26,7 +26,7 @@ class PushDeviceView(APIView):
     def post(self, request):
         data = _DeviceSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        # A token belongs to one install: if someone else signed in on it before, it moves to this user.
+        # A token belongs to one install: if someone else logged in on it before, it moves to this user.
         device, created = PushDevice.objects.update_or_create(
             token=data.validated_data['token'],
             defaults={'user': request.user, 'platform': data.validated_data['platform']},

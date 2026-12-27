@@ -25,6 +25,8 @@ x-backend: &backend
     CELERY_BROKER_URL: redis://redis:6379/0
     CELERY_RESULT_BACKEND: redis://redis:6379/0
     CACHE_URL: redis://redis:6379/1
+    # Lets the web server pass each visitor's address so rate limits count visitors (same value as web).
+    VISITOR_FORWARD_SECRET: ${VISITOR_FORWARD_SECRET:?set VISITOR_FORWARD_SECRET in .env}
     CELERY_TASK_ALWAYS_EAGER: "False"
     MEDIA_ROOT: /data/media
     PRIVATE_MEDIA_ROOT: /data/private
@@ -106,6 +108,10 @@ services:
         NEXT_PUBLIC_MAPBOX_TOKEN: ${MAPBOX_PUBLIC_TOKEN:-}
     environment:
       NEXT_PUBLIC_ENVIRONMENT: staging
+      # Server-only. Pages the web server renders pass the visitor's address to the API with this key.
+      VISITOR_FORWARD_SECRET: ${VISITOR_FORWARD_SECRET:?set VISITOR_FORWARD_SECRET in .env}
+      # Caddy is the one proxy in front of the web server: the address it adds is the visitor's.
+      TRUSTED_PROXY_HOPS: "1"
     restart: unless-stopped
 
   caddy:

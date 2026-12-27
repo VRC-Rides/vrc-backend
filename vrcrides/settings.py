@@ -1,4 +1,5 @@
 import os
+import sys
 from pathlib import Path
 from datetime import timedelta
 from dotenv import load_dotenv
@@ -24,7 +25,7 @@ if _SENTRY_DSN:
             integrations=[DjangoIntegration(), CeleryIntegration()],
             traces_sample_rate=float(os.getenv('SENTRY_TRACES_SAMPLE_RATE', '0.1')),
             profiles_sample_rate=float(os.getenv('SENTRY_PROFILES_SAMPLE_RATE', '0.0')),
-            # Don't ship request bodies / headers by default — they often contain PII.
+            # Don't ship request bodies / headers by default, they often contain PII.
             # Flip explicitly via env if you need to debug a flow.
             send_default_pii=os.getenv('SENTRY_SEND_PII', 'false').strip().lower() == 'true',
         )
@@ -34,7 +35,7 @@ if _SENTRY_DSN:
         pass
 
 SECRET_KEY = os.getenv('SECRET_KEY', 'replace-this-with-a-secure-secret')
-# DEBUG defaults to False — production-safe by default. Set DEBUG=True in .env for dev.
+# DEBUG defaults to False, production-safe by default. Set DEBUG=True in .env for dev.
 DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 
 # development | staging | production. Staging is private (STAGING_ACCESS_KEY header), hidden from
@@ -84,6 +85,8 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'vrcrides.middleware.StagingMiddleware',
+    # Rate limits per real visitor for pages the website's server renders (see the middleware).
+    'vrcrides.middleware.VisitorAddressMiddleware',
     # WhiteNoise serves the Django admin's static assets in production without
     # a separate web server. Must come right after SecurityMiddleware.
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -174,6 +177,12 @@ MEDIA_ROOT = Path(os.getenv('MEDIA_ROOT', str(BASE_DIR / 'media')))
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 AUTH_USER_MODEL = 'accounts.User'
 
+# Shared only by the website's server and the API: lets the web server pass each visitor's address
+# so rate limits count visitors, not the web server. Long random value (32+ characters); unset = off.
+VISITOR_FORWARD_SECRET = os.getenv('VISITOR_FORWARD_SECRET', '')
+
+_RUNNING_TESTS = len(sys.argv) > 1 and sys.argv[1] == 'test'
+
 REST_FRAMEWORK = {
     # Rate-limit replies in plain words (vrcrides/exceptions.py).
     'EXCEPTION_HANDLER': 'vrcrides.exceptions.exception_handler',
@@ -189,11 +198,15 @@ REST_FRAMEWORK = {
         'rest_framework.permissions.IsAuthenticated',
     ),
     'DEFAULT_THROTTLE_CLASSES': (
-        'rest_framework.throttling.AnonRateThrottle',
+        'vrcrides.throttling.AnonRateThrottle',
         'rest_framework.throttling.UserRateThrottle',
     ),
     'DEFAULT_THROTTLE_RATES': {
-        'anon': os.getenv('THROTTLE_ANON', '60/min'),
+        # The test suite makes many anonymous calls from one address within a minute; tests that
+        # check a limit set their own rate.
+        'anon': os.getenv('THROTTLE_ANON', '100000/min' if _RUNNING_TESTS else '60/min'),
+        # Per visitor, for pages the website's server renders (a page makes a couple of API calls).
+        'anon_web': os.getenv('THROTTLE_ANON_WEB', '300/min'),
         'user': os.getenv('THROTTLE_USER', '600/min'),
         'auth_login': os.getenv('THROTTLE_AUTH_LOGIN', '10/min'),
         'auth_register': os.getenv('THROTTLE_AUTH_REGISTER', '5/min'),
@@ -209,6 +222,7 @@ REST_FRAMEWORK = {
         'offers': os.getenv('THROTTLE_OFFERS', '20/hour'),
         'reports': os.getenv('THROTTLE_REPORTS', '10/hour'),
         'uploads': os.getenv('THROTTLE_UPLOADS', '60/hour'),
+        'contact': os.getenv('THROTTLE_CONTACT', '5/hour'),
     },
 }
 
@@ -340,6 +354,8 @@ OFFER_EXPIRY_HOURS = int(os.getenv('OFFER_EXPIRY_HOURS', '72'))
 # only the authenticated download endpoints return them.
 PRIVATE_MEDIA_ROOT = Path(os.getenv('PRIVATE_MEDIA_ROOT', str(BASE_DIR / 'private_media')))
 PRIVATE_UPLOAD_MAX_BYTES = int(os.getenv('PRIVATE_UPLOAD_MAX_BYTES', str(10 * 1024 * 1024)))
+# Contact-form messages are forwarded here (and kept in the admin either way).
+SUPPORT_EMAIL = os.getenv('SUPPORT_EMAIL', '').strip()
 ADMIN_ALERT_EMAILS = [e.strip() for e in os.getenv('ADMIN_ALERT_EMAILS', '').split(',') if e.strip()]
 
 # --- Email ---

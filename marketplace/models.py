@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import models
 from django.db.models import Q
 
+from assets.search_terms import proper_make
 from vrcrides.geo import currency_for_country, era_for_year
 from vrcrides.storage import private_storage, private_upload_to
 
@@ -88,6 +89,7 @@ class SaleListing(models.Model):
     def save(self, *args, **kwargs):
         self.country = (self.country or 'US').upper()
         self.currency = currency_for_country(self.country)
+        self.make = proper_make(self.make)
         self.era = era_for_year(self.year) or ''
         if not self.title:
             self.title = f'{self.year} {self.make} {self.model}'.strip()
@@ -138,7 +140,7 @@ class Offer(models.Model):
         DECLINED = 'declined', 'Declined'
         WITHDRAWN = 'withdrawn', 'Withdrawn'
         EXPIRED = 'expired', 'Expired'
-        CANCELLED = 'cancelled', 'Cancelled (deal fell through)'
+        CANCELLED = 'cancelled', 'Canceled (deal fell through)'
 
     class Party(models.TextChoices):
         BUYER = 'buyer', 'Buyer'

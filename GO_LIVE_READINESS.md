@@ -47,7 +47,7 @@ before real customers and real money. Everything below "Tested" was run; nothing
    `SENTRY_DSN` (web) and `EXPO_PUBLIC_SENTRY_DSN` (mobile, EAS secret).
 8. **Home page photo.** The hero now uses a placeholder illustration; the old Unsplash link was dead.
    Add a licensed photo.
-9. **Admin alerts and email.** Set `ADMIN_ALERT_EMAILS`, the email provider and the sender domain (SPF/DKIM).
+9. **Admin alerts and email.** Set `ADMIN_ALERT_EMAILS`, `SUPPORT_EMAIL` (contact-form inbox), the email provider and the sender domain (SPF/DKIM).
    Admins are emailed for failed refunds (after 3 attempts), deposit holds that fail, payout currency
    problems and stopped scheduled jobs.
 10. **Celery beat: exactly one instance.** Run one `beat` process next to the workers (see

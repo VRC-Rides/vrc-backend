@@ -46,6 +46,13 @@ class SaleListingSerializer(serializers.ModelSerializer):
         fields = PUBLIC_FIELDS
         read_only_fields = PUBLIC_FIELDS
 
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        distance = getattr(instance, 'distance_km', None)
+        if distance is not None:  # only in a distance search
+            data['distance_km'] = round(float(distance), 1)
+        return data
+
     def _viewer(self):
         request = self.context.get('request')
         return getattr(request, 'user', None)

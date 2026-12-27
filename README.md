@@ -228,7 +228,7 @@ All demo logins use the password `Demo@1977`:
 
 - `admin@example.com`: admin
 - `owner@example.com`: Boise, ID; 1977 Chevrolet Corvette Stingray ($250/day, flexible, instant
-  book) and 1977 Ford Bronco Ranger ($180/day, strict, request to book; also for sale at $38,000)
+  book) and 1977 Cadillac DeVille Coupe ($210/day, flexible, request to book; also for sale at $14,900)
 - `owner.ca@example.com`: Toronto, ON; 1979 Mercury Cougar (CA$300/day) and a 1978 Pontiac
   Firebird for sale (CA$29,500)
 - `renter@example.com`: approved driver's licence, ready to book

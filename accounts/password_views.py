@@ -109,7 +109,7 @@ class ResetPasswordView(APIView):
             if user.email_verified_at is None:
                 type(user).objects.filter(pk=user.pk).update(email_verified_at=timezone.now())
         emails.send_password_changed(user)
-        return Response({'detail': 'Your password was changed. Sign in with the new password.'})
+        return Response({'detail': 'Your password was changed. Log in with the new password.'})
 
 
 class ChangePasswordView(APIView):

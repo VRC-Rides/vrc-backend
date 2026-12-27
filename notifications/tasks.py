@@ -6,6 +6,7 @@ from django.core.mail import send_mail
 from django.utils import timezone
 
 from .emails import render
+from .html_email import build_html
 from .models import NotificationTask
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,7 @@ def deliver_notification(self, task_id: int) -> None:
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=[to_email],
             fail_silently=False,
+            html_message=build_html(subject, body),
         )
     except Exception:
         task.status = NotificationTask.Status.FAILED

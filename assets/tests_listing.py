@@ -75,6 +75,19 @@ class ListMyCarTests(StripeMixin, APITestCase):
         self.assertEqual(self.client.get(reverse('vehicle-list')).data, [])
         self.assertEqual(self.client.get(reverse('vehicle-detail', args=[res.data['id']])).status_code, 404)
 
+    def test_checklist_labels_are_true_when_ticked_and_say_what_to_do_when_not(self):
+        res = self.client.post(reverse('vehicle-list'), CAR, format='json')
+        items = {c['code']: c for c in res.data['checklist']}
+        self.assertEqual(items['not_under_offer']['label'], 'Not under offer or sold')
+        self.assertTrue(items['not_under_offer']['done'])
+        self.assertEqual(items['daily_rate']['label'], 'Daily rate set')
+        self.assertEqual(items['photo']['label'], 'At least one photo added')
+        self.assertFalse(items['photo']['done'])
+        self.assertEqual(items['photo']['todo'], 'Add at least one photo')
+        for item in items.values():
+            self.assertTrue(item['label'] and item['todo'])
+            self.assertNotIn('under offer or sold', item['label'].lower().replace('not under offer or sold', ''))
+
     def test_canadian_car_validation(self):
         bad = self.client.post(reverse('vehicle-list'), {**CAR, 'country': 'CA', 'state': 'ID', 'postal_code': 'M5V 2T6'},
                                format='json')

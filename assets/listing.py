@@ -12,13 +12,16 @@ from django.db.models import Exists, OuterRef, Q
 
 from .models import Vehicle, VehicleImage
 
+# (code, label, todo): the label is a statement that is true when the item is ticked; the todo says
+# what the owner needs to do (or why the car is held back) while it is not.
 CHECKS = [
-    ('owner_approved', 'Get your identity and ownership documents approved'),
-    ('payouts_enabled', 'Set up payouts with Stripe'),
-    ('daily_rate', 'Set a daily rate'),
-    ('photo', 'Add at least one photo'),
-    ('active', 'Turn the listing on'),
-    ('not_under_offer', 'Car is under offer or sold'),
+    ('owner_approved', 'Identity and ownership approved', 'Get your identity and ownership documents approved'),
+    ('payouts_enabled', 'Payouts set up', 'Set up payouts with Stripe'),
+    ('daily_rate', 'Daily rate set', 'Set a daily rate'),
+    ('photo', 'At least one photo added', 'Add at least one photo'),
+    ('active', 'Listing switched on', 'Turn the listing on'),
+    ('not_under_offer', 'Not under offer or sold',
+     'This car is under offer or sold, so it can\'t be rented. Rentals restart if the offer falls through.'),
 ]
 
 
@@ -41,11 +44,11 @@ def listing_checklist(vehicle: Vehicle) -> list[dict]:
         'active': bool(vehicle.is_active),
         'not_under_offer': not (vehicle.pk and Vehicle.objects.filter(pk=vehicle.pk, pk__in=_sale_blocked_vehicle_ids()).exists()),
     }
-    return [{'code': code, 'label': label, 'done': state[code]} for code, label in CHECKS]
+    return [{'code': code, 'label': label, 'todo': todo, 'done': state[code]} for code, label, todo in CHECKS]
 
 
 def listing_issues(vehicle: Vehicle) -> list[str]:
-    return [item['label'] for item in listing_checklist(vehicle) if not item['done']]
+    return [item['todo'] for item in listing_checklist(vehicle) if not item['done']]
 
 
 def is_bookable(vehicle: Vehicle) -> bool:

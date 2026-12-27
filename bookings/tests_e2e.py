@@ -413,7 +413,8 @@ class SeedDataTests(APITestCase):
 
         tmp = tempfile.mkdtemp(prefix='vrc-seed-')
         self.addCleanup(shutil.rmtree, tmp, True)
-        with override_settings(MEDIA_ROOT=tmp), patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
+        with override_settings(MEDIA_ROOT=tmp, ENVIRONMENT='development'), \
+                patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
             call_command('seed_demo_data', verbosity=0)
             call_command('seed_demo_data', verbosity=0)
         owner = User.objects.get(email='owner@example.com')
@@ -423,11 +424,22 @@ class SeedDataTests(APITestCase):
         cars = self.client.get('/api/vehicles/').data
         cars = cars['results'] if isinstance(cars, dict) else cars
         mine = [c for c in cars if c['owner'] and c['year'] == 1977]
-        self.assertEqual(sorted(c['make'] for c in mine), ['Chevrolet', 'Ford'])  # both publicly bookable
-        self.assertEqual({c['make']: c['seats'] for c in mine}, {'Chevrolet': 2, 'Ford': 5})
+        self.assertEqual(sorted(c['make'] for c in mine), ['Cadillac', 'Chevrolet'])  # both publicly bookable
+        self.assertEqual({c['make']: c['seats'] for c in mine}, {'Chevrolet': 2, 'Cadillac': 6})
         self.assertEqual({c['currency'] for c in cars}, {'USD', 'CAD'})
         listings = self.client.get('/api/sale-listings/').data
         listings = listings['results'] if isinstance(listings, dict) else listings
-        self.assertEqual(len(listings), 2)
-        self.assertEqual(SaleListing.objects.filter(organization__owner=owner).count(), 1)
-        self.assertEqual(User.objects.filter(email__endswith='@example.com').count(), 4)
+        self.assertGreaterEqual(len(listings), 3)
+        # Sam sells the 1977 Cadillac (also for rent); seeding twice made no duplicates.
+        self.assertEqual(
+            sorted(SaleListing.objects.filter(organization__owner=owner).values_list('year', 'make')),
+            [(1977, 'Cadillac')])
+        # Running it twice created nothing twice: one account per demo owner, plus renter and admin.
+        import json
+        from pathlib import Path
+
+        import accounts.management.commands.seed_demo_data as seed
+        manifest = json.loads((Path(seed.__file__).parent / 'demo_photos' / 'manifest.json').read_text(encoding='utf-8'))
+        owners = {e['owner']['email'] for e in manifest}
+        self.assertEqual(SaleListing.objects.count(), sum(1 for e in manifest if e.get('for_sale')))
+        self.assertEqual(User.objects.filter(email__endswith='@example.com').count(), len(owners) + 2)

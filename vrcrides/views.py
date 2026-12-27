@@ -10,7 +10,7 @@ from adminops.scheduler import check_scheduled_jobs, check_scheduled_jobs_thrott
 @require_GET
 def health_live(request):
     """
-    Liveness probe — process is up. Use behind a load balancer.
+    Liveness probe, process is up. Use behind a load balancer.
     Does not check DB (use health_ready for that).
     """
     return JsonResponse({"status": "ok", "check": "live"})
@@ -19,7 +19,7 @@ def health_live(request):
 @require_GET
 def health_ready(request):
     """
-    Readiness probe — app can serve traffic (DB reachable).
+    Readiness probe, app can serve traffic (DB reachable).
     """
     try:
         connection.ensure_connection()

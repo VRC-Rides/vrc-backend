@@ -67,7 +67,7 @@ def licence_blockers(booking) -> list[str]:
         return []
     licence = DriverLicense.objects.filter(user=booking.user).first()
     if licence is None or licence.status != DriverLicense.Status.APPROVED:
-        return ['Your driving licence must be approved before you can pay for a self-drive car.']
+        return ["Your driver's license must be approved before you can pay for a self-drive car."]
     tz = ZoneInfo(vehicle.timezone or 'UTC')
     pickup_day = booking.start_at.astimezone(tz).date()
     return_day = booking.end_at.astimezone(tz).date()
@@ -75,7 +75,7 @@ def licence_blockers(booking) -> list[str]:
     if licence.age_on(pickup_day) < vehicle.min_renter_age:
         blockers.append(f'You must be at least {vehicle.min_renter_age} on the pickup day to drive this car.')
     if licence.expiry_date < return_day:
-        blockers.append('Your driving licence must be valid through the return date.')
+        blockers.append("Your driver's license must be valid through the return date.")
     return blockers
 
 

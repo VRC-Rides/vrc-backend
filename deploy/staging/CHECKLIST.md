@@ -18,6 +18,8 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
    - `DB_PASSWORD`, `SECRET_KEY`, `STAGING_ACCESS_KEY`: long random values (`openssl rand -base64 32`).
    - `STAGING_BASIC_HASH`: `docker run --rm caddy:2-alpine caddy hash-password` (web password prompt).
    - Use the same `STAGING_ACCESS_KEY` in both files.
+   - `VISITOR_FORWARD_SECRET` in `.env`: `openssl rand -base64 48`. The web server and the API both get it,
+     so pages the web server renders are rate-limited per visitor, not as one shared address.
 4. `docker compose -f docker-compose.staging.yml up -d --build`
    (the one-shot `migrate` service applies migrations; api, worker and beat wait for it).
 5. Create an admin: `docker compose -f docker-compose.staging.yml run --rm api python manage.py createsuperuser`
@@ -33,6 +35,8 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
       every response has `X-Robots-Tag: noindex, nofollow`.
 - [ ] The API refuses to start with a live Stripe key, without `STAGING_ACCESS_KEY` or with
       `DEBUG=True` (`docker compose logs api` shows why).
+- [ ] Rate limits count visitors: 45 different search pages opened at once from one browser all load;
+      `curl -H "X-VRC-Visitor-IP: 192.0.2.1" ...` without the key is ignored (the API still limits your address).
 - [ ] `docker compose ps beat` shows **exactly one** beat container; `/health/jobs/` returns 200.
 
 ## Releases

@@ -18,7 +18,7 @@ from vrcrides.storage import private_file_response, validate_image_upload, clean
 
 from . import services
 from .models import Favorite, Offer, SaleDocument, SaleListing, SaleListingImage, SavedSearch
-from .search import public_listings, search_listings
+from .search import apply_listing_distance, public_listings, search_listings
 from .serializers import (
     FavoriteSerializer,
     OfferCreateSerializer,
@@ -54,7 +54,8 @@ class SaleListingViewSet(ModelViewSet):
         user = self.request.user
         base = self._base()
         if self.action == 'list':
-            return search_listings(public_listings(base), self.request.query_params)
+            return apply_listing_distance(
+                search_listings(public_listings(base), self.request.query_params), self.request.query_params)
         if self.action == 'retrieve':
             visible = Q(status__in=['active', 'under_offer', 'sold'])
             if user.is_authenticated:
