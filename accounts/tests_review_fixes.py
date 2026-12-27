@@ -58,7 +58,9 @@ class MoreGateTests(APITestCase):
         self.assertEqual(response.status_code, 403)
 
     def test_relisting_a_car_needs_verified_email(self):
+        # A car that was live once and is now paused (a never-published draft uses Publish instead).
         self.car.is_active = False
+        self.car.published_at = timezone.now()
         self.car.save()
         self.client.force_authenticate(self.owner)
         response = self.client.patch(f'/api/vehicles/{self.car.id}/', {'is_active': True}, format='json')

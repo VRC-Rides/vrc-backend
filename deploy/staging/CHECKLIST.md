@@ -85,6 +85,9 @@ Uploaded photos and documents are not in the dump: restore the `media` and `priv
 - Uploaded files: local volumes `media` and `private_media` (back them up with the VM snapshot),
   or S3 buckets (enable versioning on the private bucket).
 
+## On AWS
+To run this on AWS in its own VRC Rides account, see `deploy/aws/README.md` (scripts do the setup above).
+
 ## Mobile staging build
 - `eas build --profile staging` in `vrc-mobile` with `EXPO_PUBLIC_API_BASE_URL=https://api.staging.example.com`
   and the same `EXPO_PUBLIC_STAGING_KEY`. Internal distribution only.

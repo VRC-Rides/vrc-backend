@@ -136,7 +136,7 @@ class SaleDocumentSerializer(serializers.ModelSerializer):
 
 
 class OfferSerializer(serializers.ModelSerializer):
-    listing_title = serializers.CharField(source='listing.title', read_only=True)
+    listing_title = serializers.SerializerMethodField()
     listing_status = serializers.CharField(source='listing.status', read_only=True)
     viewer_party = serializers.SerializerMethodField()
     can_respond = serializers.SerializerMethodField()
@@ -155,6 +155,10 @@ class OfferSerializer(serializers.ModelSerializer):
     def _viewer(self):
         request = self.context.get('request')
         return getattr(request, 'user', None)
+
+    def get_listing_title(self, obj):
+        return obj.listing.title
+
 
     def get_viewer_party(self, obj):
         viewer = self._viewer()

@@ -49,6 +49,26 @@ FIXED_REGISTRATION = {
 }
 
 
+STREETS = ['Maple Street', 'Oak Avenue', 'Cedar Lane', 'Elm Street', 'Willow Road', 'Birch Court', 'Lakeview Drive',
+           'Station Road', 'Orchard Way', 'Harbour Street']
+
+
+def pickup_details(e) -> dict:
+    """A made-up street address and short pickup note for a demo car (test data, no real person or place)."""
+    n = sum(ord(c) for c in e['slug'])
+    street = f"{100 + (n * 7) % 880} {STREETS[n % len(STREETS)]}"
+    if e['country'] == 'CA':
+        postal = f"M5V {1 + n % 9}{'ABCEGH'[n % 6]}{1 + (n * 3) % 9}"
+    else:
+        postal = f"{83700 + n % 90:05d}"
+    notes = [
+        'Park on the street in front of the house. The keys are handed over in person.',
+        'Meet at the driveway on the left. Call when you arrive and the owner comes out.',
+        'The car is in the garage at the back. Ring the bell and the owner will show you.',
+    ]
+    return {'address_line': street, 'postal_code': postal, 'pickup_instructions': notes[n % len(notes)]}
+
+
 def refuse_reason() -> str | None:
     """Why seeding must not run here, or None. Production is refused even when forced."""
     if getattr(settings, 'ENVIRONMENT', 'production') == 'production':
@@ -175,6 +195,7 @@ class Command(BaseCommand):
             'drive_mode': Vehicle.DriveMode.SELF_DRIVE, 'capacity': e.get('seats') or 2, 'min_days': 1,
             'security_deposit': Decimal(str(e.get('deposit', 500))), 'mileage': e['mileage'],
             'is_active': True,
+            **pickup_details(e),
         }
         if e.get('transmission') in Vehicle.Transmission.values:
             fields['transmission'] = e['transmission']

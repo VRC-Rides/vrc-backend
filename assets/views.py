@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
 from bookings.models import BlockedDate, Booking
+from .listing import is_draft, owner_checklist
 from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
@@ -115,7 +116,8 @@ class VehicleViewSet(ModelViewSet):
                 raise PermissionDenied('You can only list cars for your own organization.')
         else:
             organization = personal_organization_for(user)
-        vehicle = serializer.save(organization=organization)
+        # A new car is always a draft: it goes live only when the owner presses Publish.
+        vehicle = serializer.save(organization=organization, is_active=False)
         locate_vehicle(vehicle.pk)
 
     def perform_update(self, serializer):
@@ -123,6 +125,8 @@ class VehicleViewSet(ModelViewSet):
         if not (is_admin(self.request.user) or owns_vehicle(self.request.user, vehicle)):
             raise PermissionDenied('You can only edit your own cars.')
         if serializer.validated_data.get('is_active') and not vehicle.is_active:
+            if vehicle.published_at is None:
+                raise ValidationError({'is_active': 'Use Publish to put a new listing live.'})
             require_verified_email(self.request.user)  # listing it again counts as listing
             rate = serializer.validated_data.get('daily_rate', vehicle.daily_rate)
             if not (rate and rate > 0):
@@ -131,6 +135,21 @@ class VehicleViewSet(ModelViewSet):
                 raise ValidationError({'is_active': 'Add at least one photo before turning the listing on.'})
         vehicle = serializer.save()
         locate_vehicle(vehicle.pk)
+
+    @action(detail=True, methods=['post'])
+    def publish(self, request, pk=None):
+        """First time live: only when nothing is missing. Completing the list never does this by itself."""
+        vehicle = self._owned(pk)
+        if not is_draft(vehicle):
+            raise ValidationError('This listing has already been published.')
+        require_verified_email(request.user)
+        missing = [i['todo'] for i in owner_checklist(vehicle) if not i['done']]
+        if missing:
+            raise ValidationError({'detail': 'Finish these first: ' + '; '.join(m.lower() for m in missing) + '.'})
+        vehicle.is_active = True
+        vehicle.published_at = timezone.now()
+        vehicle.save(update_fields=['is_active', 'published_at'])
+        return Response(self.get_serializer(vehicle).data)
 
     def destroy(self, request, *args, **kwargs):
         vehicle = self.get_object()

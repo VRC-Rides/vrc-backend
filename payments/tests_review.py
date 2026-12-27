@@ -108,3 +108,17 @@ class PaymentStatusSyncTests(StripeMixin, APITestCase):
         booking.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)
         self.assertEqual(self.stripe.count('charge_customer'), 1)
+
+
+class PaymentListNamesTheTripTests(StripeMixin, APITestCase):
+    def test_owner_sees_the_car_and_dates_of_each_payment(self):
+        owner, _, car = owner_with_car()
+        payment = _paid_payment(car, make_user(), intent='pi_names')
+        self.client.force_authenticate(owner)
+        res = self.client.get('/api/payments/')
+        self.assertEqual(res.status_code, 200)
+        data = res.data['results'] if isinstance(res.data, dict) else res.data
+        row = next(r for r in data if r['id'] == payment.id)
+        self.assertEqual(row['vehicle_name'], car.name)
+        self.assertEqual(row['trip_start'], payment.booking.start_at.isoformat().replace('+00:00', 'Z'))
+        self.assertEqual(row['trip_end'], payment.booking.end_at.isoformat().replace('+00:00', 'Z'))

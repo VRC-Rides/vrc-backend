@@ -49,6 +49,21 @@ def listing_checklist(vehicle: Vehicle) -> list[dict]:
     return [{'code': code, 'label': label, 'todo': todo, 'done': state[code]} for code, label, todo in CHECKS]
 
 
+def is_draft(vehicle: Vehicle) -> bool:
+    """Never published: switched off and the owner has not pressed Publish yet."""
+    return not vehicle.is_active and vehicle.published_at is None
+
+
+def owner_checklist(vehicle: Vehicle) -> list[dict]:
+    """What the owner sees: a draft has no "switched on" item, because that is the Publish button."""
+    items = listing_checklist(vehicle)
+    return [i for i in items if i['code'] != 'active'] if is_draft(vehicle) else items
+
+
+def can_publish(vehicle: Vehicle) -> bool:
+    return is_draft(vehicle) and all(i['done'] for i in owner_checklist(vehicle))
+
+
 def listing_issues(vehicle: Vehicle) -> list[str]:
     return [item['todo'] for item in listing_checklist(vehicle) if not item['done']]
 

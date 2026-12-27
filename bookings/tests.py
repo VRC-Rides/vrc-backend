@@ -216,6 +216,14 @@ class BookingFlowTests(StripeMixin, APITestCase):
         self.assertEqual(self.booking.daily_rate, Decimal('150.00'))
         self.assertEqual(self.booking.cancellation_policy, 'flexible')
 
+    def test_trip_photo_is_the_small_copy_when_there_is_one(self):
+        image = self.vehicle.images.first()
+        image.versions = {'480': 'vehicles/x/photo_480.jpg', '960': 'vehicles/x/photo_960.jpg'}
+        image.save(update_fields=['versions'])
+        self._auth_as(self.customer)
+        rows = self.client.get(reverse('booking-list'), {'as': 'renter'}).data
+        self.assertTrue(rows[0]['vehicle_image'].endswith('vehicles/x/photo_480.jpg'), rows[0]['vehicle_image'])
+
     def test_list_is_scoped_to_renter_and_owner_sides(self):
         stranger = make_user()
         self._auth_as(stranger)

@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from vrcrides.access import is_admin, owns_vehicle
+from vrcrides.imaging import image_urls
 
 from .models import BlockedDate, Booking, BookingEvent
 
@@ -49,7 +50,12 @@ class BookingSerializer(serializers.ModelSerializer):
         if not image:
             return None
         request = self.context.get('request')
-        return request.build_absolute_uri(image.image.url) if request else image.image.url
+
+        def build(name):
+            url = image.image.storage.url(name)
+            return request.build_absolute_uri(url) if request else url
+
+        return image_urls(image.image, image.versions, build)['thumb']  # a trip row shows a small photo
 
     def get_viewer_role(self, obj):
         viewer = self._viewer()

@@ -25,11 +25,13 @@ class ConversationSerializer(serializers.ModelSerializer):
     other_party = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
     last_message = serializers.SerializerMethodField()
+    last_message_mine = serializers.SerializerMethodField()
     blocked = serializers.SerializerMethodField()
 
     class Meta:
         model = Conversation
         fields = ['id', 'booking', 'sale_listing', 'subject', 'other_party', 'unread_count', 'last_message',
+                  'last_message_mine',
                   'last_message_at', 'blocked', 'created_at']
         read_only_fields = fields
 
@@ -39,7 +41,8 @@ class ConversationSerializer(serializers.ModelSerializer):
     def get_subject(self, obj):
         if obj.booking_id:
             return {'type': 'booking', 'id': obj.booking_id, 'title': obj.booking.vehicle.name}
-        return {'type': 'sale_listing', 'id': obj.sale_listing_id, 'title': obj.sale_listing.title}
+        listing = obj.sale_listing
+        return {'type': 'sale_listing', 'id': obj.sale_listing_id, 'title': listing.title}
 
     def get_other_party(self, obj):
         viewer = self._viewer()
@@ -53,6 +56,10 @@ class ConversationSerializer(serializers.ModelSerializer):
     def get_last_message(self, obj):
         message = obj.messages.order_by('-created_at', '-id').first()
         return message.body[:140] if message else ''
+
+    def get_last_message_mine(self, obj):
+        message = obj.messages.order_by('-created_at', '-id').first()
+        return bool(message and message.sender_id == getattr(self._viewer(), 'id', None))
 
     def get_blocked(self, obj):
         from .services import is_blocked

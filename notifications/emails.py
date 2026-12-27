@@ -69,12 +69,12 @@ def booking_created(ctx: dict) -> tuple[str, str]:
     subject = f"Your VRC Rides booking #{ctx['booking_id']}: payment pending"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"We've reserved {ctx.get('vehicle_name', 'your vehicle')} for "
+        f"We're holding the {ctx.get('vehicle_name', 'car')} for you for "
         f"{ctx.get('start_date')} to {ctx.get('end_date')}.\n\n"
-        f"Total: {ctx.get('total_amount')}\n\n"
-        f"This reservation is held while you complete payment. If payment isn't "
-        f"completed soon, the hold is released so others can book.\n\n"
-        f"Complete payment: {_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
+        f"The total is {ctx.get('total_amount')}.\n\n"
+        f"Complete payment within {settings.BOOKING_PAYMENT_WINDOW_MINUTES} minutes to confirm. "
+        f"After that the dates are released so others can book.\n\n"
+        f"{_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
     )
     return subject, body
@@ -85,7 +85,7 @@ def payment_succeeded(ctx: dict) -> tuple[str, str]:
     body = (
         f"{_greeting(ctx)}\n\n"
         f"We've received your payment of {ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
-        f"Your booking is now confirmed. See the details here:\n"
+        f"Your booking is now confirmed.\n\n"
         f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
     )
@@ -97,7 +97,7 @@ def payment_failed(ctx: dict) -> tuple[str, str]:
     body = (
         f"{_greeting(ctx)}\n\n"
         f"We weren't able to process payment for booking #{ctx['booking_id']}.\n\n"
-        f"Your reservation is still held for a short while. You can try again here:\n"
+        f"The dates are still held for you for a short while, so you can try again.\n\n"
         f"{_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
     )
@@ -124,7 +124,7 @@ def booking_cancelled(ctx: dict) -> tuple[str, str]:
         lines.append('No refund applies under the cancellation policy for this booking.')
     body = (
         f"{_greeting(ctx)}\n\n" + "\n\n".join(lines) + "\n\n"
-        f"You can browse and book again any time: {_frontend('/vehicles')}\n\n"
+        f"You can browse and book again any time.\n\n{_frontend('/vehicles')}\n\n"
         f"VRC Rides"
     )
     return subject, body
@@ -153,10 +153,9 @@ def kyc_approved(ctx: dict) -> tuple[str, str]:
     subject = "You're verified. You can now list cars"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"Your identity has been verified. You can now add vehicles and start hosting:\n"
+        f"Your identity has been verified. You can now add cars and rent them out. "
+        f"Set up payouts too, so you can get paid.\n\n"
         f"{_frontend('/dashboard/my-cars/new')}\n\n"
-        f"Don't forget to set up payouts so you can get paid:\n"
-        f"{_frontend('/dashboard/payouts')}\n\n"
         f"VRC Rides"
     )
     return subject, body
@@ -188,12 +187,12 @@ BUILDERS = {
 # Simple events: event -> (subject, body, link path). Values are str.format'ed
 # with the context; missing keys render as blank.
 SIMPLE = {
-    "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have 24 hours to respond. You pay only after they accept.", "/dashboard/bookings/{booking_id}"),
-    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within 24 hours.", "/dashboard/bookings/{booking_id}"),
-    "booking_accepted": ("Request accepted: pay within 60 minutes", "The owner accepted your request for {vehicle_name}. Complete payment within 60 minutes to confirm.", "/booking/payment?bookingId={booking_id}"),
-    "booking_declined": ("Request declined", "The owner declined your request for {vehicle_name} ({start_date} to {end_date}). You were not charged.{reason_line}", "/vehicles"),
-    "booking_expired": ("Booking expired", "Your booking for {vehicle_name} expired before it was confirmed. If you did not pay, you were not charged.", "/vehicles"),
-    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}: {vehicle_name}, {start_date} to {end_date}. Your payout of {amount} is sent 24 hours after the trip is completed.", "/dashboard/bookings/{booking_id}"),
+    "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have {request_hours} hours to answer. You pay only after they accept.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within {request_hours} hours, or it expires.", "/dashboard/bookings/{booking_id}"),
+    "booking_accepted": ("Request accepted: pay within {payment_minutes} minutes", "The owner accepted your request for {vehicle_name}. Complete payment within {payment_minutes} minutes to confirm.", "/booking/payment?bookingId={booking_id}"),
+    "booking_declined": ("Request declined: {vehicle_name}", "The owner declined your request for {vehicle_name} ({start_date} to {end_date}). You were not charged.{reason_line}", "/vehicles"),
+    "booking_expired": ("Booking expired: {vehicle_name}", "Your booking for {vehicle_name} expired before it was confirmed. If you did not pay, you were not charged.", "/vehicles"),
+    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}: {vehicle_name}, {start_date} to {end_date}. Your payout of {amount} will be sent {payout_hours} hours after the trip ends.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_cancelled": ("Booking #{booking_id} canceled", "{cancelled_by_text} booking #{booking_id} for {vehicle_name} ({start_date} to {end_date}).{reason_line}", "/dashboard/bookings/{booking_id}"),
     "payout_sent": ("Payout sent: {amount}", "We sent {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank: {reason}. Update your details in Stripe.", "/dashboard/payouts"),
@@ -204,16 +203,16 @@ SIMPLE = {
     "verification_submitted": ("We received your documents", "Thanks. An admin will review your {kind} documents soon.", "/dashboard/identity"),
     "verification_approved": ("You're approved", "Your {kind} verification was approved.", "/dashboard/identity"),
     "verification_rejected": ("Please resubmit your documents", "Your {kind} verification was not approved: {reason}. You can upload new documents and resubmit.", "/dashboard/identity"),
-    "new_message": ("New message from {sender}", "{preview}", "/dashboard/messages/{conversation_id}"),
+    "new_message": ("New message from {sender}", "{sender} wrote:\n\n\"{preview}\"", "/dashboard/messages/{conversation_id}"),
     "offer_received": ("New offer on {listing_title}", "{buyer_name} offered {amount}.{message_line}", "/dashboard/selling/{listing_id}"),
     "offer_countered": ("Counter-offer on {listing_title}", "{from_party} countered with {amount}.{message_line}", "{path}"),
     "offer_accepted_buyer": ("Offer accepted: {listing_title}", "Your offer of {amount} was accepted. You can now see the seller's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the seller complete the sale directly.", "/dashboard/buying"),
     "offer_accepted_seller": ("You accepted an offer: {listing_title}", "You accepted {amount}. The listing is now under offer and you can see the buyer's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the buyer complete the sale directly.", "/dashboard/selling/{listing_id}"),
     "offer_closed": ("Offer closed: {listing_title}", "Your offer was closed: {reason}", "/dashboard/buying"),
-    "offer_cancelled": ("Deal cancelled: {listing_title}", "The seller marked the accepted deal as not going ahead.", "/dashboard/buying"),
+    "offer_cancelled": ("Deal canceled: {listing_title}", "The seller marked the accepted deal as not going ahead.", "/dashboard/buying"),
     "offer_expired": ("Offer expired: {listing_title}", "Your offer on {listing_title} expired without a response.", "{path}"),
     "offer_declined": ("Offer declined: {listing_title}", "{declined_text}", "{path}"),
-    "saved_search_match": ("New cars match your saved search", "{count} new car(s) match \"{name}\".", "{path}"),
+    "saved_search_match": ("New cars match your saved search", "{count_text} \"{name}\".", "{path}"),
     "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim of {claim_amount}: {description}\n\nThe deposit release is paused while an admin reviews it. You can answer by messaging the owner or contacting support.", "/dashboard/bookings/{booking_id}"),
     "damage_claim_decided_owner": ("Damage claim decided: booking #{booking_id}", "An admin {decision_text} your damage claim of {claim_amount}.{capture_line}{note_line}", "/dashboard/bookings/{booking_id}"),
     "damage_claim_decided_renter": ("Damage claim decided: booking #{booking_id}", "An admin {decision_text} the owner's damage claim of {claim_amount} for booking #{booking_id}.{capture_line}{note_line}", "/dashboard/bookings/{booking_id}"),
@@ -233,6 +232,11 @@ def _with_lines(ctx: dict) -> dict:
     out['buyer_name'] = out['buyer_name'] or 'A buyer'
     out['from_party'] = ctx.get('from_party') or 'The other party'
     out['message_line'] = f" Message: {ctx['message']}" if ctx.get('message') else ''
+    out['request_hours'] = settings.BOOKING_REQUEST_EXPIRY_HOURS
+    out['payment_minutes'] = settings.BOOKING_PAYMENT_WINDOW_MINUTES
+    out['payout_hours'] = settings.PAYOUT_DELAY_HOURS
+    count = ctx.get('count')
+    out['count_text'] = f"{count} new car matches" if str(count) == '1' else f"{count} new cars match"
     out['note_line'] = f" Admin note: {ctx['note']}" if ctx.get('note') else ''
     who = ctx.get('cancelled_by')
     out['cancelled_by_text'] = {'renter': 'The renter canceled', 'owner': 'You canceled', 'admin': 'VRC Rides support canceled'}.get(

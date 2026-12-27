@@ -51,6 +51,20 @@ def _car_label(b):
     return b.vehicle.name or f'{b.vehicle.year} {b.vehicle.make} {b.vehicle.model}'
 
 
+def _offer_line(text, rows):
+    """'1 offer to answer: 1970 Ford Mustang, $18,000' (names the car and the amount when there is one offer)."""
+    if len(rows) != 1:
+        return text
+    from notifications.emails import money_text
+
+    offer = rows[0]
+    listing = offer.listing
+    car = listing.title
+    amount = money_text(offer.currency, offer.amount)
+    # Offers are shown in whole dollars on the website and in the app, so the to-do line matches them.
+    return f'{text}: {car}, {amount[:-3] if amount.endswith(".00") else amount}'
+
+
 def build_todo(user) -> list[dict]:
     from assets.models import Vehicle
     from bookings.models import Booking
@@ -80,14 +94,14 @@ def build_todo(user) -> list[dict]:
     # 2. Seller: offers waiting on me.
     rows = list(Offer.objects.filter(listing__organization_id__in=org_ids, made_by='buyer', status='pending',
                                      expires_at__gt=now).select_related('listing').order_by('expires_at', 'id'))
-    add(_item('offer_to_answer', rows, one='1 offer to answer', many='{count} offers to answer',
+    add(_item('offer_to_answer', rows, one=_offer_line('1 offer to answer', rows), many='{count} offers to answer',
               single_path=lambda o: f'/dashboard/selling/{o.listing_id}', list_path='/dashboard/selling',
               app_single=lambda o: '/sell', app_list='/sell', due=[r.expires_at for r in rows]))
 
     # 3. Buyer: counters waiting on me.
     rows = list(Offer.objects.filter(buyer=user, made_by='seller', status='pending', expires_at__gt=now)
                 .select_related('listing').order_by('expires_at', 'id'))
-    add(_item('counter_to_answer', rows, one='1 counter offer to answer', many='{count} counter offers to answer',
+    add(_item('counter_to_answer', rows, one=_offer_line('1 counter offer to answer', rows), many='{count} counter offers to answer',
               single_path=lambda o: '/dashboard/buying', list_path='/dashboard/buying',
               app_single=lambda o: '/offers', app_list='/offers', due=[r.expires_at for r in rows]))
 

@@ -125,16 +125,19 @@ class TodoTests(APITestCase):
 
     def test_offers_and_counters(self):
         listing = SaleListing.objects.create(organization=self.org, created_by=self.owner, year=1970, make='Ford',
-                                             model='Mustang', asking_price='20000', status='active')
+                                             model='Mustang', trim='Mach 1', title='1970 Ford Mustang Mach 1',
+                                             asking_price='20000', status='active')
         buyer = make_user()
         offer = Offer.objects.create(listing=listing, buyer=buyer, made_by='buyer', amount='18000', currency='USD',
                                      expires_at=days_from_now(2))
         row = item(self.get(self.owner), 'offer_to_answer')
         self.assertEqual(row['web_path'], f'/dashboard/selling/{listing.pk}')
         self.assertEqual(row['app_path'], '/sell')  # the app answers offers on its Sell tab
+        self.assertEqual(row['label'], '1 offer to answer: 1970 Ford Mustang Mach 1, $18,000')
         self.assertNotIn('offer_to_answer', kinds(self.get(buyer)))
         Offer.objects.filter(pk=offer.pk).update(made_by='seller')
-        self.assertIn('counter_to_answer', kinds(self.get(buyer)))
+        self.assertEqual(item(self.get(buyer), 'counter_to_answer')['label'],
+                         '1 counter offer to answer: 1970 Ford Mustang Mach 1, $18,000')
         self.assertNotIn('offer_to_answer', kinds(self.get(self.owner)))
 
     def test_incomplete_drafts_name_what_is_missing(self):

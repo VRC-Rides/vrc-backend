@@ -6,7 +6,7 @@ from organizations.models import OrganizationMember
 from vrcrides.geo import SUPPORTED_COUNTRIES, normalize_region, valid_postal_code
 from vrcrides.imaging import image_urls
 
-from .listing import listing_checklist
+from .listing import can_publish, is_draft, listing_checklist, owner_checklist
 from .models import Package, Vehicle, VehicleImage
 
 PUBLIC_FIELDS = [
@@ -20,7 +20,7 @@ PUBLIC_FIELDS = [
 # Never public: registration_number, address_line, postal_code, pickup_instructions.
 OWNER_EXTRA_FIELDS = [
     'organization', 'registration_number', 'address_line', 'postal_code', 'pickup_instructions', 'checklist',
-    'is_listed', 'updated_at',
+    'is_listed', 'is_draft', 'can_publish', 'published_at', 'updated_at',
 ]
 
 
@@ -115,6 +115,8 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
     seats = serializers.IntegerField(source='capacity', required=False, min_value=1, max_value=60)
     checklist = serializers.SerializerMethodField()
     is_listed = serializers.SerializerMethodField()
+    is_draft = serializers.SerializerMethodField()
+    can_publish = serializers.SerializerMethodField()
     registration_number = serializers.CharField(max_length=40)
     organization = serializers.PrimaryKeyRelatedField(read_only=True)
 
@@ -123,7 +125,7 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
         fields = PUBLIC_FIELDS + OWNER_EXTRA_FIELDS
         read_only_fields = [
             'id', 'era', 'category', 'currency', 'created_at', 'updated_at', 'images', 'owner', 'addons',
-            'checklist', 'is_listed', 'organization', 'for_sale_listing_id',
+            'checklist', 'is_listed', 'is_draft', 'can_publish', 'published_at', 'organization', 'for_sale_listing_id',
         ]
         extra_kwargs = {
             'name': {'required': False, 'allow_blank': True},
@@ -131,7 +133,13 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
         }
 
     def get_checklist(self, obj):
-        return listing_checklist(obj)
+        return owner_checklist(obj)
+
+    def get_is_draft(self, obj):
+        return is_draft(obj)
+
+    def get_can_publish(self, obj):
+        return can_publish(obj)
 
     def get_is_listed(self, obj):
         return all(item['done'] for item in listing_checklist(obj))

@@ -15,6 +15,10 @@ class PaymentSerializer(serializers.ModelSerializer):
     # Transient gateway data the client needs to complete the charge (Stripe
     # client_secret). Populated on create/resume only; null on list/retrieve.
     provider_data = serializers.SerializerMethodField()
+    # What the payment was for, so lists can name the car and dates instead of "#14".
+    vehicle_name = serializers.CharField(source='booking.vehicle.name', read_only=True)
+    trip_start = serializers.DateTimeField(source='booking.start_at', read_only=True)
+    trip_end = serializers.DateTimeField(source='booking.end_at', read_only=True)
 
     class Meta:
         model = Payment
@@ -24,7 +28,7 @@ class PaymentSerializer(serializers.ModelSerializer):
             'charge_id', 'payment_method_id', 'settlement_currency', 'settlement_amount', 'exchange_rate',
             'payout_status', 'payout_reference', 'payout_attempts', 'payout_last_error', 'payout_due_at',
             'payout_hold', 'payout_hold_reason', 'payout_started_at', 'transfer_amount', 'transfer_currency',
-            'transfer_reversed_amount', 'dispute_status', 'created_at', 'updated_at', 'provider_data',
+            'transfer_reversed_amount', 'dispute_status', 'created_at', 'updated_at', 'provider_data', 'vehicle_name', 'trip_start', 'trip_end',
         ]
         read_only_fields = fields
 
