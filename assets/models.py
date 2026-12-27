@@ -1,5 +1,6 @@
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils import timezone
 
 from assets.search_terms import proper_make
 from vrcrides.geo import currency_for_country, default_timezone_for, era_for_year
@@ -125,9 +126,14 @@ class Vehicle(models.Model):
             self.timezone = default_timezone_for(self.country, self.state)
         if not self.name and (self.year or self.make or self.model):
             self.name = ' '.join(str(p) for p in (self.year, self.make, self.model) if p)
+        extra_fields = {'era', 'category', 'currency', 'timezone', 'name'}
+        # A car saved live (seed, admin site, import) has been published, so pausing it later is not a draft.
+        if self.is_active and self.published_at is None:
+            self.published_at = timezone.now()
+            extra_fields.add('published_at')
         update_fields = kwargs.get('update_fields')
         if update_fields is not None:
-            kwargs['update_fields'] = set(update_fields) | {'era', 'category', 'currency', 'timezone', 'name'}
+            kwargs['update_fields'] = set(update_fields) | extra_fields
         super().save(*args, **kwargs)
 
 

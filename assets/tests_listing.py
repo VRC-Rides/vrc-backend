@@ -32,6 +32,18 @@ class EraTests(APITestCase):
                          ['vintage', 'classic', 'classic', 'retro', 'retro', 'modern'])
 
 
+class PublishedDateTests(APITestCase):
+    def test_a_car_saved_live_by_a_script_counts_as_published_so_pausing_it_is_not_a_draft(self):
+        # Seeds, the admin site and imports save cars live without pressing Publish.
+        car = make_car(make_org(make_user('script.owner@example.com')))
+        self.assertTrue(car.is_active)
+        self.assertIsNotNone(car.published_at)
+        car.is_active = False
+        car.save(update_fields=['is_active'])
+        car.refresh_from_db()
+        self.assertIsNotNone(car.published_at)
+
+
 class ListMyCarTests(StripeMixin, APITestCase):
     def setUp(self):
         super().setUp()
