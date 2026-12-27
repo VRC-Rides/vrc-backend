@@ -1,6 +1,8 @@
 #!/bin/bash
 # Removes the test site. The backup bucket and the VM disk are kept (delete them by hand if wanted).
 set -euo pipefail
+# Git Bash on Windows would turn "/vrcrides/..." into a Windows path before aws sees it.
+export MSYS_NO_PATHCONV=1
 REGION="${REGION:-us-west-2}"
 : "${VRC_ACCOUNT_ID:?}"
 [ "$(aws sts get-caller-identity --query Account --output text)" = "$VRC_ACCOUNT_ID" ] || { echo "Wrong account" >&2; exit 1; }
