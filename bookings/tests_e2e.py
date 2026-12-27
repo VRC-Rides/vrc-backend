@@ -117,6 +117,13 @@ class E2EBase(StripeMixin, APITestCase):
         # Owner finished Stripe onboarding; the account.updated event makes us re-read Stripe.
         self.stripe.accounts[account_id] = {'transfers': 'active', 'payouts': 'active', 'requirements_status': 'none', 'requirements_due': [], 'requirements_errors': False}
         self.webhook({'id': f'evt_acct_{org.id}', 'type': 'account.updated', 'data': {'object': {'id': account_id}}})
+        # Nothing is live until the owner presses Publish.
+        self.as_user(owner)
+        mine = self.client.get('/api/vehicles/mine/')
+        self.assertEqual(mine.status_code, 200, mine.data)
+        for draft in mine.data:
+            if draft['can_publish']:
+                self.ok(self.client.post(f"/api/vehicles/{draft['id']}/publish/", {}, format='json'))
         return org
 
     def add_licence(self, user):

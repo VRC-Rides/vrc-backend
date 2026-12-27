@@ -14,6 +14,7 @@ from assets.models import Package, Vehicle
 from bookings.models import Booking
 from bookings.services import create_booking
 from organizations.models import Organization
+from payments.models import OrganizationPaymentSettings
 from vrcrides.geo import era_for_year
 from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car
 
@@ -66,18 +67,58 @@ class ListMyCarTests(StripeMixin, APITestCase):
         self.assertEqual(Organization.objects.filter(owner=self.member).count(), 1)
         self.assertEqual(len(self.client.get(reverse('vehicle-mine')).data), 2)
 
-    def test_new_car_is_unlisted_until_checklist_complete(self):
+    def test_new_car_is_a_draft_without_the_switched_on_item(self):
         res = self.client.post(reverse('vehicle-list'), CAR, format='json')
+        self.assertTrue(res.data['is_draft'])
+        self.assertFalse(res.data['is_active'])
+        self.assertFalse(res.data['can_publish'])
         checklist = {c['code']: c['done'] for c in res.data['checklist']}
         self.assertEqual(checklist, {'owner_approved': False, 'payouts_enabled': False, 'daily_rate': True,
-                                     'photo': False, 'active': True, 'not_under_offer': True})
+                                     'photo': False, 'not_under_offer': True})
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(reverse('vehicle-list')).data['results'], [])
         self.assertEqual(self.client.get(reverse('vehicle-detail', args=[res.data['id']])).status_code, 404)
 
-    def test_turning_a_car_on_needs_a_photo_and_a_daily_rate(self):
-        res = self.client.post(reverse('vehicle-list'), {**CAR, 'is_active': False}, format='json')
-        self.assertEqual(res.status_code, 201, res.data)
+    def test_client_cannot_create_a_car_already_switched_on(self):
+        res = self.client.post(reverse('vehicle-list'), {**CAR, 'is_active': True}, format='json')
+        self.assertFalse(Vehicle.objects.get(pk=res.data['id']).is_active)
+
+    def test_completing_the_list_does_not_put_the_car_live_and_publish_does(self):
+        res = self.client.post(reverse('vehicle-list'), CAR, format='json')
+        url = reverse('vehicle-detail', args=[res.data['id']])
+        publish = reverse('vehicle-publish', args=[res.data['id']])
+        early = self.client.post(publish)
+        self.assertEqual(early.status_code, 400)
+        self.assertIn('photo', str(early.data).lower())
+        org = Organization.objects.get(owner=self.member)
+        org.is_verified = True
+        org.save()
+        pay, _ = OrganizationPaymentSettings.objects.get_or_create(organization=org)
+        pay.stripe_account_id, pay.stripe_payouts_enabled = 'acct_t', True
+        pay.stripe_details_submitted = pay.stripe_charges_enabled = pay.stripe_transfers_active = True
+        pay.save()
+        Vehicle.objects.get(pk=res.data['id']).images.create(image='vehicles/x/photo.jpg', position=1)
+        done = self.client.get(url)
+        self.assertTrue(done.data['can_publish'])
+        self.assertFalse(done.data['is_active'])
+        self.assertFalse(done.data['is_listed'])
+        direct = self.client.patch(url, {'is_active': True}, format='json')
+        self.assertEqual(direct.status_code, 400)
+        ok = self.client.post(publish)
+        self.assertEqual(ok.status_code, 200, ok.data)
+        self.assertTrue(ok.data['is_active'])
+        self.assertTrue(ok.data['is_listed'])
+        self.assertFalse(ok.data['is_draft'])
+        self.assertIn('active', [c['code'] for c in ok.data['checklist']])
+        paused = self.client.patch(url, {'is_active': False}, format='json')
+        self.assertFalse(paused.data['is_active'])
+        self.assertFalse(paused.data['is_draft'])
+        back = self.client.patch(url, {'is_active': True}, format='json')
+        self.assertEqual(back.status_code, 200, back.data)
+
+    def test_turning_a_paused_car_on_needs_a_photo_and_a_daily_rate(self):
+        res = self.client.post(reverse('vehicle-list'), CAR, format='json')
+        Vehicle.objects.filter(pk=res.data['id']).update(published_at=timezone.now(), is_active=False)
         url = reverse('vehicle-detail', args=[res.data['id']])
         no_photo = self.client.patch(url, {'is_active': True}, format='json')
         self.assertEqual(no_photo.status_code, 400)
