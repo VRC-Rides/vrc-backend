@@ -25,3 +25,6 @@
 	}
 	reverse_proxy api:8000
 }
+
+# Extra sites added on some hosts (for example the test-mail inbox on AWS: deploy/aws/mail.caddy).
+import /etc/caddy/extra/*.caddy
