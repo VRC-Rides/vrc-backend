@@ -87,6 +87,9 @@ class Command(BaseCommand):
         if reason:
             raise CommandError(reason)
         manifest = json.loads((CATALOGUE / 'manifest.json').read_text(encoding='utf-8'))
+        # Internet-facing test sites set their own password (never printed); others use the public one.
+        self.password = os.getenv('DEMO_PASSWORD', '') or PASSWORD
+        shown = 'set by DEMO_PASSWORD' if self.password != PASSWORD else PASSWORD
 
         with transaction.atomic():
             admin = self.user('admin@example.com', 'Ada', 'Admin', 'US', admin=True)
@@ -125,7 +128,7 @@ class Command(BaseCommand):
             ).exclude(pk__in=kept).update(is_active=False)
 
         self.stdout.write(self.style.SUCCESS(
-            f'Demo data ready: {rentals} cars to rent, {len(orgs)} owners. Logins (password {PASSWORD}): '
+            f'Demo data ready: {rentals} cars to rent, {len(orgs)} owners. Logins (password {shown}): '
             'admin@example.com, owner@example.com (Boise, two 1977 cars), owner.ca@example.com (Toronto), '
             'renter@example.com (approved license), plus the other owners in the manifest.'
         ))
@@ -145,8 +148,8 @@ class Command(BaseCommand):
             'first_name': first, 'last_name': last, 'country': country,
             'role': User.Role.ADMIN if admin else User.Role.MEMBER, 'is_staff': admin,
         })
-        if created or not user.has_usable_password():
-            user.set_password(PASSWORD)
+        if created or not user.has_usable_password() or self.password != PASSWORD:
+            user.set_password(self.password)
             user.save(update_fields=['password'])
         if user.email_verified_at is None:  # demo accounts can book, list and message at once
             User.objects.filter(pk=user.pk).update(email_verified_at=timezone.now())

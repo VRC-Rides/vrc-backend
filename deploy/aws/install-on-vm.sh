@@ -1,10 +1,11 @@
 #!/bin/bash
 # Runs ON the test VM (sent by up.sh through SSM). Safe to run again:
+#   - the code comes from the source bucket (no GitHub key on the VM);
 #   - passwords, database and data are made once and then kept;
 #   - Stripe and map keys are copied from SSM on EVERY run, so keys added later are applied.
 set -euo pipefail
-REGION="${REGION:?}"; WEB_DOMAIN="${WEB_DOMAIN:?}"; API_DOMAIN="${API_DOMAIN:?}"; BRANCH="${BRANCH:-main}"
-ROOT="${ROOT:-/opt/vrcrides}"; SSH_DIR="${SSH_DIR:-/root/.ssh}"
+REGION="${REGION:?}"; WEB_DOMAIN="${WEB_DOMAIN:?}"; API_DOMAIN="${API_DOMAIN:?}"; SRC="${SRC:?}"
+ROOT="${ROOT:-/opt/vrcrides}"
 BOOTSTRAP_FLAG="${BOOTSTRAP_FLAG:-/var/lib/vrcrides-bootstrap-done}"
 P=/vrcrides/staging
 param() { aws ssm get-parameter --region "$REGION" --with-decryption --name "$P/$1" --query Parameter.Value --output text 2>/dev/null || true; }
@@ -23,13 +24,21 @@ set_line() {
 until [ -f "$BOOTSTRAP_FLAG" ]; do sleep 5; done
 mkdir -p "$ROOT" && cd "$ROOT"
 
+# The code of both repos from the source bucket. Settings files made on this VM are carried over.
 for repo in vrc-backend vrc-web; do
-  key=$SSH_DIR/$repo; mkdir -p "$SSH_DIR"; chmod 700 "$SSH_DIR"
-  param "deploy-key-$repo" > "$key"; chmod 600 "$key"
-  export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
-  if [ ! -d "$repo" ]; then git clone --branch "$BRANCH" "git@github.com:VRC-Rides/$repo.git" "$repo"
-  else git -C "$repo" fetch origin "$BRANCH" && git -C "$repo" checkout "$BRANCH" && git -C "$repo" pull --ff-only; fi
-  git -C "$repo" config core.sshCommand "ssh -i $key -o IdentitiesOnly=yes"
+  new="$ROOT/.new-$repo"; old="$ROOT/.old-$repo"
+  rm -rf -- "${new:?}" "${old:?}"; mkdir -p "$new"
+  aws s3 cp "$SRC/$repo.tar.gz" "$ROOT/$repo.tar.gz" --only-show-errors \
+    || { echo "No code for $repo in $SRC (run its staging-source workflow)." >&2; exit 1; }
+  tar -xzf "$ROOT/$repo.tar.gz" -C "$new"
+  echo "$repo at $(gunzip -c "$ROOT/$repo.tar.gz" | git get-tar-commit-id 2>/dev/null || echo unknown)"
+  if [ -d "$ROOT/$repo" ]; then
+    for f in deploy/staging/.env deploy/staging/backend.env; do
+      if [ -f "$ROOT/$repo/$f" ]; then cp -p "$ROOT/$repo/$f" "$new/$f"; fi
+    done
+    mv "$ROOT/$repo" "$old"
+  fi
+  mv "$new" "$ROOT/$repo"; rm -rf -- "${old:?}"
 done
 
 cd "$ROOT/vrc-backend/deploy/staging"
@@ -60,6 +69,9 @@ if [ ! -f backend.env ]; then
   set_line backend.env EMAIL_USE_SSL False
   chmod 600 backend.env
 fi
+
+# The demo accounts' password on this internet-facing site (the public demo password is not used here).
+if [ -z "$(param demo-password)" ]; then put_secret demo-password "Vrc-$(rand 12)"; fi
 
 # Every run: test keys from SSM (empty when not set yet). Changed keys make compose rebuild the web
 # app (they are build arguments) and recreate the API containers.

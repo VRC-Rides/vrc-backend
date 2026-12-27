@@ -6,13 +6,20 @@ Description: >
   SSM Session Manager.
 
 Parameters:
+  # Graviton (arm64) Spot: 4 GB for about a third of the on-demand price, so the whole site stays
+  # under the $20 a month agreed for this account. A Spot interruption stops the VM (disk kept) and AWS
+  # starts it again when capacity returns. UseSpot=false makes it on-demand (about $25 a month more).
   InstanceType:
     Type: String
-    Default: t3.medium
-    AllowedValues: [t3.small, t3.medium, t3.large]
+    Default: t4g.medium
+    AllowedValues: [t4g.small, t4g.medium, t4g.large]
+  UseSpot:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
   DiskGiB:
     Type: Number
-    Default: 40
+    Default: 30
     MinValue: 30
     MaxValue: 100
   AlertEmail:
@@ -20,10 +27,13 @@ Parameters:
     Description: Gets the budget and "VM is down" alerts.
   MonthlyBudgetUsd:
     Type: Number
-    Default: 60
+    Default: 20
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+
+Conditions:
+  Spot: !Equals [!Ref UseSpot, "true"]
 
 Resources:
   WebSecurityGroup:
@@ -82,6 +92,10 @@ Resources:
                 Resource:
                   - !GetAtt BackupBucket.Arn
                   - !Sub "${BackupBucket.Arn}/*"
+              - Sid: Code
+                Effect: Allow
+                Action: [s3:GetObject]
+                Resource: !Sub arn:aws:s3:::vrcrides-source-${AWS::AccountId}/*
               - Sid: Settings
                 Effect: Allow
                 Action: [ssm:GetParameter, ssm:GetParametersByPath]
@@ -92,11 +106,25 @@ Resources:
     Properties:
       Roles: [!Ref InstanceRole]
 
+  VmLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
+        InstanceMarketOptions: !If
+          - Spot
+          - MarketType: spot
+            SpotOptions: { SpotInstanceType: persistent, InstanceInterruptionBehavior: stop }
+          - !Ref AWS::NoValue
+
   Vm:
     Type: AWS::EC2::Instance
     Properties:
       ImageId: !Ref LatestAmiId
       InstanceType: !Ref InstanceType
+      LaunchTemplate:
+        LaunchTemplateId: !Ref VmLaunchTemplate
+        Version: !GetAtt VmLaunchTemplate.LatestVersionNumber
       IamInstanceProfile: !Ref InstanceProfile
       SecurityGroupIds: [!GetAtt WebSecurityGroup.GroupId]
       MetadataOptions: { HttpTokens: required, HttpEndpoint: enabled }
@@ -114,7 +142,7 @@ Resources:
           dnf -y install docker git cronie
           systemctl enable --now docker crond
           mkdir -p /usr/local/lib/docker/cli-plugins
-          curl -fsSL "https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64" \
+          curl -fsSL "https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-$(uname -m)" \
             -o /usr/local/lib/docker/cli-plugins/docker-compose
           chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
           # 2 GB swap so image builds do not run out of memory on 4 GB.
@@ -166,10 +194,10 @@ Resources:
       TopicName: vrcrides-staging-alerts
       Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
 
-  VmRecover:
+  VmDown:
     Type: AWS::CloudWatch::Alarm
     Properties:
-      AlarmDescription: VRC staging VM failed its system check; AWS moves it to healthy hardware.
+      AlarmDescription: VRC staging VM failed its system check (Spot VMs cannot use EC2 auto-recovery; reboot or stop/start it).
       Namespace: AWS/EC2
       MetricName: StatusCheckFailed_System
       Dimensions: [{ Name: InstanceId, Value: !Ref Vm }]
@@ -179,7 +207,6 @@ Resources:
       Threshold: 1
       ComparisonOperator: GreaterThanOrEqualToThreshold
       AlarmActions:
-        - !Sub arn:aws:automate:${AWS::Region}:ec2:recover
         - !Ref Alerts
 
   MonthlyBudget:

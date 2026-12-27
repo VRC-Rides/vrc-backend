@@ -4,7 +4,8 @@
 #   bash deploy/aws/tests/dry_run.sh
 # Checks: a first install without keys, a second run that adds Stripe and map keys (applied, the
 # three test webhooks made, passwords and data kept), CHANGE_KEYS=1 swapping the Stripe key
-# (webhooks remade), and a live key refused.
+# (webhooks remade), a live key refused, the GitHub Actions way (no questions)
+# and a failed install on the VM failing the run.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; AWS_DIR="$(dirname "$HERE")"
 PY="$(for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { echo "$c"; break; }; done)"
@@ -32,13 +33,21 @@ cat > "$FAKE/bin/docker" <<'EOF'
 echo "docker $*" >> "$FAKE/docker.log"
 case "$*" in *hash-password*) echo '$2a$14$fakehashfakehashfakehashfakehashfakehashfakehash';; esac
 EOF
+REPO_ROOT="$(dirname "$(dirname "$AWS_DIR")")"
 cat > "$FAKE/bin/git" <<EOF
 #!/bin/bash
 echo "git \$*" >> "\$FAKE/git.log"
-if [ "\$1" = clone ]; then
-  dest="\${@: -1}"; mkdir -p "\$dest"
-  case "\$dest" in *vrc-backend) cp -r "$(dirname "$AWS_DIR")" "\$dest/deploy";; esac
-fi
+case "\$*" in
+  *archive*) tar -czf - -C "$REPO_ROOT" deploy ;;
+  *rev-parse*) echo abc1234 ;;
+  *get-tar-commit-id*) cat > /dev/null; echo abc1234fakecommit ;;
+esac
+EOF
+# Windows tar reads "C:/..." as a remote host; the VM's tar does not need this.
+REAL_TAR="$(command -v tar)"
+cat > "$FAKE/bin/tar" <<EOF
+#!/bin/bash
+exec "$REAL_TAR" --force-local "\$@"
 EOF
 chmod +x "$FAKE/bin/"*
 export PATH="$FAKE/bin:$PATH"
@@ -49,6 +58,8 @@ FAKE_BASH="$(cygpath -w "$BASH" 2>/dev/null || echo "$BASH")"; export FAKE_BASH
 for _ in $(seq 50); do [ -s "$FAKE/stripe.port" ] && break; sleep 0.1; done
 export STRIPE_API="http://127.0.0.1:$(cat "$FAKE/stripe.port")"
 
+mkdir -p "$FAKE/s3" "$FAKE/webcode/app"; echo web > "$FAKE/webcode/app/page.txt"
+tar -czf "$FAKE/s3/vrc-web.tar.gz" -C "$FAKE/webcode" app
 export VRC_ACCOUNT_ID=111122223333 ALERT_EMAIL=alerts@example.com FAKE_ACCOUNT=111122223333
 ssm() { cat "$FAKE/ssm/vrcrides__staging__$1" 2>/dev/null || true; }
 VMDIR="$FAKE/vm/opt/vrc-backend/deploy/staging"
@@ -64,7 +75,8 @@ check "website password stored in SSM" "[ -n \"\$(ssm web-password)\" ]"
 check "no Stripe key on the VM" "[ -z \"\$(line backend.env STRIPE_SECRET_KEY)\" ]"
 check "no webhooks made" "[ \"\$(creates)\" = 0 ] || [ ! -f '$FAKE/stripe.log' ]"
 check "mail goes to Mailpit" "[ \"\$(line backend.env EMAIL_HOST)\" = mailpit ]"
-check "two read-only deploy keys added" "[ \"\$(grep -c 'deploy-key add' '$FAKE/gh.log')\" = 2 ]"
+check "code uploaded and unpacked on the VM" "[ -s '$FAKE/s3/vrc-backend.tar.gz' ] && grep -q 'vrc-backend at abc1234fakecommit' '$FAKE/vm/install.log' && [ -f '$FAKE/vm/opt/vrc-web/app/page.txt' ]"
+check "no GitHub key made or used" "[ ! -f '$FAKE/gh.log' ] && ! grep -q deploy-key '$FAKE/aws.log'"
 check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
 db1="$(line .env DB_PASSWORD)"; sk1="$(line backend.env SECRET_KEY)"; web1="$(ssm web-password)"
 acc1="$(line .env STAGING_ACCESS_KEY)"; hash1="$(line .env STAGING_BASIC_HASH)"
@@ -112,5 +124,17 @@ check "VM settings unchanged" "[ \"\$(cat '$VMDIR/backend.env')\" = \"\$before\"
 echo "Run 6: wrong AWS account is refused"
 if printf '' | FAKE_ACCOUNT=999999999999 bash "$AWS_DIR/up.sh" > "$FAKE/run6.log" 2>&1; then rc=0; else rc=$?; fi
 check "stopped before doing anything" "[ $rc != 0 ] && grep -q 'not 111122223333' '$FAKE/run6.log'"
+
+echo "Run 7: as GitHub Actions runs it (NO_PROMPT=1)"
+demo1="$(ssm demo-password)"
+if NO_PROMPT=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run7.log" 2>&1; then rc=0; else rc=$?; fi
+check "finished without asking" "[ $rc = 0 ] && grep -q 'INSTALL DONE' '$FAKE/run7.log' && ! grep -q 'Enter to skip' '$FAKE/run7.log'"
+check "settings files kept across a code update" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ]"
+check "demo password made once and kept" "[ -n '$demo1' ] && [ \"\$(ssm demo-password)\" = '$demo1' ]"
+check "keys from earlier runs still applied" "[ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_second ]"
+
+echo "Run 8: a failed install on the VM fails the run"
+if NO_PROMPT=1 FAKE_INSTALL_FAILS=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run8.log" 2>&1; then rc=0; else rc=$?; fi
+check "stopped with an error" "[ $rc != 0 ] && grep -q 'did not finish' '$FAKE/run8.log'"
 
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi

@@ -1,0 +1,109 @@
+# The private test site (staging.vrcrides.com) in the VRC Rides AWS account 830406157030.
+# Signs in through the role vrcrides-github-infra (deploy/aws/bootstrap.yml), which trusts only this
+# file on main in the environment "staging". No AWS key is stored anywhere.
+#   gh workflow run staging.yml -f task=up
+name: staging
+on:
+  workflow_dispatch:
+    inputs:
+      task:
+        description: What to do
+        type: choice
+        options: [check, up, seed, restore-test, status, logins, stop, start, down, vm]
+        default: check
+      command:
+        description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
+        required: false
+        default: ""
+permissions:
+  id-token: write
+  contents: read
+concurrency: { group: staging, cancel-in-progress: false }
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 90
+    defaults: { run: { working-directory: deploy/aws } }
+    env:
+      REGION: us-west-2
+      VRC_ACCOUNT_ID: ${{ vars.VRC_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: us-west-2
+          role-duration-seconds: 7200
+      - name: Confirm the VRC Rides account
+        run: |
+          acct="$(aws sts get-caller-identity --query Account --output text)"
+          echo "Signed in to $acct"
+          [ "$acct" = "$VRC_ACCOUNT_ID" ] && [ "$acct" = 830406157030 ] || { echo "Wrong account"; exit 1; }
+      - name: check
+        if: inputs.task == 'check'
+        run: |
+          aws cloudformation describe-stacks --region "$REGION" --stack-name vrcrides-staging \
+            --query 'Stacks[0].[StackStatus,Outputs]' --output text 2>&1 || echo "No test-site stack yet"
+          aws ec2 describe-instances --region "$REGION" --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,Tags[?Key==`Name`]|[0].Value]' --output text
+          aws ec2 describe-addresses --region "$REGION" --query 'Addresses[].[PublicIp,InstanceId]' --output text
+          aws cloudformation list-stacks --region "$REGION" --query 'StackSummaries[?StackStatus!=`DELETE_COMPLETE`].[StackName,StackStatus]' --output text
+          aws budgets describe-budgets --account-id "$VRC_ACCOUNT_ID" --query 'Budgets[].[BudgetName,BudgetLimit.Amount,CalculatedSpend.ActualSpend.Amount,CalculatedSpend.ForecastedSpend.Amount]' --output text 2>&1 || true
+          aws service-quotas get-service-quota --region "$REGION" --service-code ec2 --quota-code L-34B43A08 --query 'Quota.[QuotaName,Value]' --output text 2>&1 || true
+      - name: up
+        if: inputs.task == 'up'
+        env:
+          NO_PROMPT: "1"
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: bash up.sh
+      - name: seed
+        if: inputs.task == 'seed'
+        run: |
+          bash vm.sh '$C run --rm -T -e ALLOW_DEMO_SEED=yes -e DEMO_PASSWORD="$(param demo-password)" api python manage.py seed_demo_data
+          $C exec -T api python manage.py make_photo_versions >/dev/null || true'
+      - name: restore-test
+        if: inputs.task == 'restore-test'
+        run: |
+          bash vm.sh 'set -e
+          $C exec -T backup sh /usr/local/bin/backup.sh
+          bucket="$(aws s3 ls | awk "/vrcrides-staging-backups-/{print \$3}")"
+          aws s3 sync /var/lib/docker/volumes/vrc-staging_backups/_data "s3://$bucket/db/" --sse AES256 --only-show-errors
+          latest="$(ls -1t /var/lib/docker/volumes/vrc-staging_backups/_data/vrcrides-*.dump | head -n1)"
+          echo "copy in S3:"; aws s3 ls "s3://$bucket/db/$(basename "$latest")"
+          # Restore the copy fetched back from S3, not the local file.
+          aws s3 cp "s3://$bucket/db/$(basename "$latest")" /var/lib/docker/volumes/vrc-staging_backups/_data/vrcrides-99991231T000000Z.dump --only-show-errors
+          $C exec -T backup sh /usr/local/bin/restore-test.sh
+          rm -f /var/lib/docker/volumes/vrc-staging_backups/_data/vrcrides-99991231T000000Z.dump'
+      - name: status
+        if: inputs.task == 'status'
+        run: |
+          aws budgets describe-budgets --account-id "$VRC_ACCOUNT_ID" --query 'Budgets[].[BudgetName,BudgetLimit.Amount,CalculatedSpend.ActualSpend.Amount,CalculatedSpend.ForecastedSpend.Amount]' --output text
+          aws budgets describe-notifications-for-budget --account-id "$VRC_ACCOUNT_ID" --budget-name vrcrides-staging-monthly --output text
+          aws sns list-subscriptions --region "$REGION" --query 'Subscriptions[].[TopicArn,Protocol,SubscriptionArn]' --output text | sed 's/[^ \t]*@[^ \t]*/<email>/g'
+          aws cloudwatch describe-alarms --region "$REGION" --query 'MetricAlarms[].[AlarmName,StateValue]' --output text
+          aws ec2 describe-instances --region "$REGION" --filters Name=tag:Name,Values=vrcrides-staging --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,InstanceLifecycle,PublicIpAddress]' --output text
+          aws dlm get-lifecycle-policies --region "$REGION" --output text
+          bash vm.sh '$C ps --format "{{.Service}} {{.Status}}"; df -h / | tail -1; free -m | head -2' || true
+      - name: logins
+        if: inputs.task == 'logins'
+        env:
+          SEAL_CERT: ${{ vars.SEAL_CERT }}
+        run: bash seal.sh
+      - uses: actions/upload-artifact@v4
+        if: inputs.task == 'logins'
+        with: { name: sealed, path: deploy/aws/sealed.pem, retention-days: 1 }
+      - name: stop
+        if: inputs.task == 'stop'
+        run: aws ec2 stop-instances --region "$REGION" --instance-ids "$(aws cloudformation describe-stacks --region "$REGION" --stack-name vrcrides-staging --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)" --output text
+      - name: start
+        if: inputs.task == 'start'
+        run: aws ec2 start-instances --region "$REGION" --instance-ids "$(aws cloudformation describe-stacks --region "$REGION" --stack-name vrcrides-staging --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)" --output text
+      - name: down
+        if: inputs.task == 'down'
+        run: bash down.sh
+      - name: vm
+        if: inputs.task == 'vm'
+        env:
+          VM_COMMAND: ${{ inputs.command }}
+        run: bash vm.sh "$VM_COMMAND"

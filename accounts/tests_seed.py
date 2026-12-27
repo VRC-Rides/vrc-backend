@@ -171,3 +171,31 @@ class SeedCatalogueTests(TestCase):
     def test_seeding_again_keeps_the_same_photo_files(self):
         # Pages cache photo addresses; replacing files on every run would break them.
         self.assertEqual(sorted(VehicleImage.objects.values_list('pk', 'image')), self.first_photos)
+
+
+class SeedDemoPasswordTests(TestCase):
+    """Internet-facing test sites set their own demo password; it is never printed."""
+
+    def seed(self, env):
+        from io import StringIO
+        out = StringIO()
+        tmp = tempfile.mkdtemp(prefix='vrc-seed-pw-')
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        with override_settings(MEDIA_ROOT=tmp, ENVIRONMENT='staging', DEBUG=False), \
+                patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes', **env}):
+            call_command('seed_demo_data', stdout=out)
+        return out.getvalue()
+
+    def test_demo_password_from_the_environment_replaces_the_public_one(self):
+        self.seed({'DEMO_PASSWORD': ''})
+        printed = self.seed({'DEMO_PASSWORD': 'Staging-only-9f3k'})
+        for email in ('admin@example.com', 'renter@example.com', 'owner@example.com'):
+            user = User.objects.get(email=email)
+            self.assertTrue(user.check_password('Staging-only-9f3k'), email)
+            self.assertFalse(user.check_password('Demo@1977'), email)
+        self.assertNotIn('Staging-only-9f3k', printed)
+        self.assertNotIn('Demo@1977', printed)
+
+    def test_without_it_the_public_demo_password_is_used(self):
+        self.seed({'DEMO_PASSWORD': ''})
+        self.assertTrue(User.objects.get(email='renter@example.com').check_password('Demo@1977'))
