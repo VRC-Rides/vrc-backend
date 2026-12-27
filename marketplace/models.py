@@ -209,3 +209,11 @@ class SavedSearch(models.Model):
 
     class Meta:
         ordering = ['-created_at']
+
+    def dates_passed(self) -> bool:
+        """True when the saved trip dates are all in the past (no alerts then)."""
+        from django.utils import timezone
+        from django.utils.dateparse import parse_date
+
+        end = parse_date(str((self.params or {}).get('end_date') or ''))
+        return bool(end and end < timezone.localdate())
