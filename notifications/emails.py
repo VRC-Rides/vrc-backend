@@ -80,12 +80,18 @@ def booking_created(ctx: dict) -> tuple[str, str]:
     return subject, body
 
 
+# Never promise cover: a personal or owner's policy may not cover a rental (2026-12-27).
+INSURANCE_NOTE = ("Before you drive, check with the insurer that the policy covers this rental: "
+                  "many policies may not cover renting or lending a car. VRC Rides does not provide insurance.")
+
+
 def payment_succeeded(ctx: dict) -> tuple[str, str]:
     subject = f"Payment received. Booking #{ctx['booking_id']} is confirmed"
     body = (
         f"{_greeting(ctx)}\n\n"
         f"We've received your payment of {ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
         f"Your booking is now confirmed.\n\n"
+        f"{INSURANCE_NOTE}\n\n"
         f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
     )
@@ -220,7 +226,7 @@ SIMPLE = {
     "owner_trip_reminder": ("Trip tomorrow: {vehicle_name}", "Booking #{booking_id} for {vehicle_name} starts {start_date}. Get the car ready for check-in.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
     "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document within {window_minutes} minutes to keep the booking.", "/dashboard/bookings/{booking_id}"),
-    "insurance_verified": ("Insurance accepted: you can pay now", "Your insurance proof for booking #{booking_id} was accepted. Pay within {window_minutes} minutes to confirm the booking.", "/dashboard/bookings/{booking_id}"),
+    "insurance_verified": ("Insurance accepted: you can pay now", "Your insurance proof for booking #{booking_id} was accepted. Pay within {window_minutes} minutes to confirm the booking.\n\n" + INSURANCE_NOTE, "/dashboard/bookings/{booking_id}"),
 }
 
 

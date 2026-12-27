@@ -30,8 +30,9 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 5. Create an admin: `docker compose -f docker-compose.staging.yml run --rm api python manage.py createsuperuser`
 6. Optional demo data: `... run --rm -e ALLOW_DEMO_SEED=yes api python manage.py seed_demo_data`
 7. Optional map positions for existing cars: `... run --rm api python manage.py geocode_vehicles`
-8. Stripe test-mode dashboard: add the three webhook endpoints from DEPLOYMENT.md
-   (`https://api.staging.example.com/api/webhooks/stripe/`, `.../stripe/connect/...`, `.../stripe/accounts/`).
+8. Stripe test-mode webhooks (three, see DEPLOYMENT.md): platform and connected-account events both go to
+   `https://api.staging.example.com/api/webhooks/stripe/`, Accounts v2 thin events to `.../stripe/accounts/`.
+   On AWS, `deploy/aws/up.sh` makes all three with the test key and stores their secrets.
 
 ## Check it is private and safe
 - [ ] `https://staging.example.com` asks for the password and shows the **TEST** banner.

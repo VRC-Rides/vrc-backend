@@ -7,6 +7,8 @@
 # Needs: aws CLI signed in to the VRC Rides account (e.g. AWS_PROFILE=vrcrides), gh signed in
 # with admin on the VRC-Rides repos, ssh-keygen.
 set -euo pipefail
+# Git Bash on Windows would turn "/vrcrides/..." into a Windows path before aws sees it.
+export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 REGION="${REGION:-us-west-2}"
 STACK=vrcrides-staging
@@ -24,17 +26,47 @@ if [ "$account" != "$VRC_ACCOUNT_ID" ]; then
 fi
 
 # 2. Optional test-mode keys, read without echo and stored encrypted in SSM (never in git).
+#    Asked when missing; CHANGE_KEYS=1 asks again for all of them (Enter keeps the stored one).
+#    The VM copies them on every run, so keys added or changed later are applied.
 put_secret() { aws ssm put-parameter --region "$REGION" --type SecureString --overwrite --name "$P/$1" --value "$2" >/dev/null; }
 has_param() { aws ssm get-parameter --region "$REGION" --name "$P/$1" >/dev/null 2>&1; }
-for name in stripe-secret-key stripe-publishable-key stripe-webhook-secret mapbox-token; do
-  if ! has_param "$name"; then
-    read -r -s -p "$name (Enter to skip): " value; echo
+get_secret() { aws ssm get-parameter --region "$REGION" --with-decryption --name "$P/$1" --query Parameter.Value --output text 2>/dev/null || true; }
+new_stripe_key=no
+for name in stripe-secret-key stripe-publishable-key mapbox-token; do
+  if [ "${CHANGE_KEYS:-0}" = 1 ] || ! has_param "$name"; then
+    read -r -s -p "$name (Enter to skip or keep): " value; echo
     case "$name:$value" in
-      stripe-secret-key:sk_live*|stripe-publishable-key:pk_live*) echo "Live key refused. Test keys only." >&2; exit 1;;
+      *:sk_live*|*:rk_live*|*:pk_live*) echo "Live key refused. Test keys only." >&2; exit 1;;
+      stripe-secret-key:?*) case "$value" in sk_test_*|rk_test_*) ;; *) echo "Not a Stripe test secret key." >&2; exit 1;; esac;;
+      stripe-publishable-key:?*) case "$value" in pk_test_*) ;; *) echo "Not a Stripe test publishable key." >&2; exit 1;; esac;;
     esac
-    [ -n "$value" ] && put_secret "$name" "$value"
+    if [ -n "$value" ]; then
+      put_secret "$name" "$value"
+      if [ "$name" = stripe-secret-key ]; then new_stripe_key=yes; fi
+    fi
   fi
 done
+
+# 2b. The three Stripe test webhooks the site needs (platform, connected accounts, Accounts v2).
+#     Made by script with the test key; a new key makes them again. Without a key: skipped.
+stripe_key="$(get_secret stripe-secret-key)"
+if [ -n "$stripe_key" ]; then
+  want=""
+  for pair in platform:stripe-webhook-secret connect:stripe-connect-webhook-secret accounts:stripe-accounts-webhook-secret; do
+    if [ "$new_stripe_key" = yes ] || ! has_param "${pair#*:}"; then want="$want${want:+,}${pair%%:*}"; fi
+  done
+  if [ -n "$want" ]; then
+    PY="$(for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { echo "$c"; break; }; done)"
+    [ -n "$PY" ] || { echo "Python 3 is needed to create the Stripe webhooks." >&2; exit 1; }
+    made="$(STRIPE_KEY="$stripe_key" API_DOMAIN="$API_DOMAIN" WANT="$want" "$PY" stripe_webhooks.py)"
+    while IFS='=' read -r name value; do
+      value="${value%$'\r'}"
+      if [ -n "$name" ]; then put_secret "$name" "$value"; fi
+    done <<< "$made"
+    echo "Stripe test webhooks made: $want"
+  fi
+fi
+unset stripe_key made
 
 # 3. Read-only deploy keys so the VM can pull the two private repos.
 for repo in vrc-backend vrc-web; do

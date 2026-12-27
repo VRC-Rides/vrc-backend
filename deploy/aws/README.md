@@ -43,7 +43,7 @@ before you start; prices change.
    sign-in on your computer for it (for example through the `OrganizationAccountAccessRole`).
 2. Confirm `vrcrides.com` is ours and its DNS is in GoDaddy.
 3. Optional, so payment works on the test site: Stripe **test-mode** keys from the DeepTrics LLC Stripe
-   account. Without them the site runs, but payment does not.
+   account. Without them the site runs, but payment does not. They can be added later (see below).
 4. Run, from `vrc-backend/deploy/aws`:
    `AWS_PROFILE=vrcrides VRC_ACCOUNT_ID=<id> ALERT_EMAIL=<your email> ./up.sh`
    It asks for the optional keys (hidden input, stored encrypted in AWS, never in git), creates
@@ -56,6 +56,14 @@ before you start; prices change.
 
 - `up.sh`: refuses to run in any account but VRC Rides, refuses live Stripe keys, creates the deploy keys,
   the stack, installs the site through Session Manager. Safe to run again.
-- `install-on-vm.sh`: pulls the code, makes all passwords and keys on the VM, starts the stack. Updates:
-  run `up.sh` again, or follow CHECKLIST.md.
+- Stripe webhooks: the site needs three (platform events, connected-account events, Accounts v2 thin
+  events). With a test key, `up.sh` creates all three in Stripe test mode (`stripe_webhooks.py`) and stores
+  their signing secrets in SSM. A new Stripe key makes them again; old copies are removed first.
+- `install-on-vm.sh`: pulls the code, makes the passwords once and keeps them (database, website password,
+  Django secret, access key), and copies the Stripe and map keys from SSM on **every** run.
+- Add or change keys later: run `up.sh` again. Missing keys are asked for; `CHANGE_KEYS=1 ./up.sh` asks for
+  all of them (Enter keeps the stored one). The site is rebuilt with the new keys; data and passwords stay.
+- `tests/dry_run.sh`: runs `up.sh` and `install-on-vm.sh` against stand-ins for AWS, GitHub, Docker and
+  Stripe (a first install, a second run with new keys, a key change, a live key, a wrong account). It
+  creates nothing and runs in CI.
 - `down.sh`: removes the stack; keeps the backup bucket and the disk.

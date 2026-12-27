@@ -14,7 +14,8 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APITestCase
 
-from bookings.models import Booking
+from assets.models import Vehicle
+from bookings.models import BlockedDate, Booking
 from bookings.services import BookingError, cancel_booking, create_booking
 from notifications.models import NotificationTask
 from payments.services import create_booking_payment, mark_payment_succeeded
@@ -311,6 +312,67 @@ class FavoritesAndSavedSearchTests(MarketBase):
             self.assertEqual(send_saved_search_alerts(), 0)  # nothing new since last alert
         after = NotificationTask.objects.filter(user=self.buyer, payload__event='saved_search_match').count()
         self.assertEqual(after - before, 1)
+
+
+class SavedSearchDistanceAndDatesTests(MarketBase):
+    URL = 'saved-search-list'
+
+    def save(self, params, **extra):
+        self.client.force_authenticate(self.buyer)
+        return self.client.post(reverse(self.URL), {'kind': 'rent', 'name': 'Trip', 'params': params, **extra}, format='json')
+
+    def run_alerts(self):
+        # The test car has no Stripe payouts, so treat every car as listed.
+        with patch('assets.listing.publicly_listed', side_effect=lambda qs=None: qs), \
+                self.captureOnCommitCallbacks(execute=True):
+            return send_saved_search_alerts()
+
+    def backdate(self, pk):
+        SavedSearch.objects.filter(pk=pk).update(created_at=timezone.now() - timedelta(hours=1))
+
+    def test_distance_and_dates_are_kept(self):
+        params = {'near': 'Boise', 'radius_km': 80, 'lat': '43.6', 'lng': '-116.2',
+                  'start_date': '2099-06-01', 'end_date': '2099-06-05'}
+        res = self.save(params)
+        self.assertEqual(res.status_code, 201, res.data)
+        for key, value in params.items():
+            self.assertEqual(res.data['params'][key], str(value))
+        self.assertFalse(res.data['dates_passed'])
+
+    def test_dates_passed_flag(self):
+        res = self.save({'start_date': '2020-06-01', 'end_date': '2020-06-05'})
+        self.assertEqual(res.status_code, 201, res.data)
+        self.assertTrue(res.data['dates_passed'])
+
+    def test_alert_only_counts_cars_free_on_the_dates(self):
+        start, end = timezone.localdate() + timedelta(days=30), timezone.localdate() + timedelta(days=33)
+        res = self.save({'start_date': start.isoformat(), 'end_date': end.isoformat()})
+        self.backdate(res.data['id'])
+        Vehicle.objects.filter(pk=self.car.pk).update(created_at=timezone.now())
+        BlockedDate.objects.create(vehicle=self.car, start_date=start, end_date=start)
+        self.assertEqual(self.run_alerts(), 0)  # the only car is blocked on those dates
+        BlockedDate.objects.all().delete()
+        SavedSearch.objects.filter(pk=res.data['id']).update(last_alerted_at=None)
+        self.assertEqual(self.run_alerts(), 1)
+
+    def test_alert_only_counts_cars_within_the_radius(self):
+        Vehicle.objects.filter(pk=self.car.pk).update(approx_latitude='43.615', approx_longitude='-116.202')
+        far = self.save({'lat': '47.6', 'lng': '-122.3', 'radius_km': 50})
+        near = self.save({'lat': '43.6', 'lng': '-116.2', 'radius_km': 50})
+        self.backdate(far.data['id'])
+        self.backdate(near.data['id'])
+        self.assertEqual(self.run_alerts(), 1)
+        self.assertEqual(NotificationTask.objects.filter(user=self.buyer, payload__event='saved_search_match').count(), 1)
+
+    def test_no_alerts_when_dates_have_passed(self):
+        res = self.save({'start_date': '2020-06-01', 'end_date': '2020-06-05'})
+        self.backdate(res.data['id'])
+        self.assertEqual(self.run_alerts(), 0)
+
+    def test_unknown_place_does_not_break_the_run(self):
+        res = self.save({'near': 'Nowhereville'})
+        self.backdate(res.data['id'])
+        self.assertEqual(self.run_alerts(), 0)
 
 
 class OfferThrottleTests(MarketBase):

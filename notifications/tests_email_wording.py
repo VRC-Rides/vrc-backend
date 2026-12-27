@@ -71,3 +71,26 @@ class HtmlParagraphTests(SimpleTestCase):
                     continue  # the greeting
                 with self.subTest(event=event, text=text):
                     self.assertRegex(text, r'[.!?:"]$')
+
+
+class InsuranceWordingTests(SimpleTestCase):
+    """VRC Rides provides no insurance and never promises cover (2026-12-27)."""
+
+    NOTE = 'VRC Rides does not provide insurance'
+
+    def test_insurance_accepted_email_does_not_promise_cover(self):
+        _, body = render('insurance_verified', dict(TRIP, window_minutes=30))
+        self.assertIn(self.NOTE, body)
+        self.assertIn('may not cover', body)
+
+    def test_booking_confirmed_email_asks_the_renter_to_check_their_cover(self):
+        _, body = render('payment_succeeded', dict(TRIP, amount='$612.40'))
+        self.assertIn(self.NOTE, body)
+        self.assertIn('check with the insurer', body)
+
+    def test_no_email_promises_cover(self):
+        from notifications.emails import SIMPLE
+        for key, (subject, body, _) in SIMPLE.items():
+            text = f'{subject} {body}'.lower()
+            for phrase in ("you're covered", 'you are covered', 'covered by the owner', 'fully covered'):
+                self.assertNotIn(phrase, text, key)

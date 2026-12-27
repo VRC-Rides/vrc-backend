@@ -1,0 +1,116 @@
+#!/bin/bash
+# Dry run of up.sh + install-on-vm.sh with stand-ins for aws, gh, git, docker and Stripe.
+# Creates nothing anywhere: everything happens in a temporary folder that is removed at the end.
+#   bash deploy/aws/tests/dry_run.sh
+# Checks: a first install without keys, a second run that adds Stripe and map keys (applied, the
+# three test webhooks made, passwords and data kept), CHANGE_KEYS=1 swapping the Stripe key
+# (webhooks remade), and a live key refused.
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"; AWS_DIR="$(dirname "$HERE")"
+PY="$(for c in python3 python; do command -v "$c" >/dev/null && "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { echo "$c"; break; }; done)"
+FAKE="$(mktemp -d)"; export FAKE
+STRIPE_PID=""
+cleanup() { if [ -n "$STRIPE_PID" ]; then kill "$STRIPE_PID" 2>/dev/null || true; fi; if [ -z "${KEEP:-}" ]; then rm -rf -- "$FAKE"; else echo "kept $FAKE"; fi; }
+trap cleanup EXIT
+fails=0
+check() { if eval "$2"; then echo "  ok   $1"; else echo "  FAIL $1"; fails=$((fails + 1)); fi; }
+
+# Stand-in commands, first on PATH.
+mkdir -p "$FAKE/bin"
+cat > "$FAKE/bin/aws" <<EOF
+#!/bin/bash
+# up.sh turns off Git Bash path conversion, so hand Windows python Windows paths here.
+w() { cygpath -w "\$1" 2>/dev/null || echo "\$1"; }
+FAKE="\$(w "\$FAKE")" exec "$PY" "\$(w "$HERE/fake_aws.py")" "\$@"
+EOF
+cat > "$FAKE/bin/gh" <<'EOF'
+#!/bin/bash
+echo "gh $*" >> "$FAKE/gh.log"
+EOF
+cat > "$FAKE/bin/docker" <<'EOF'
+#!/bin/bash
+echo "docker $*" >> "$FAKE/docker.log"
+case "$*" in *hash-password*) echo '$2a$14$fakehashfakehashfakehashfakehashfakehashfakehash';; esac
+EOF
+cat > "$FAKE/bin/git" <<EOF
+#!/bin/bash
+echo "git \$*" >> "\$FAKE/git.log"
+if [ "\$1" = clone ]; then
+  dest="\${@: -1}"; mkdir -p "\$dest"
+  case "\$dest" in *vrc-backend) cp -r "$(dirname "$AWS_DIR")" "\$dest/deploy";; esac
+fi
+EOF
+chmod +x "$FAKE/bin/"*
+export PATH="$FAKE/bin:$PATH"
+# The bash that runs this script also runs the VM side (on Windows, not the WSL one).
+FAKE_BASH="$(cygpath -w "$BASH" 2>/dev/null || echo "$BASH")"; export FAKE_BASH
+
+"$PY" "$HERE/fake_stripe.py" & STRIPE_PID=$!
+for _ in $(seq 50); do [ -s "$FAKE/stripe.port" ] && break; sleep 0.1; done
+export STRIPE_API="http://127.0.0.1:$(cat "$FAKE/stripe.port")"
+
+export VRC_ACCOUNT_ID=111122223333 ALERT_EMAIL=alerts@example.com FAKE_ACCOUNT=111122223333
+ssm() { cat "$FAKE/ssm/vrcrides__staging__$1" 2>/dev/null || true; }
+VMDIR="$FAKE/vm/opt/vrc-backend/deploy/staging"
+line() { grep "^$2=" "$VMDIR/$1" | cut -d= -f2-; }
+creates() { grep -c '^POST' "$FAKE/stripe.log" 2>/dev/null || true; }
+
+echo "Run 1: first install, every key skipped"
+printf '\n\n\n' | bash "$AWS_DIR/up.sh" > "$FAKE/run1.log" 2>&1 || true
+check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run1.log'"
+check "DNS records printed" "grep -q 'api.staging    -> 203.0.113.10' '$FAKE/run1.log'"
+check "database password made" "[ -n \"\$(line .env DB_PASSWORD)\" ]"
+check "website password stored in SSM" "[ -n \"\$(ssm web-password)\" ]"
+check "no Stripe key on the VM" "[ -z \"\$(line backend.env STRIPE_SECRET_KEY)\" ]"
+check "no webhooks made" "[ \"\$(creates)\" = 0 ] || [ ! -f '$FAKE/stripe.log' ]"
+check "mail goes to Mailpit" "[ \"\$(line backend.env EMAIL_HOST)\" = mailpit ]"
+check "two read-only deploy keys added" "[ \"\$(grep -c 'deploy-key add' '$FAKE/gh.log')\" = 2 ]"
+check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
+db1="$(line .env DB_PASSWORD)"; sk1="$(line backend.env SECRET_KEY)"; web1="$(ssm web-password)"
+acc1="$(line .env STAGING_ACCESS_KEY)"; hash1="$(line .env STAGING_BASIC_HASH)"
+
+echo "Run 2: second run, Stripe and map keys added"
+printf 'sk_test_first\npk_test_first\nmapbox_first\n' | bash "$AWS_DIR/up.sh" > "$FAKE/run2.log" 2>&1 || true
+check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run2.log'"
+check "Stripe secret key applied" "[ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_first ]"
+check "publishable key applied to API and web" "[ \"\$(line backend.env STRIPE_PUBLISHABLE_KEY)\" = pk_test_first ] && [ \"\$(line .env STRIPE_PUBLISHABLE_KEY_TEST)\" = pk_test_first ]"
+check "map key applied to web" "[ \"\$(line .env MAPBOX_PUBLIC_TOKEN)\" = mapbox_first ]"
+check "three webhooks made" "[ \"\$(creates)\" = 3 ]"
+check "platform webhook secret applied" "[ \"\$(line backend.env STRIPE_WEBHOOK_SECRET)\" = \"\$(ssm stripe-webhook-secret)\" ] && [ -n \"\$(ssm stripe-webhook-secret)\" ]"
+check "connect webhook secret applied" "[ \"\$(line backend.env STRIPE_CONNECT_WEBHOOK_SECRET)\" = \"\$(ssm stripe-connect-webhook-secret)\" ] && [ -n \"\$(ssm stripe-connect-webhook-secret)\" ]"
+check "accounts webhook secret applied" "[ \"\$(line backend.env STRIPE_ACCOUNTS_WEBHOOK_SECRET)\" = \"\$(ssm stripe-accounts-webhook-secret)\" ] && [ -n \"\$(ssm stripe-accounts-webhook-secret)\" ]"
+check "database password kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ]"
+check "Django secret kept" "[ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ]"
+check "website password and hash kept" "[ \"\$(ssm web-password)\" = '$web1' ] && [ \"\$(line .env STAGING_BASIC_HASH)\" = \"\$hash1\" ]"
+check "access key kept" "[ \"\$(line .env STAGING_ACCESS_KEY)\" = '$acc1' ] && [ \"\$(line backend.env STAGING_ACCESS_KEY)\" = '$acc1' ]"
+check "no duplicate lines in env files" "[ -z \"\$(cut -d= -f1 '$VMDIR/backend.env' | grep -v '^#' | grep . | sort | uniq -d)\" ] && [ -z \"\$(cut -d= -f1 '$VMDIR/.env' | grep -v '^#' | grep . | sort | uniq -d)\" ]"
+check "stack restarted with a rebuild" "[ \"\$(grep -c 'up -d --build' '$FAKE/docker.log')\" = 2 ]"
+check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
+check "no key value printed" "! grep -q 'sk_test\|whsec\|pk_test' '$FAKE/run2.log'"
+
+echo "Run 3: nothing new, nothing remade"
+printf '' | bash "$AWS_DIR/up.sh" > "$FAKE/run3.log" 2>&1 || true
+check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run3.log'"
+check "no new webhooks" "[ \"\$(creates)\" = 3 ]"
+
+echo "Run 4: CHANGE_KEYS=1, new Stripe secret key, others kept"
+wh1="$(ssm stripe-webhook-secret)"
+printf 'sk_test_second\n\n\n' | CHANGE_KEYS=1 bash "$AWS_DIR/up.sh" > "$FAKE/run4.log" 2>&1 || true
+check "new key applied" "[ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_second ]"
+check "publishable and map keys kept" "[ \"\$(line .env STRIPE_PUBLISHABLE_KEY_TEST)\" = pk_test_first ] && [ \"\$(line .env MAPBOX_PUBLIC_TOKEN)\" = mapbox_first ]"
+check "webhooks remade, old ones removed" "[ \"\$(creates)\" = 6 ] && [ \"\$(grep -c '^DELETE' '$FAKE/stripe.log')\" = 3 ]"
+check "new webhook secret applied" "[ \"\$(line backend.env STRIPE_WEBHOOK_SECRET)\" != '$wh1' ]"
+check "database password still kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ]"
+
+echo "Run 5: a live key is refused"
+before="$(cat "$VMDIR/backend.env")"
+if printf 'sk_live_nope\n' | CHANGE_KEYS=1 bash "$AWS_DIR/up.sh" > "$FAKE/run5.log" 2>&1; then rc=0; else rc=$?; fi
+check "stopped with an error" "[ $rc != 0 ] && grep -q 'Live key refused' '$FAKE/run5.log'"
+check "live key not stored" "[ \"\$(ssm stripe-secret-key)\" = sk_test_second ]"
+check "VM settings unchanged" "[ \"\$(cat '$VMDIR/backend.env')\" = \"\$before\" ]"
+
+echo "Run 6: wrong AWS account is refused"
+if printf '' | FAKE_ACCOUNT=999999999999 bash "$AWS_DIR/up.sh" > "$FAKE/run6.log" 2>&1; then rc=0; else rc=$?; fi
+check "stopped before doing anything" "[ $rc != 0 ] && grep -q 'not 111122223333' '$FAKE/run6.log'"
+
+if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi
