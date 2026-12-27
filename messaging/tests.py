@@ -58,6 +58,13 @@ class MessagingTests(APITestCase):
         res = self.client.get(reverse('conversation-detail', args=[conv_id]))
         self.assertEqual(res.data['unread_count'], 0)
 
+    def test_the_list_says_whether_the_last_message_is_mine(self):
+        conv = self.start(self.renter, booking=self.booking.id, body='Hi, is the car manual?').data['id']
+        res = self.client.get(reverse('conversation-detail', args=[conv]))
+        self.assertTrue(res.data['last_message_mine'])
+        self.client.force_authenticate(self.owner)
+        self.assertFalse(self.client.get(reverse('conversation-detail', args=[conv])).data['last_message_mine'])
+
     def test_email_once_per_unread_streak(self):
         res = self.start(self.renter, booking=self.booking.id)
         conv = res.data['id']
