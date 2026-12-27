@@ -132,9 +132,11 @@ class TodoTests(APITestCase):
         row = item(self.get(self.owner), 'offer_to_answer')
         self.assertEqual(row['web_path'], f'/dashboard/selling/{listing.pk}')
         self.assertEqual(row['app_path'], '/sell')  # the app answers offers on its Sell tab
+        self.assertEqual(row['label'], '1 offer to answer: 1970 Ford Mustang, $18,000.00')
         self.assertNotIn('offer_to_answer', kinds(self.get(buyer)))
         Offer.objects.filter(pk=offer.pk).update(made_by='seller')
-        self.assertIn('counter_to_answer', kinds(self.get(buyer)))
+        self.assertEqual(item(self.get(buyer), 'counter_to_answer')['label'],
+                         '1 counter offer to answer: 1970 Ford Mustang, $18,000.00')
         self.assertNotIn('offer_to_answer', kinds(self.get(self.owner)))
 
     def test_incomplete_drafts_name_what_is_missing(self):
