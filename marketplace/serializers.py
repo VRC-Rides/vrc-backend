@@ -198,12 +198,19 @@ class SavedSearchSerializer(serializers.ModelSerializer):
     ALLOWED_KEYS = {
         'country', 'state', 'city', 'era', 'make', 'q', 'year_min', 'year_max', 'price_min', 'price_max',
         'transmission', 'drive_mode', 'instant_book', 'title_status', 'sort',
+        # Same names the rent search uses, so re-opening a saved search is just these params.
+        'near', 'lat', 'lng', 'radius_km', 'start_date', 'end_date',
     }
 
     class Meta:
         model = SavedSearch
-        fields = ['id', 'kind', 'name', 'params', 'alerts_enabled', 'last_alerted_at', 'created_at']
-        read_only_fields = ['id', 'last_alerted_at', 'created_at']
+        fields = ['id', 'kind', 'name', 'params', 'alerts_enabled', 'last_alerted_at', 'created_at', 'dates_passed']
+        read_only_fields = ['id', 'last_alerted_at', 'created_at', 'dates_passed']
+
+    dates_passed = serializers.SerializerMethodField()
+
+    def get_dates_passed(self, obj):
+        return obj.dates_passed()
 
     def validate_params(self, value):
         if not isinstance(value, dict):
