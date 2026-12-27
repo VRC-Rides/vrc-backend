@@ -114,7 +114,7 @@ class MessagingTests(APITestCase):
 
 
 class SubjectNameTests(APITestCase):
-    def test_sale_conversation_names_the_car_without_its_trim(self):
+    def test_sale_conversation_uses_the_listing_title(self):
         owner, org, _ = owner_with_car()
         listing = SaleListing.objects.create(organization=org, year=1979, make='Mercury', model='Cougar',
                                              trim='XR-7', title='1979 Mercury Cougar XR-7',
@@ -125,4 +125,4 @@ class SubjectNameTests(APITestCase):
         res = self.client.post(reverse('conversation-list'), {'sale_listing': listing.id, 'body': 'Hi'},
                                format='json')
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data['subject']['title'], '1979 Mercury Cougar')
+        self.assertEqual(res.data['subject']['title'], '1979 Mercury Cougar XR-7')

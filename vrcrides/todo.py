@@ -59,7 +59,7 @@ def _offer_line(text, rows):
 
     offer = rows[0]
     listing = offer.listing
-    car = ' '.join(str(p) for p in (listing.year, listing.make, listing.model) if p) or listing.title
+    car = listing.title
     amount = money_text(offer.currency, offer.amount)
     # Offers are shown in whole dollars on the website and in the app, so the to-do line matches them.
     return f'{text}: {car}, {amount[:-3] if amount.endswith(".00") else amount}'

@@ -157,8 +157,7 @@ class OfferSerializer(serializers.ModelSerializer):
         return getattr(request, 'user', None)
 
     def get_listing_title(self, obj):
-        listing = obj.listing
-        return ' '.join(str(p) for p in (listing.year, listing.make, listing.model) if p) or listing.title
+        return obj.listing.title
 
 
     def get_viewer_party(self, obj):

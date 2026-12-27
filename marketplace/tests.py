@@ -132,11 +132,11 @@ class ListingTests(MarketBase):
 
 
 class OfferTests(MarketBase):
-    def test_offer_names_the_car_without_its_trim(self):
+    def test_offer_uses_the_listing_title(self):
         listing = self.listing(trim='Trans Am', title='1977 Pontiac Firebird Trans Am')
         res = self.offer(listing, self.buyer, '30000')
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(res.data['listing_title'], '1977 Pontiac Firebird')
+        self.assertEqual(res.data['listing_title'], '1977 Pontiac Firebird Trans Am')
 
     def test_counter_offer_accept_shares_contacts_and_closes_others(self):
         listing = self.listing(price='38000')

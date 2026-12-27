@@ -40,8 +40,7 @@ class ConversationSerializer(serializers.ModelSerializer):
         if obj.booking_id:
             return {'type': 'booking', 'id': obj.booking_id, 'title': obj.booking.vehicle.name}
         listing = obj.sale_listing
-        name = ' '.join(str(p) for p in (listing.year, listing.make, listing.model) if p)
-        return {'type': 'sale_listing', 'id': obj.sale_listing_id, 'title': name or listing.title}
+        return {'type': 'sale_listing', 'id': obj.sale_listing_id, 'title': listing.title}
 
     def get_other_party(self, obj):
         viewer = self._viewer()
