@@ -17,7 +17,8 @@ logger = logging.getLogger(__name__)
 
 EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send'
 
-# event -> (setting field, data.type, app route template)
+# event -> (setting field, data.type, app route template). A field of None means the event has its own
+# switch elsewhere (a saved search's Alerts switch), so no general push setting applies.
 PUSH_EVENTS = {
     'owner_booking_request': ('push_booking_requests', 'booking_request', '/booking/{booking_id}'),
     'booking_accepted': ('push_booking_updates', 'booking_update', '/booking/{booking_id}'),
@@ -36,6 +37,7 @@ PUSH_EVENTS = {
     'offer_declined': ('push_offers', 'offer', '/listing/{listing_id}'),
     'trip_reminder': ('push_trip_reminders', 'trip_reminder', '/booking/{booking_id}'),
     'owner_trip_reminder': ('push_trip_reminders', 'trip_reminder', '/booking/{booking_id}'),
+    'saved_search_match': (None, 'saved_search_match', '/saved-searches'),
 }
 
 
@@ -58,7 +60,7 @@ def queue_push(user, event: str, context: dict) -> None:
     field, kind, route = PUSH_EVENTS[event]
     from .models import PushDevice
 
-    if not PushDevice.objects.filter(user=user).exists() or not wants(user, field):
+    if not PushDevice.objects.filter(user=user).exists() or (field and not wants(user, field)):
         return
     from .emails import SIMPLE, _with_lines, prepare
 

@@ -98,6 +98,15 @@ class PushDeliveryTests(APITestCase):
                                        amount='1').call_args[0][0].data)
         self.assertEqual(body[0]['data'], {'type': 'offer', 'url': '/listing/9'})
 
+    def test_saved_search_match_pushes_and_opens_saved_searches(self):
+        # The search's own Alerts switch is the setting, so no general push setting turns it off.
+        NotificationPreference.objects.create(user=self.user, push_offers=False, push_booking_updates=False)
+        call = self._notify('saved_search_match', count=2, name='Boise convertibles', path='/vehicles')
+        self.assertEqual(call.call_count, 1)
+        body = json.loads(call.call_args[0][0].data)
+        self.assertEqual(body[0]['data'], {'type': 'saved_search_match', 'url': '/saved-searches'})
+        self.assertIn('Boise convertibles', body[0]['body'])
+
     def test_respects_settings(self):
         NotificationPreference.objects.create(user=self.user, push_messages=False)
         call = self._notify('new_message', conversation_id=45, sender='Sam', preview='Hi')
