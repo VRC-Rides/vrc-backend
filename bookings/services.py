@@ -88,6 +88,24 @@ def transition(booking_id: int, to_status: str, *, actor=None, actor_role: str =
         return booking
 
 
+def local_day(vehicle, moment) -> str:
+    """The calendar day of `moment` where the car is (ISO), not in UTC."""
+    from zoneinfo import ZoneInfo
+
+    return moment.astimezone(ZoneInfo(vehicle.timezone or 'UTC')).date().isoformat()
+
+
+def local_pickup_text(booking) -> str:
+    """"Mar 8, 2026 at 10:00 AM (MST)" in the car's own time zone."""
+    from zoneinfo import ZoneInfo
+
+    from notifications.emails import day_text
+
+    local = booking.start_at.astimezone(ZoneInfo(booking.vehicle.timezone or 'UTC'))
+    hour = local.hour % 12 or 12
+    return f"{day_text(local.date())} at {hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'} ({local.tzname()})"
+
+
 def _notify(user, event, booking, **extra):
     from notifications.services import notify
 
@@ -97,8 +115,8 @@ def _notify(user, event, booking, **extra):
         context={
             'booking_id': booking.id,
             'vehicle_name': booking.vehicle.name,
-            'start_date': booking.start_at.date().isoformat(),
-            'end_date': booking.end_at.date().isoformat(),
+            'start_date': local_day(booking.vehicle, booking.start_at),
+            'end_date': local_day(booking.vehicle, booking.end_at),
             'total_amount': str(booking.total_amount),
             'currency': booking.currency,
             **extra,
@@ -293,10 +311,11 @@ def cancel_booking(booking: Booking, *, user, reason: str = '', as_role: str | N
     release_deposit_for_booking(booking)
 
     booking.refresh_from_db()
-    _notify(booking.user, 'booking_cancelled', booking, reason=reason or 'cancelled', refund_amount=str(booking.refund_amount))
+    _notify(booking.user, 'booking_cancelled', booking, reason=reason or 'cancelled', refund_amount=str(booking.refund_amount),
+            cancelled_by=role, was_paid=paid)
     for owner in _owner_users(booking):
         if owner.id != booking.user_id:
-            _notify(owner, 'owner_booking_cancelled', booking, cancelled_by=role)
+            _notify(owner, 'owner_booking_cancelled', booking, cancelled_by=role, reason=reason or 'cancelled')
     return booking
 
 

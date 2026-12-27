@@ -64,9 +64,10 @@ class VehiclePublicBrowseTests(APITestCase):
     def test_city_filter_is_case_insensitive_and_normalizes_whitespace(self):
         response = self.client.get("/api/vehicles/?city=  new   york  ")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 1)
-        self.assertEqual(response.data[0]["id"], self.vehicle_ny.id)
-        self.assertEqual(response.data[0]["city"], "New York")
+        results = response.data["results"]
+        self.assertEqual((response.data["count"], len(results)), (1, 1))
+        self.assertEqual(results[0]["id"], self.vehicle_ny.id)
+        self.assertEqual(results[0]["city"], "New York")
 
     def test_date_filter_excludes_overlapping_booked_vehicle(self):
         Booking.objects.create(
@@ -81,7 +82,7 @@ class VehiclePublicBrowseTests(APITestCase):
 
         response = self.client.get("/api/vehicles/?start_date=2026-03-10&end_date=2026-03-10")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        returned_ids = [item["id"] for item in response.data]
+        returned_ids = [item["id"] for item in response.data["results"]]
         self.assertNotIn(self.vehicle_ny.id, returned_ids)
         self.assertIn(self.vehicle_other.id, returned_ids)
 
@@ -98,7 +99,7 @@ class VehiclePublicBrowseTests(APITestCase):
 
         response = self.client.get("/api/vehicles/?city=new%20york&start_date=2026-03-10&end_date=2026-03-10")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 0)
+        self.assertEqual((response.data["count"], response.data["results"]), (0, []))
 
 
 class VehicleImageUploadTests(APITestCase):

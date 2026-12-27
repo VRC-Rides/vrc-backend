@@ -6,7 +6,53 @@ files) so there's no template-dir wiring; swap to HTML templates later if you
 want richer emails.
 """
 
+import re
+from datetime import date
+from decimal import Decimal, InvalidOperation
+
 from django.conf import settings
+
+MONEY_KEYS = ('amount', 'total_amount', 'refund_amount', 'claim_amount', 'capture_amount')
+DATE_KEYS = ('start_date', 'end_date')
+_ISO_DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+_MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
+
+
+def money_text(currency: str, amount) -> str:
+    """"$450.00", "CA$450.00" (the same as the website); other currencies keep their code."""
+    try:
+        value = Decimal(str(amount)).quantize(Decimal('0.01'))
+    except (InvalidOperation, ValueError):
+        return str(amount)
+    code = (currency or 'USD').upper()
+    sign = '-' if value < 0 else ''
+    figure = f'{abs(value):,.2f}'
+    prefix = {'USD': '$', 'CAD': 'CA$'}.get(code)
+    return f'{sign}{prefix}{figure}' if prefix else f'{sign}{code} {figure}'
+
+
+def day_text(value) -> str:
+    """"Mar 8, 2026" from a date or an ISO date string; anything else is returned as it is."""
+    if isinstance(value, str) and _ISO_DAY.match(value):
+        value = date.fromisoformat(value)
+    if isinstance(value, date):
+        return f'{_MONTHS[value.month - 1]} {value.day}, {value.year}'
+    return value
+
+
+def prepare(ctx: dict) -> dict:
+    """Display values for a stored context: money with its currency symbol, dates as words.
+    Safe to run twice."""
+    out = dict(ctx)
+    currency = out.get('currency') or 'USD'
+    for key in MONEY_KEYS:
+        value = out.get(key)
+        if value not in (None, '') and not str(value).startswith(('$', 'CA$')) and re.match(r'^-?[\d.,]+$', str(value)):
+            out[key] = money_text(currency, str(value).replace(',', ''))
+    for key in DATE_KEYS:
+        if key in out:
+            out[key] = day_text(out[key])
+    return out
 
 
 def _frontend(path: str) -> str:
@@ -25,7 +71,7 @@ def booking_created(ctx: dict) -> tuple[str, str]:
         f"{_greeting(ctx)}\n\n"
         f"We've reserved {ctx.get('vehicle_name', 'your vehicle')} for "
         f"{ctx.get('start_date')} to {ctx.get('end_date')}.\n\n"
-        f"Total: {ctx.get('currency', 'USD')} {ctx.get('total_amount')}\n\n"
+        f"Total: {ctx.get('total_amount')}\n\n"
         f"This reservation is held while you complete payment. If payment isn't "
         f"completed soon, the hold is released so others can book.\n\n"
         f"Complete payment: {_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
@@ -38,8 +84,7 @@ def payment_succeeded(ctx: dict) -> tuple[str, str]:
     subject = f"Payment received. Booking #{ctx['booking_id']} is confirmed"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"We've received your payment of {ctx.get('currency', 'USD')} "
-        f"{ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
+        f"We've received your payment of {ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
         f"Your booking is now confirmed. See the details here:\n"
         f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
@@ -60,22 +105,43 @@ def payment_failed(ctx: dict) -> tuple[str, str]:
 
 
 def booking_cancelled(ctx: dict) -> tuple[str, str]:
+    """To the renter. Says who canceled and what comes back, since a cancellation refund has no email of its own."""
+    who = {'renter': 'You canceled', 'owner': 'The owner canceled', 'admin': 'VRC Rides support canceled'}.get(
+        ctx.get('cancelled_by') or '', 'Booking canceled')
     subject = f"Booking #{ctx['booking_id']} canceled"
+    dates = f" ({ctx.get('start_date')} to {ctx.get('end_date')})" if ctx.get('start_date') else ''
+    vehicle = f" for {ctx['vehicle_name']}" if ctx.get('vehicle_name') else ''
+    lines = [f"{who} booking #{ctx['booking_id']}{vehicle}{dates}"
+             f"{' because payment was not completed in time' if ctx.get('reason') == 'expired' else ''}."]
+    reason = ctx.get('reason')
+    if reason and reason not in ('expired', 'cancelled'):
+        lines.append(f'Reason given: {reason}')
+    refund = ctx.get('refund_amount')
+    if refund and _positive(refund):
+        lines.append(f"Refund: {refund} to your original payment method. It may take a few business days "
+                     f"to appear on your statement.")
+    elif ctx.get('was_paid'):
+        lines.append('No refund applies under the cancellation policy for this booking.')
     body = (
-        f"{_greeting(ctx)}\n\n"
-        f"Booking #{ctx['booking_id']} has been canceled"
-        f"{' because payment was not completed in time' if ctx.get('reason') == 'expired' else ''}.\n\n"
+        f"{_greeting(ctx)}\n\n" + "\n\n".join(lines) + "\n\n"
         f"You can browse and book again any time: {_frontend('/vehicles')}\n\n"
         f"VRC Rides"
     )
     return subject, body
 
 
+def _positive(value) -> bool:
+    try:
+        return Decimal(re.sub(r'[^\d.\-]', '', str(value)) or '0') > 0
+    except InvalidOperation:
+        return False
+
+
 def refund_issued(ctx: dict) -> tuple[str, str]:
     subject = f"Refund issued for booking #{ctx['booking_id']}"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"A refund of {ctx.get('currency', 'USD')} {ctx.get('amount')} has been issued for "
+        f"A refund of {ctx.get('amount')} has been issued for "
         f"booking #{ctx['booking_id']}. It may take a few business days to appear on your "
         f"statement.\n\n"
         f"VRC Rides"
@@ -125,36 +191,57 @@ SIMPLE = {
     "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have 24 hours to respond. You pay only after they accept.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within 24 hours.", "/dashboard/bookings/{booking_id}"),
     "booking_accepted": ("Request accepted: pay within 60 minutes", "The owner accepted your request for {vehicle_name}. Complete payment within 60 minutes to confirm.", "/booking/payment?bookingId={booking_id}"),
-    "booking_declined": ("Request declined", "The owner declined your request for {vehicle_name}. You were not charged.", "/vehicles"),
-    "booking_expired": ("Booking expired", "Your booking for {vehicle_name} expired before it was confirmed. You were not charged.", "/vehicles"),
-    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}. Your payout of {currency} {amount} is sent 24 hours after the trip is completed.", "/dashboard/bookings/{booking_id}"),
-    "owner_booking_cancelled": ("Booking #{booking_id} canceled", "Booking #{booking_id} for {vehicle_name} was canceled by the {cancelled_by}.", "/dashboard/bookings/{booking_id}"),
-    "payout_sent": ("Payout sent: {currency} {amount}", "We sent {currency} {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
+    "booking_declined": ("Request declined", "The owner declined your request for {vehicle_name} ({start_date} to {end_date}). You were not charged.{reason_line}", "/vehicles"),
+    "booking_expired": ("Booking expired", "Your booking for {vehicle_name} expired before it was confirmed. If you did not pay, you were not charged.", "/vehicles"),
+    "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}: {vehicle_name}, {start_date} to {end_date}. Your payout of {amount} is sent 24 hours after the trip is completed.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_cancelled": ("Booking #{booking_id} canceled", "{cancelled_by_text} booking #{booking_id} for {vehicle_name} ({start_date} to {end_date}).{reason_line}", "/dashboard/bookings/{booking_id}"),
+    "payout_sent": ("Payout sent: {amount}", "We sent {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank: {reason}. Update your details in Stripe.", "/dashboard/payouts"),
-    "deposit_declined": ("Your deposit hold was declined", "We could not place the {currency} {amount} security deposit hold for booking #{booking_id}. Please contact the owner or support before pickup.", "/dashboard/bookings/{booking_id}"),
-    "owner_transfer_reversed": ("Payout reversed after a lost dispute", "The renter's bank ruled against booking #{booking_id} in a card dispute, so {currency} {amount} was taken back from your payout. Contact support if you have questions.", "/dashboard/bookings/{booking_id}"),
+    "deposit_declined": ("Your deposit hold was declined", "We could not place the {amount} security deposit hold for booking #{booking_id}. Please contact the owner or support before pickup.", "/dashboard/bookings/{booking_id}"),
+    "owner_transfer_reversed": ("Payout reversed after a lost dispute", "The renter's bank ruled against booking #{booking_id} in a card dispute, so {amount} was taken back from your payout. Contact support if you have questions.", "/dashboard/bookings/{booking_id}"),
     "owner_deposit_declined": ("Renter's deposit hold was declined", "The security deposit hold for booking #{booking_id} was declined or could not be renewed. Our team has been alerted and will contact you; before pickup you may cancel with a full refund to the renter.", "/dashboard/bookings/{booking_id}"),
     "admin_alert": ("[Admin] {subject}", "{body}", "/admin"),
     "verification_submitted": ("We received your documents", "Thanks. An admin will review your {kind} documents soon.", "/dashboard/identity"),
     "verification_approved": ("You're approved", "Your {kind} verification was approved.", "/dashboard/identity"),
     "verification_rejected": ("Please resubmit your documents", "Your {kind} verification was not approved: {reason}. You can upload new documents and resubmit.", "/dashboard/identity"),
     "new_message": ("New message from {sender}", "{preview}", "/dashboard/messages/{conversation_id}"),
-    "offer_received": ("New offer on {listing_title}", "You received an offer of {currency} {amount}.", "/dashboard/selling/{listing_id}"),
-    "offer_countered": ("Counter-offer on {listing_title}", "You received a counter-offer of {currency} {amount}.", "/dashboard/buying"),
-    "offer_accepted_buyer": ("Offer accepted: {listing_title}", "Your offer of {currency} {amount} was accepted. You can now see the seller's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the seller complete the sale directly.", "/dashboard/buying"),
-    "offer_accepted_seller": ("You accepted an offer: {listing_title}", "You accepted {currency} {amount}. The listing is now under offer and you can see the buyer's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the buyer complete the sale directly.", "/dashboard/selling/{listing_id}"),
+    "offer_received": ("New offer on {listing_title}", "{buyer_name} offered {amount}.{message_line}", "/dashboard/selling/{listing_id}"),
+    "offer_countered": ("Counter-offer on {listing_title}", "{from_party} countered with {amount}.{message_line}", "{path}"),
+    "offer_accepted_buyer": ("Offer accepted: {listing_title}", "Your offer of {amount} was accepted. You can now see the seller's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the seller complete the sale directly.", "/dashboard/buying"),
+    "offer_accepted_seller": ("You accepted an offer: {listing_title}", "You accepted {amount}. The listing is now under offer and you can see the buyer's contact details. VRC Rides does not handle payment, escrow or title transfer: you and the buyer complete the sale directly.", "/dashboard/selling/{listing_id}"),
     "offer_closed": ("Offer closed: {listing_title}", "Your offer was closed: {reason}", "/dashboard/buying"),
     "offer_cancelled": ("Deal cancelled: {listing_title}", "The seller marked the accepted deal as not going ahead.", "/dashboard/buying"),
-    "offer_expired": ("Offer expired: {listing_title}", "An offer expired without a response.", "/dashboard"),
-    "offer_declined": ("Offer declined: {listing_title}", "Your offer was declined.", "/dashboard/buying"),
+    "offer_expired": ("Offer expired: {listing_title}", "Your offer on {listing_title} expired without a response.", "{path}"),
+    "offer_declined": ("Offer declined: {listing_title}", "{declined_text}", "{path}"),
     "saved_search_match": ("New cars match your saved search", "{count} new car(s) match \"{name}\".", "{path}"),
-    "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim. Payout and deposit release are paused while an admin reviews it.", "/dashboard/bookings/{booking_id}"),
-    "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check pickup details and your license before you go.", "/dashboard/bookings/{booking_id}"),
+    "damage_claim_opened": ("Damage claim opened for booking #{booking_id}", "The owner opened a damage claim of {claim_amount}: {description}\n\nThe deposit release is paused while an admin reviews it. You can answer by messaging the owner or contacting support.", "/dashboard/bookings/{booking_id}"),
+    "damage_claim_decided_owner": ("Damage claim decided: booking #{booking_id}", "An admin {decision_text} your damage claim of {claim_amount}.{capture_line}{note_line}", "/dashboard/bookings/{booking_id}"),
+    "damage_claim_decided_renter": ("Damage claim decided: booking #{booking_id}", "An admin {decision_text} the owner's damage claim of {claim_amount} for booking #{booking_id}.{capture_line}{note_line}", "/dashboard/bookings/{booking_id}"),
+    "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check the pickup details and bring your license.", "/dashboard/bookings/{booking_id}"),
     "owner_trip_reminder": ("Trip tomorrow: {vehicle_name}", "Booking #{booking_id} for {vehicle_name} starts {start_date}. Get the car ready for check-in.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
     "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document within {window_minutes} minutes to keep the booking.", "/dashboard/bookings/{booking_id}"),
     "insurance_verified": ("Insurance accepted: you can pay now", "Your insurance proof for booking #{booking_id} was accepted. Pay within {window_minutes} minutes to confirm the booking.", "/dashboard/bookings/{booking_id}"),
 }
+
+
+def _with_lines(ctx: dict) -> dict:
+    """Optional sentences, blank when their data is missing."""
+    out = dict(ctx)
+    out['reason_line'] = f" Reason: {ctx['reason']}" if ctx.get('reason') and ctx.get('reason') != 'cancelled' else ''
+    out.setdefault('buyer_name', 'A buyer')
+    out['buyer_name'] = out['buyer_name'] or 'A buyer'
+    out['from_party'] = ctx.get('from_party') or 'The other party'
+    out['message_line'] = f" Message: {ctx['message']}" if ctx.get('message') else ''
+    out['note_line'] = f" Admin note: {ctx['note']}" if ctx.get('note') else ''
+    who = ctx.get('cancelled_by')
+    out['cancelled_by_text'] = {'renter': 'The renter canceled', 'owner': 'You canceled', 'admin': 'VRC Rides support canceled'}.get(
+        who or '', 'Canceled:')
+    out['decision_text'] = 'approved' if ctx.get('decision') == 'approved' else 'did not approve'
+    capture = ctx.get('capture_amount')
+    out['capture_line'] = f" {capture} will be taken from the deposit." if ctx.get('decision') == 'approved' and capture and _positive(capture) else (
+        ' Nothing is taken from the deposit.' if ctx.get('decision') else '')
+    return out
 
 
 class _SafeDict(dict):
@@ -163,6 +250,7 @@ class _SafeDict(dict):
 
 
 def render(event: str, ctx: dict) -> tuple[str, str]:
+    ctx = _with_lines(prepare(ctx))
     builder = BUILDERS.get(event)
     if builder:
         return builder(ctx)

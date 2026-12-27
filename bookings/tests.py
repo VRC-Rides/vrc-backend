@@ -206,7 +206,7 @@ class BookingFlowTests(StripeMixin, APITestCase):
         self.assertIn('blocked', str(res.data))
         search = self.client.get(reverse('vehicle-list'), {
             'start_date': start.isoformat(), 'end_date': (start + timedelta(days=1)).isoformat()})
-        self.assertNotIn(self.vehicle.id, [v['id'] for v in search.data])
+        self.assertNotIn(self.vehicle.id, [v['id'] for v in search.data['results']])
 
     def test_price_snapshot_survives_car_edits(self):
         self.vehicle.daily_rate = Decimal('999.00')

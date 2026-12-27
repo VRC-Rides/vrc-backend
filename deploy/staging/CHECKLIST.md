@@ -17,11 +17,16 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
    (never commit them; they are gitignored).
    - `DB_PASSWORD`, `SECRET_KEY`, `STAGING_ACCESS_KEY`: long random values (`openssl rand -base64 32`).
    - `STAGING_BASIC_HASH`: `docker run --rm caddy:2-alpine caddy hash-password` (web password prompt).
+     The hash contains `$` signs: write it in single quotes, `STAGING_BASIC_HASH='$2a$14$...'`, or Docker
+     Compose reads the `$` parts as variables and the password never matches.
    - Use the same `STAGING_ACCESS_KEY` in both files.
    - `VISITOR_FORWARD_SECRET` in `.env`: `openssl rand -base64 48`. The web server and the API both get it,
      so pages the web server renders are rate-limited per visitor, not as one shared address.
 4. `docker compose -f docker-compose.staging.yml up -d --build`
-   (the one-shot `migrate` service applies migrations; api, worker and beat wait for it).
+   (the one-shot `migrate` service applies migrations; api, worker and beat wait for it). The web server
+   renders pages by calling `https://<API_DOMAIN>` from inside the VM, so the VM must reach its own public
+   name (normal on cloud VMs; check with
+   `docker compose -f docker-compose.staging.yml exec web node -e "fetch('https://<API_DOMAIN>/health/live/').then(r=>console.log(r.status))"`, which prints 200).
 5. Create an admin: `docker compose -f docker-compose.staging.yml run --rm api python manage.py createsuperuser`
 6. Optional demo data: `... run --rm -e ALLOW_DEMO_SEED=yes api python manage.py seed_demo_data`
 7. Optional map positions for existing cars: `... run --rm api python manage.py geocode_vehicles`
@@ -42,6 +47,33 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 ## Releases
 - `git pull` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
   Migrations run first, every time. Never `--scale beat=...`.
+
+## Updates and rolling back
+Before every update, take a backup (`docker compose -f docker-compose.staging.yml exec backup sh /usr/local/bin/backup.sh`)
+and note the commits running now (`git -C ../.. rev-parse --short HEAD`, same for vrc-web).
+- Update: `git pull` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
+  Migrations run by themselves (the `migrate` service). Then run any one-off command the update needs:
+  - the update that adds photo sizes (migrations `assets.0009` and `marketplace.0003`) needs
+    `docker compose -f docker-compose.staging.yml exec api python manage.py make_photo_versions` once;
+    until then pages show the full-size photos. Running it again is harmless.
+- Roll back:
+  1. See which migrations the update added:
+     `git -C ../.. diff --name-only <previous commit> HEAD -- '*/migrations/*'`.
+  2. If there are any, undo them **while the new code is still running**, one app at a time, naming the last
+     migration the old code has, for example
+     `docker compose -f docker-compose.staging.yml exec api python manage.py migrate assets 0008`.
+     (The old code cannot do this: it does not know the new migrations.)
+  3. `git checkout <previous commit>` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
+  4. If step 2 fails (a migration that cannot be undone), restore the backup taken before the update (below)
+     instead; anything saved since the update is lost.
+  Then check the site as in "Check it is private and safe".
+
+## Restoring the live database (after data loss)
+1. `docker compose -f docker-compose.staging.yml stop api worker beat web`
+2. `docker compose -f docker-compose.staging.yml exec backup ls -lt /backups` and pick the dump.
+3. `docker compose -f docker-compose.staging.yml exec backup sh -c 'pg_restore --clean --if-exists --no-owner --no-privileges --single-transaction -d "$PGDATABASE" /backups/<file>.dump'`
+4. `docker compose -f docker-compose.staging.yml start api worker beat web`
+Uploaded photos and documents are not in the dump: restore the `media` and `private_media` volumes from the VM snapshot.
 
 ## Backups and restore test
 - The `backup` service dumps the database every night to the `backups` volume and keeps 14 days.

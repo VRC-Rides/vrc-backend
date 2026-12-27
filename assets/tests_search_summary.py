@@ -10,7 +10,7 @@ from vrcrides.testing import make_car, make_org, make_user
 
 
 def ids(response):
-    return sorted(r['id'] for r in response.data)
+    return sorted(r['id'] for r in response.data['results'])
 
 
 class WordsTests(TestCase):
@@ -105,7 +105,7 @@ class SummaryTests(APITestCase):
         self.assertEqual(data['help']['drop'][0]['count'], 2)
 
     def test_buy_search_near_a_place_has_distances(self):
-        rows = self.client.get('/api/sale-listings/', {'near': 'Boise', 'radius_km': '50'}).data
+        rows = self.client.get('/api/sale-listings/', {'near': 'Boise', 'radius_km': '50'}).data['results']
         self.assertEqual([r['id'] for r in rows], [self.sale.id])
         self.assertLess(rows[0]['distance_km'], 5)
-        self.assertEqual(self.client.get('/api/sale-listings/', {'near': 'Toronto', 'radius_km': '50'}).data, [])
+        self.assertEqual(self.client.get('/api/sale-listings/', {'near': 'Toronto', 'radius_km': '50'}).data['results'], [])

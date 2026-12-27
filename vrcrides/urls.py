@@ -9,6 +9,7 @@ from rest_framework_simplejwt.views import TokenRefreshView
 from accounts.auth_views import ThrottledTokenObtainPairView
 from notifications.push_views import NotificationSettingsView, PushDeviceRemoveView, PushDeviceView
 
+from .todo import TodoView
 from .views import health_jobs, health_live, health_ready, robots_txt
 
 from accounts.views import UserViewSet
@@ -73,6 +74,7 @@ urlpatterns = [
     path('api/photo-credits/', PhotoCreditsView.as_view(), name='photo_credits'),
     path('api/meta/regions/', RegionsView.as_view(), name='regions'),
     path('api/meta/map/', MapMetaView.as_view(), name='map_meta'),
+    path('api/me/todo/', TodoView.as_view(), name='me_todo'),
     path('api/search/', SearchSummaryView.as_view(), name='search_summary'),
     path('api/places/', PlaceSuggestionsView.as_view(), name='place_suggestions'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),

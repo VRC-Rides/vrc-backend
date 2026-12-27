@@ -21,6 +21,8 @@ from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
 from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
 from vrcrides.geo import ERAS, regions_payload
+from vrcrides.imaging import build_versions, delete_versions
+from vrcrides.pagination import ResultsPagination
 from vrcrides.storage import validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from .listing import publicly_listed
@@ -29,6 +31,22 @@ from .search import _int, apply_distance, search_vehicles
 from .models import Package, Vehicle, VehicleImage
 from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwnerSerializer, VehiclePublicSerializer
 
+PIN_LIMIT = 2000
+
+
+def _clean_order(order, existing_ids) -> list[int]:
+    """A photo order must list exactly the listing's own image ids, once each."""
+    if not isinstance(order, list):
+        raise ValidationError('Send the photo ids in the new order, as a list.')
+    try:
+        ids = [int(i) for i in order]
+    except (TypeError, ValueError):
+        raise ValidationError('Photo ids must be numbers.')
+    if len(set(ids)) != len(ids) or set(ids) != set(existing_ids):
+        raise ValidationError('The order must list each of this listing\'s photos exactly once.')
+    return ids
+
+
 class VehicleViewSet(ModelViewSet):
     """Public search over listed cars; owners manage their own cars.
 
@@ -36,9 +54,10 @@ class VehicleViewSet(ModelViewSet):
     personal organization is used (created on first listing)."""
 
     parser_classes = [JSONParser, FormParser, MultiPartParser]
+    pagination_class = ResultsPagination
 
     def get_permissions(self):
-        if self.action in {'list', 'retrieve', 'available_slots', 'calendar'}:
+        if self.action in {'list', 'pins', 'retrieve', 'available_slots', 'calendar', 'similar'}:
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -64,18 +83,23 @@ class VehicleViewSet(ModelViewSet):
         base = self._base()
         if self.action == 'list':
             return self._search(publicly_listed(base))
-        if self.action == 'retrieve':
-            if user.is_authenticated:
-                if is_admin(user):
-                    return base
-                return (publicly_listed(base) | base.filter(organization_id__in=org_ids_for(user))).distinct()
-            return publicly_listed(base)
-        if self.action in {'available_slots', 'calendar'}:
-            return base
+        if self.action == 'pins':
+            return self._search(publicly_listed(Vehicle.objects.all()))
+        if self.action in {'retrieve', 'available_slots', 'calendar'}:
+            return self._visible(base)
         # Mutations: own cars only (admins: all).
         if is_admin(user):
             return base
         return base.filter(organization_id__in=org_ids_for(user))
+
+    def _visible(self, base):
+        """Cars this caller may see: publicly listed, their own organization's, or any (admins)."""
+        user = self.request.user
+        if user.is_authenticated:
+            if is_admin(user):
+                return base
+            return (publicly_listed(base) | base.filter(organization_id__in=org_ids_for(user))).distinct()
+        return publicly_listed(base)
 
     def _search(self, queryset):
         return apply_distance(search_vehicles(queryset, self.request.query_params), self.request.query_params)
@@ -100,6 +124,11 @@ class VehicleViewSet(ModelViewSet):
             raise PermissionDenied('You can only edit your own cars.')
         if serializer.validated_data.get('is_active') and not vehicle.is_active:
             require_verified_email(self.request.user)  # listing it again counts as listing
+            rate = serializer.validated_data.get('daily_rate', vehicle.daily_rate)
+            if not (rate and rate > 0):
+                raise ValidationError({'is_active': 'Set a daily rate before turning the listing on.'})
+            if not vehicle.images.exists():
+                raise ValidationError({'is_active': 'Add at least one photo before turning the listing on.'})
         vehicle = serializer.save()
         locate_vehicle(vehicle.pk)
 
@@ -114,6 +143,19 @@ class VehicleViewSet(ModelViewSet):
                             status=status.HTTP_200_OK)
         vehicle.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=False, methods=['get'])
+    def pins(self, request):
+        """Every car matching the search, as light map pins (no photos, no owner): id, name, price, area."""
+        rows = self.get_queryset().values(
+            'id', 'year', 'make', 'model', 'daily_rate', 'currency', 'approx_latitude', 'approx_longitude'
+        )[:PIN_LIMIT]
+        return Response([
+            {'id': r['id'], 'name': ' '.join(str(x) for x in (r['year'], r['make'], r['model']) if x),
+             'daily_rate': r['daily_rate'], 'currency': r['currency'],
+             'approx_latitude': r['approx_latitude'], 'approx_longitude': r['approx_longitude']}
+            for r in rows if r['approx_latitude'] is not None
+        ])
 
     @action(detail=False, methods=['get'])
     def mine(self, request):
@@ -145,6 +187,8 @@ class VehicleViewSet(ModelViewSet):
             raise ValidationError(f'A vehicle can have at most {max_images} images.')
         next_pos = (vehicle.images.aggregate(m=Max('position'))['m'] or 0) + 1
         vi = VehicleImage.objects.create(vehicle=vehicle, image=file, position=next_pos)
+        vi.versions = build_versions(vi.image)
+        vi.save(update_fields=['versions'])
         return Response(VehicleImageSerializer(vi, context={'request': request}).data, status=status.HTTP_201_CREATED)
 
     @action(detail=True, methods=['post'], url_path='images/(?P<image_id>[0-9]+)/remove')
@@ -153,6 +197,7 @@ class VehicleViewSet(ModelViewSet):
         img = VehicleImage.objects.filter(vehicle=vehicle, id=image_id).first()
         if not img:
             raise ValidationError('Image not found.')
+        delete_versions(img.image)
         img.image.delete(save=False)
         img.delete()
         return Response({}, status=status.HTTP_200_OK)
@@ -173,6 +218,61 @@ class VehicleViewSet(ModelViewSet):
         BlockedDate.objects.filter(vehicle=vehicle, pk=block_id).delete()
         return Response({}, status=status.HTTP_200_OK)
 
+    @action(detail=False, methods=['get'], url_path='owner_calendar')
+    def owner_calendar(self, request):
+        """The caller's own cars: bookings and blocked days in one list (dates inclusive, car's time zone)."""
+        from zoneinfo import ZoneInfo
+
+        start = parse_date(request.query_params.get('start', '').strip())
+        end = parse_date(request.query_params.get('end', '').strip())
+        if not start or not end:
+            raise ValidationError('Give start and end as YYYY-MM-DD.')
+        if end < start:
+            raise ValidationError('The end date is before the start date.')
+        if (end - start).days > 185:
+            raise ValidationError('Ask for at most 186 days at a time.')
+        cars = list(self._base().filter(organization_id__in=org_ids_for(request.user)).order_by('id'))
+        by_id = {c.id: c for c in cars}
+        window_start = timezone.make_aware(datetime.combine(start - timedelta(days=1), time.min), timezone=ZoneInfo('UTC'))
+        window_end = timezone.make_aware(datetime.combine(end + timedelta(days=2), time.min), timezone=ZoneInfo('UTC'))
+        entries = []
+        for b in Booking.objects.filter(
+            vehicle_id__in=by_id, status__in=Booking.HOLDING_STATUSES,
+            start_at__lt=window_end, end_at__gt=window_start,
+        ).select_related('user').order_by('start_at'):
+            tz = ZoneInfo(by_id[b.vehicle_id].timezone or 'UTC')
+            first = b.start_at.astimezone(tz).date()
+            last = (b.end_at.astimezone(tz) - timedelta(seconds=1)).date()
+            if last < start or first > end:
+                continue
+            entries.append({
+                'vehicle_id': b.vehicle_id, 'kind': 'booking', 'start_date': first.isoformat(),
+                'end_date': last.isoformat(), 'status': b.status, 'booking_id': b.id,
+                'renter_first_name': b.user.first_name or 'Renter',
+            })
+        for block in BlockedDate.objects.filter(
+            vehicle_id__in=by_id, start_date__lte=end, end_date__gte=start,
+        ).order_by('start_date'):
+            entries.append({
+                'vehicle_id': block.vehicle_id, 'kind': 'blocked', 'start_date': block.start_date.isoformat(),
+                'end_date': block.end_date.isoformat(), 'block_id': block.id,
+            })
+        entries.sort(key=lambda e: (e['start_date'], e['vehicle_id']))
+        return Response({
+            'cars': [{'id': c.id, 'name': c.name, 'timezone': c.timezone or 'UTC'} for c in cars],
+            'entries': entries,
+        })
+
+    @action(detail=True, methods=['post'], url_path='images/reorder')
+    def reorder_images(self, request, pk=None):
+        vehicle = self._owned(pk)
+        order = request.data.get('order') if hasattr(request.data, 'get') else None
+        ids = _clean_order(order, vehicle.images.values_list('id', flat=True))
+        for position, image_id in enumerate(ids, start=1):
+            VehicleImage.objects.filter(vehicle=vehicle, pk=image_id).update(position=position)
+        return Response(VehicleImageSerializer(vehicle.images.order_by('position', 'id'), many=True,
+                                               context={'request': request}).data)
+
     @action(detail=True, methods=['get', 'post'])
     def addons(self, request, pk=None):
         vehicle = self._owned(pk)
@@ -185,8 +285,8 @@ class VehicleViewSet(ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def calendar(self, request, pk=None):
-        """Public: busy date ranges (no booking details) for the next 180 days."""
-        vehicle = get_object_or_404(Vehicle, pk=pk)
+        """Busy date ranges (no booking details) for the next 180 days. Same visibility as the car page."""
+        vehicle = get_object_or_404(self._visible(self._base()), pk=pk)
         now = timezone.now()
         busy = Booking.objects.filter(
             vehicle=vehicle, status__in=Booking.HOLDING_STATUSES, end_at__gt=now,
@@ -206,10 +306,30 @@ class VehicleViewSet(ModelViewSet):
         ]
         return Response(sorted(ranges, key=lambda r: r['start_date']))
 
+    @action(detail=True, methods=['get'])
+    def similar(self, request, pk=None):
+        """Public: up to 4 other listed cars, nearest first (within 160 km), then the same era, then the rest."""
+        from vrcrides.geocoding import order_similar
+
+        car = get_object_or_404(publicly_listed(self._base()), pk=pk)
+        source = (float(car.approx_latitude), float(car.approx_longitude)) if car.approx_latitude is not None else None
+        # Rank on three small columns for every listed car, then load only the four picked.
+        others = list(publicly_listed(Vehicle.objects.all()).exclude(pk=car.pk)
+                      .values_list('id', 'approx_latitude', 'approx_longitude', 'era'))
+        picked = order_similar(source, car.era, [
+            (pk, (float(lat), float(lng)) if lat is not None else None, era) for pk, lat, lng, era in others])
+        by_id = self._base().in_bulk([pk for pk, _ in picked])
+        rows = []
+        for pk, km in picked:
+            o = by_id[pk]
+            o.distance_km = km
+            rows.append(o)
+        return Response(VehiclePublicSerializer(rows, many=True, context={'request': request}).data)
+
     @action(detail=True, methods=['get'], url_path='available_slots')
     def available_slots(self, request, pk=None):
-        """Suggested free date ranges (respects bookings and owner blocks). Public."""
-        vehicle = get_object_or_404(publicly_listed(Vehicle.objects.all()), pk=pk)
+        """Suggested free date ranges (respects bookings and owner blocks). Same visibility as the car page."""
+        vehicle = get_object_or_404(self._visible(self._base()), pk=pk)
         slot_days = max(vehicle.min_days, min(14, _int(request.query_params.get('slot_days')) or 3))
         limit = max(1, min(20, _int(request.query_params.get('limit')) or 5))
         after_date = parse_date(request.query_params.get('after', '').strip()) or timezone.now().date()

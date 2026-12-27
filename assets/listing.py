@@ -10,6 +10,8 @@ Listing gate (server-enforced). A car is public and bookable only when:
 
 from django.db.models import Exists, OuterRef, Q
 
+from vrcrides.demo import hide_demo
+
 from .models import Vehicle, VehicleImage
 
 # (code, label, todo): the label is a statement that is true when the item is ticked; the todo says
@@ -57,7 +59,7 @@ def is_bookable(vehicle: Vehicle) -> bool:
 
 def publicly_listed(queryset=None):
     queryset = queryset if queryset is not None else Vehicle.objects.all()
-    return queryset.filter(
+    return hide_demo(queryset).filter(
         Q(is_active=True)
         & Q(daily_rate__gt=0)
         & Q(organization__is_verified=True)

@@ -101,7 +101,7 @@ class WhereSearchTests(APITestCase):
             self.assertEqual((place['kind'], place['state'], place['label'], place['city']), ('state', 'ID', 'Idaho', None))
             self.assertEqual(data['total'], 1)
         response = self.client.get('/api/vehicles/', {'near': 'Idaho'})
-        self.assertEqual([r['id'] for r in response.data], [self.boise.id])
+        self.assertEqual([r['id'] for r in response.data['results']], [self.boise.id])
 
     def test_a_state_without_cars_shows_the_nearest(self):
         place, data = self.place('Oregon')
@@ -134,7 +134,7 @@ class WhereSearchTests(APITestCase):
                                    model='Mustang', asking_price='20000', country='US', state='ID', city='Meridian',
                                    status='active')
         response = self.client.get('/api/sale-listings/', {'near': 'Nampa', 'radius_km': 40})
-        self.assertEqual(len(response.data), 1)
+        self.assertEqual(response.data['count'], 1)
 
 
 class SuggestionTests(APITestCase):
@@ -157,6 +157,14 @@ class SuggestionTests(APITestCase):
         self.assertIn('Merced, CA', labels)
         self.assertTrue(all(i['count'] == 0 for i in items[1:]))
         self.assertLessEqual(len(items), 8)
+
+    def test_towns_without_cars_put_ordinary_towns_before_city_districts(self):
+        labels = [i['label'] for i in self.suggest('merc')]
+        self.assertNotEqual(labels[0], 'Mercier-Hochelaga-Maisonneuve, QC')
+        Vehicle.objects.all().delete()
+        items = self.suggest('mer')
+        self.assertEqual(items[0]['label'], 'Meridian, ID')
+        self.assertEqual(items[0]['kind'], 'town')
 
     def test_zip_and_state_and_mode(self):
         self.assertEqual(self.suggest('8364')[0]['kind'], 'postal')

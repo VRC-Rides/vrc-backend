@@ -34,6 +34,9 @@ class Command(BaseCommand):
                     self.set_status(intent_id, 'succeeded')
                 return intent
 
+        # Emails stay in memory and are readable at /__e2e__/outbox/ (see vrcrides/e2e_urls.py).
+        settings.EMAIL_BACKEND = 'django.core.mail.backends.locmem.EmailBackend'
+        settings.ROOT_URLCONF = 'vrcrides.e2e_urls'
         fake = AcceptingStripe()
         with patch('payments.services._get_gateway_adapter', return_value=fake):
             self.stdout.write(self.style.WARNING('E2E server: Stripe is FAKE (no real charges).'))

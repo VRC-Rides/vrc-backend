@@ -3,6 +3,7 @@ import os
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db.models import Max, Q
+from django.http import Http404
 from django.shortcuts import get_object_or_404
 from rest_framework import mixins, status
 from rest_framework.decorators import action
@@ -14,6 +15,8 @@ from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
 from vrcrides.access import is_admin, org_ids_for, personal_organization_for
+from vrcrides.imaging import build_versions, delete_versions
+from vrcrides.pagination import ResultsPagination
 from vrcrides.storage import private_file_response, validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
 
 from . import services
@@ -40,9 +43,10 @@ class SaleListingViewSet(ModelViewSet):
     """Buy: public browse of active and under-offer listings. Sellers manage their own."""
 
     parser_classes = [JSONParser, MultiPartParser, FormParser]
+    pagination_class = ResultsPagination
 
     def get_permissions(self):
-        if self.action in ('list', 'retrieve'):
+        if self.action in ('list', 'retrieve', 'similar'):
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -103,6 +107,25 @@ class SaleListingViewSet(ModelViewSet):
             raise ValidationError('Only a draft with no offers can be deleted; withdraw it instead.')
         listing.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['get'])
+    def similar(self, request, pk=None):
+        """Public: up to 4 other for-sale cars, nearest first (within 160 km), then the same era, then the rest."""
+        from vrcrides.geocoding import order_similar
+
+        from .search import listing_point
+
+        listing = get_object_or_404(self._base().filter(status__in=['active', 'under_offer', 'sold']), pk=pk)
+        others = list(public_listings(SaleListing.objects.select_related('vehicle')).exclude(pk=listing.pk))
+        picked = order_similar(listing_point(listing), listing.era,
+                               [(o.pk, listing_point(o), o.era) for o in others])
+        by_id = self._base().in_bulk([pk for pk, _ in picked])
+        rows = []
+        for pk, km in picked:
+            o = by_id[pk]
+            o.distance_km = km
+            rows.append(o)
+        return Response(SaleListingSerializer(rows, many=True, context={'request': request}).data)
 
     @action(detail=False, methods=['get'])
     def mine(self, request):
@@ -170,6 +193,8 @@ class SaleListingViewSet(ModelViewSet):
             raise ValidationError('A listing can have at most 30 photos.')
         position = (listing.images.aggregate(m=Max('position'))['m'] or 0) + 1
         image = SaleListingImage.objects.create(listing=listing, image=file, position=position)
+        image.versions = build_versions(image.image)
+        image.save(update_fields=['versions'])
         return Response(SaleListingImageSerializer(image, context={'request': request}).data,
                         status=status.HTTP_201_CREATED)
 
@@ -177,9 +202,22 @@ class SaleListingViewSet(ModelViewSet):
     def remove_image(self, request, pk=None, image_id=None):
         listing = self._owned(pk)
         image = get_object_or_404(SaleListingImage, listing=listing, pk=image_id)
+        delete_versions(image.image)
         image.image.delete(save=False)
         image.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+    @action(detail=True, methods=['post'], url_path='images/reorder')
+    def reorder_images(self, request, pk=None):
+        from assets.views import _clean_order
+
+        listing = self._owned(pk)
+        ids = _clean_order(request.data.get('order') if hasattr(request.data, 'get') else None,
+                           listing.images.values_list('id', flat=True))
+        for position, image_id in enumerate(ids, start=1):
+            SaleListingImage.objects.filter(listing=listing, pk=image_id).update(position=position)
+        return Response(SaleListingImageSerializer(listing.images.order_by('position', 'id'), many=True,
+                                                   context={'request': request}).data)
 
     @action(detail=True, methods=['get', 'post'], parser_classes=[MultiPartParser, FormParser, JSONParser])
     def documents(self, request, pk=None):
@@ -211,6 +249,11 @@ class SaleListingViewSet(ModelViewSet):
     @action(detail=True, methods=['get', 'post'])
     def offers(self, request, pk=None):
         listing = get_object_or_404(self._base(), pk=pk)
+        # Drafts and closed listings are not found for others, except buyers who already made an offer.
+        if not (services.is_seller(request.user, listing) or is_admin(request.user)
+                or public_listings(SaleListing.objects.filter(pk=listing.pk)).exists()
+                or listing.offers.filter(buyer=request.user).exists()):
+            raise Http404
         if request.method == 'POST':
             require_verified_email(request.user)
             serializer = OfferCreateSerializer(data=request.data)

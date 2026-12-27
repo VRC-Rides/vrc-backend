@@ -85,10 +85,12 @@ def open_damage_claim(*, booking: Booking, user, description: str, amount: Decim
         Payment.objects.filter(booking=booking, payout_status__in=[
             Payment.PayoutStatus.PENDING, Payment.PayoutStatus.FAILED]).update(
             payout_hold=True, payout_hold_reason='Damage claim open', updated_at=timezone.now())
-    _notify(booking.user, 'damage_claim_opened', booking_id=booking.id)
+    _notify(booking.user, 'damage_claim_opened', booking_id=booking.id, claim_amount=str(amount),
+            currency=booking.currency, description=description[:300])
+    from notifications.emails import money_text
     from payments.services import alert_admins
 
-    alert_admins('Damage claim opened', f'Booking {booking.id}: {booking.vehicle.name}. Amount {amount}.',
+    alert_admins('Damage claim opened', f'Booking {booking.id}: {booking.vehicle.name}. Amount {money_text(booking.currency, amount)}.',
                  booking_id=booking.id, claim_id=claim.id)
     return claim
 
@@ -118,6 +120,12 @@ def decide_damage_claim(*, claim: DamageClaim, admin, approve: bool, capture_amo
         claim.save()
         Payment.objects.filter(booking=claim.booking, payout_hold_reason='Damage claim open').update(
             payout_hold=False, payout_hold_reason='', updated_at=timezone.now())
+    booking = claim.booking
+    ctx = dict(booking_id=booking.id, claim_amount=str(claim.amount_requested), currency=booking.currency,
+               decision='approved' if approve else 'rejected', capture_amount=str(claim.capture_amount),
+               note=claim.decision_note)
+    _notify(claim.opened_by, 'damage_claim_decided_owner', **ctx)
+    _notify(booking.user, 'damage_claim_decided_renter', **ctx)
     return claim
 
 

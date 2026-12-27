@@ -130,3 +130,20 @@ def valid_coordinates(lat, lng) -> bool:
         return -90 <= float(lat) <= 90 and -180 <= float(lng) <= 180
     except (TypeError, ValueError):
         return False
+
+
+SIMILAR_NEAR_KM = 160
+
+
+def order_similar(source_point, source_era, candidates, limit=4):
+    """Similar cars: those near the source car first (nearest first), then same-era cars, then the rest.
+
+    `candidates` is [(item, (lat, lng) or None, era)]. Returns [(item, km or None)] with at most `limit`."""
+    scored = []
+    for item, point, era in candidates:
+        km = haversine_km(*source_point, *point) if source_point and point else None
+        near = km is not None and km <= SIMILAR_NEAR_KM
+        group = 0 if near else (1 if era and era == source_era else 2)
+        scored.append((group, km if near else (km if km is not None else float('inf')), item, km))
+    scored.sort(key=lambda x: (x[0], x[1]))
+    return [(item, km) for _, _, item, km in scored[:limit]]

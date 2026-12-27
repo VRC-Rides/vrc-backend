@@ -87,6 +87,8 @@ MIDDLEWARE = [
     'vrcrides.middleware.StagingMiddleware',
     # Rate limits per real visitor for pages the website's server renders (see the middleware).
     'vrcrides.middleware.VisitorAddressMiddleware',
+    # The Django admin's log-in page has no limit of its own: 5 tries per address and account per 15 minutes.
+    'vrcrides.middleware.AdminLoginLimitMiddleware',
     # WhiteNoise serves the Django admin's static assets in production without
     # a separate web server. Must come right after SecurityMiddleware.
     'whitenoise.middleware.WhiteNoiseMiddleware',
@@ -337,6 +339,7 @@ def _flag(name: str, default: str) -> bool:
 RAZORPAY_ENABLED = _flag('RAZORPAY_ENABLED', 'false')  # India is out of scope for v1
 BOOKINGS_REQUIRE_INSURANCE = _flag('BOOKINGS_REQUIRE_INSURANCE', 'true')
 BOOKING_REQUEST_EXPIRY_HOURS = int(os.getenv('BOOKING_REQUEST_EXPIRY_HOURS', '24'))
+ADMIN_LOGIN_ATTEMPTS = os.getenv('ADMIN_LOGIN_ATTEMPTS', '5/15m')
 BOOKING_PAYMENT_WINDOW_MINUTES = int(os.getenv('BOOKING_PAYMENT_WINDOW_MINUTES', '60'))
 PAYOUT_DELAY_HOURS = int(os.getenv('PAYOUT_DELAY_HOURS', '24'))
 # After Stripe refuses owner account creation for a platform reason, owners see

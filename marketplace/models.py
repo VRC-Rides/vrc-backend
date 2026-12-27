@@ -107,6 +107,8 @@ class SaleListing(models.Model):
 class SaleListingImage(models.Model):
     listing = models.ForeignKey(SaleListing, on_delete=models.CASCADE, related_name='images')
     image = models.FileField(upload_to=sale_image_upload_to)
+    # Smaller WebP copies, {"480": name, ...}; see vrcrides/imaging.py.
+    versions = models.JSONField(default=dict, blank=True)
     position = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
