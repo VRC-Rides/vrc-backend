@@ -18,10 +18,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/usr/local/bin:${PATH}"
 WORKDIR /app
+# /data: upload folders owned by the app user, so new Docker volumes mounted there are writable.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends libpq5 curl \
     && rm -rf /var/lib/apt/lists/* \
-    && useradd --create-home --shell /bin/bash app
+    && useradd --create-home --shell /bin/bash app \
+    && mkdir -p /data/media /data/private && chown -R app:app /data
 COPY --from=builder /install /usr/local
 COPY --chown=app:app . /app
 # Pre-collect static assets so Django admin works under DEBUG=False without
