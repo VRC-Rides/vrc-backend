@@ -3,6 +3,7 @@ from django.contrib.auth import authenticate
 from django.contrib.auth import get_user_model
 from django.middleware.csrf import get_token
 from django.views.decorators.csrf import csrf_exempt, ensure_csrf_cookie
+from django.utils import timezone
 from django.utils.decorators import method_decorator
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -111,11 +112,13 @@ class AuthRegisterView(APIView):
             first_name=(data.get("first_name") or "").strip(),
             last_name=(data.get("last_name") or "").strip(),
             phone_number=(data.get("phone_number") or "").strip(),
-            email_verified_at=None,
+            # The QA site sends no real emails, so its new accounts are confirmed at once (settings).
+            email_verified_at=timezone.now() if settings.QA_AUTO_VERIFY_EMAIL else None,
         )
-        from .emails import send_verification
+        if not settings.QA_AUTO_VERIFY_EMAIL:
+            from .emails import send_verification
 
-        send_verification(user)
+            send_verification(user)
 
         refresh = issue_tokens(user)
         response = Response(

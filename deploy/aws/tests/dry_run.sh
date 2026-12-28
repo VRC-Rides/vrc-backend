@@ -80,7 +80,7 @@ check "code uploaded and unpacked on the VM" "[ -s '$FAKE/s3/vrc-backend.tar.gz'
 check "no GitHub key made or used" "[ ! -f '$FAKE/gh.log' ] && ! grep -q deploy-key '$FAKE/aws.log'"
 check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
 db1="$(line .env DB_PASSWORD)"; sk1="$(line backend.env SECRET_KEY)"; web1="$(ssm web-password)"
-acc1="$(line .env STAGING_ACCESS_KEY)"; hash1="$(line .env STAGING_BASIC_HASH)"
+hash1="$(line .env STAGING_BASIC_HASH)"
 
 echo "Run 2: second run, Stripe and map keys added"
 printf 'sk_test_first\npk_test_first\nmapbox_first\n' | bash "$AWS_DIR/up.sh" > "$FAKE/run2.log" 2>&1 || true
@@ -95,7 +95,9 @@ check "accounts webhook secret applied" "[ \"\$(line backend.env STRIPE_ACCOUNTS
 check "database password kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ]"
 check "Django secret kept" "[ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ]"
 check "website password and hash kept" "[ \"\$(ssm web-password)\" = '$web1' ] && [ \"\$(line .env STAGING_BASIC_HASH)\" = \"\$hash1\" ]"
-check "access key kept" "[ \"\$(line .env STAGING_ACCESS_KEY)\" = '$acc1' ] && [ \"\$(line backend.env STAGING_ACCESS_KEY)\" = '$acc1' ]"
+check "QA site open: no access key on API or web" "[ -z \"\$(line .env STAGING_ACCESS_KEY)\" ] && [ -z \"\$(line backend.env STAGING_ACCESS_KEY)\" ]"
+check "new QA accounts confirmed automatically" "[ \"\$(line backend.env QA_AUTO_VERIFY_EMAIL)\" = True ]"
+check "contact form and admin notices go to vrcrides@gmail.com" "[ \"\$(line backend.env SUPPORT_EMAIL)\" = vrcrides@gmail.com ] && [ \"\$(line backend.env ADMIN_ALERT_EMAILS)\" = vrcrides@gmail.com ]"
 check "no duplicate lines in env files" "[ -z \"\$(cut -d= -f1 '$VMDIR/backend.env' | grep -v '^#' | grep . | sort | uniq -d)\" ] && [ -z \"\$(cut -d= -f1 '$VMDIR/.env' | grep -v '^#' | grep . | sort | uniq -d)\" ]"
 check "stack restarted with a rebuild" "[ \"\$(grep -c 'up -d --build' '$FAKE/docker.log')\" = 2 ]"
 check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
@@ -142,7 +144,7 @@ check "no staging address left in the VM settings" "! grep -hv '^#' '$VMDIR/.env
 check "web and API addresses moved" "[ \"\$(line .env WEB_DOMAIN)\" = qa.vrcrides.com ] && [ \"\$(line .env API_DOMAIN)\" = api.qa.vrcrides.com ]"
 check "API accepts the new names" "[ \"\$(line backend.env ALLOWED_HOSTS)\" = api.qa.vrcrides.com ] && [ \"\$(line backend.env CORS_ALLOWED_ORIGINS)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env FRONTEND_BASE_URL)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env COOKIE_DOMAIN)\" = .qa.vrcrides.com ]"
 check "emails say QA and come from qa.vrcrides.com" "[ \"\$(line backend.env DEFAULT_FROM_EMAIL)\" = 'VRC Rides QA <no-reply@qa.vrcrides.com>' ]"
-check "passwords and data kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ] && [ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ] && [ \"\$(ssm web-password)\" = '$web1' ] && [ \"\$(line .env STAGING_ACCESS_KEY)\" = '$acc1' ]"
+check "passwords and data kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ] && [ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ] && [ \"\$(ssm web-password)\" = '$web1' ]"
 check "no duplicate lines in env files" "[ -z \"\$(cut -d= -f1 '$VMDIR/backend.env' | grep -v '^#' | grep . | sort | uniq -d)\" ] && [ -z \"\$(cut -d= -f1 '$VMDIR/.env' | grep -v '^#' | grep . | sort | uniq -d)\" ]"
 
 echo "Run 8: a failed install on the VM fails the run"
@@ -171,5 +173,12 @@ echo "Static: status reports Spot stops and the real cost"
 WF="$(dirname "$AWS_DIR")/../.github/workflows/staging.yml"
 check "status counts Spot interruptions" "grep -A20 'name: status' '$WF' | grep -q 'BidEvictedEvent'"
 check "status shows month-to-date cost" "grep -A20 'name: status' '$WF' | grep -q 'ce get-cost-and-usage'"
+
+echo "Static: the QA website is open; the test mailbox keeps its own password"
+CADDY="$(dirname "$AWS_DIR")/staging/Caddyfile"
+check "no password box on the website" "! awk '/^\{\\\$WEB_DOMAIN\}/,/^\}/' '$CADDY' | grep -q basic_auth"
+check "mailbox asks for its password" "awk '/handle \/mail\*/,/^\}/' '$AWS_DIR/mail.caddy' | grep -q basic_auth"
+check "web build does not need an access key" "! grep -q 'STAGING_ACCESS_KEY:?' '$(dirname "$AWS_DIR")/staging/docker-compose.staging.yml'"
+check "logins file has no access key" "! grep -q staging-access-key '$AWS_DIR/seal.sh'"
 
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi

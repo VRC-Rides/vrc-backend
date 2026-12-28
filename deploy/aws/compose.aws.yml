@@ -1,7 +1,7 @@
 # Added on the AWS test VM only:
 #   docker compose -f docker-compose.staging.yml -f ../aws/compose.aws.yml up -d --build
 # Test emails go to Mailpit on the VM (never to real people), shown at https://<WEB_DOMAIN>/mail/
-# behind the same password as the website.
+# behind its own password (the website itself is open).
 services:
   mailpit:
     image: axllent/mailpit:v1.21

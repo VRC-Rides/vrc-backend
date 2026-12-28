@@ -1,5 +1,5 @@
 #!/bin/bash
-# Creates the VRC Rides private QA test site (qa.vrcrides.com) in the VRC Rides AWS member account. Run it from
+# Creates the VRC Rides QA test site (qa.vrcrides.com) in the VRC Rides AWS member account. Run it from
 # vrc-backend/deploy/aws on your computer, after the steps in README.md. Safe to run again.
 #
 #   VRC_ACCOUNT_ID=<12 digits> ALERT_EMAIL=<you> ./up.sh
@@ -115,9 +115,9 @@ Add these two records in GoDaddy DNS for vrcrides.com (type A, TTL 600):
   qa       -> $ip
   api.qa   -> $ip
 HTTPS starts by itself a few minutes after the names point at the VM.
-QA website: https://$WEB_DOMAIN   test mailbox: https://$WEB_DOMAIN/mail/ (same password)
+QA website (open): https://$WEB_DOMAIN   test mailbox: https://$WEB_DOMAIN/mail/ (password below)
 
-Website password (user "vrc"):
+Test mailbox password (user "vrc"):
   aws ssm get-parameter --region $REGION --with-decryption --name $P/web-password --query Parameter.Value --output text
 First admin:
   aws ssm start-session --region $REGION --target $vm   then

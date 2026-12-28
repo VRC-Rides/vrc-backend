@@ -1,9 +1,10 @@
 """Staging gate and search-engine opt-out.
 
-On staging (ENVIRONMENT != production with STAGING_ACCESS_KEY set) every request except
+Optional gate: outside production, when STAGING_ACCESS_KEY is set, every request except
 health checks, Stripe webhooks, the Django admin, CORS preflight and robots.txt must carry
 `X-Staging-Key: <STAGING_ACCESS_KEY>`; anything else gets a bare 404, so the API looks
-like nothing is there. Outside production every response says noindex.
+like nothing is there. The QA site runs without a key (open to everyone). Outside production every
+response says noindex.
 """
 
 import hmac

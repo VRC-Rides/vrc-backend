@@ -47,14 +47,13 @@ cd "$ROOT/vrc-backend/deploy/staging"
 
 # First install only: passwords and secrets. Never regenerated (the database keeps its password).
 if [ ! -f .env ]; then
+  # web-password is the test mailbox's password (the website itself is open).
   web_password="$(param web-password)"; [ -n "$web_password" ] || { web_password="$(rand 18)"; put_secret web-password "$web_password"; }
   hash="$(docker run --rm caddy:2-alpine caddy hash-password --plaintext "$web_password")"
-  access_key="$(param staging-access-key)"; [ -n "$access_key" ] || { access_key="$(rand 32)"; put_secret staging-access-key "$access_key"; }
   cp stack.env.example .env
   set_line .env WEB_DOMAIN "$WEB_DOMAIN"
   set_line .env API_DOMAIN "$API_DOMAIN"
   set_line .env DB_PASSWORD "$(rand 32)"
-  set_line .env STAGING_ACCESS_KEY "$access_key"
   set_line .env VISITOR_FORWARD_SECRET "$(rand 48)"
   set_line .env STAGING_BASIC_HASH "'$hash'"
   set_line .env WEB_DIR "$ROOT/vrc-web"
@@ -64,7 +63,6 @@ if [ ! -f backend.env ]; then
   sed -e "s|qa\.example\.com|${WEB_DOMAIN}|g" -e "s|api\.${WEB_DOMAIN}|${API_DOMAIN}|g" \
       backend.env.example > backend.env
   set_line backend.env SECRET_KEY "$(rand 48)"
-  set_line backend.env STAGING_ACCESS_KEY "$(grep '^STAGING_ACCESS_KEY=' .env | cut -d= -f2-)"
   set_line backend.env EMAIL_HOST mailpit
   set_line backend.env EMAIL_PORT 1025
   set_line backend.env EMAIL_USE_TLS False
@@ -72,7 +70,7 @@ if [ ! -f backend.env ]; then
   chmod 600 backend.env
 fi
 
-# Every run: the addresses, so a changed name (staging -> qa) reaches a VM installed earlier.
+# Every run: the addresses and site rules, so a change (new names, open site) reaches a VM installed earlier.
 # Passwords, keys and data above are kept.
 set_line .env WEB_DOMAIN "$WEB_DOMAIN"
 set_line .env API_DOMAIN "$API_DOMAIN"
@@ -81,6 +79,14 @@ set_line backend.env CORS_ALLOWED_ORIGINS "https://$WEB_DOMAIN"
 set_line backend.env FRONTEND_BASE_URL "https://$WEB_DOMAIN"
 set_line backend.env COOKIE_DOMAIN ".$WEB_DOMAIN"
 set_line backend.env DEFAULT_FROM_EMAIL "VRC Rides QA <no-reply@$WEB_DOMAIN>"
+# Open QA site: no access key (an empty key turns the API gate off and the web sends no header).
+set_line .env STAGING_ACCESS_KEY ""
+set_line backend.env STAGING_ACCESS_KEY ""
+# Emails stay in the test mailbox, so new QA accounts are confirmed at sign-up.
+set_line backend.env QA_AUTO_VERIFY_EMAIL True
+# VRC Rides' own address for the contact form and admin notices.
+set_line backend.env SUPPORT_EMAIL vrcrides@gmail.com
+set_line backend.env ADMIN_ALERT_EMAILS vrcrides@gmail.com
 
 # The demo accounts' password on this internet-facing site (the public demo password is not used here).
 if [ -z "$(param demo-password)" ]; then put_secret demo-password "Vrc-$(rand 12)"; fi

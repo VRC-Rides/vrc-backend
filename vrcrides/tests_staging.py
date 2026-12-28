@@ -1,4 +1,7 @@
-"""Staging: private (access key), hidden from search engines, test keys only."""
+"""Staging (the QA site): open to everyone, hidden from search engines, test keys only.
+
+An access key is optional: when STAGING_ACCESS_KEY is set the API asks for it (StagingGateTests);
+the QA site runs without one (StagingOpenTests)."""
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, TestCase, override_settings
@@ -29,6 +32,18 @@ class StagingGateTests(TestCase):
         self.assertIn('Disallow: /', robots.content.decode())
 
 
+@override_settings(ENVIRONMENT='staging', STAGING_ACCESS_KEY='')
+class StagingOpenTests(TestCase):
+    def test_api_works_for_normal_visitors_without_a_key(self):
+        response = APIClient().get('/api/vehicles/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response['X-Robots-Tag'], 'noindex, nofollow')
+
+    def test_private_pages_still_need_a_login(self):
+        self.assertIn(APIClient().get('/api/auth/me/').status_code, (401, 403))
+        self.assertIn(APIClient().get('/api/bookings/').status_code, (401, 403))
+
+
 @override_settings(ENVIRONMENT='production', STAGING_ACCESS_KEY='')
 class ProductionUnaffectedTests(TestCase):
     def test_no_gate_and_no_noindex(self):
@@ -43,28 +58,34 @@ class TestKeysOnlyTests(SimpleTestCase):
 
         with self.assertRaises(ImproperlyConfigured):
             check_environment(environment='staging', stripe_secret_key='sk_live_123', stripe_publishable_key='pk_test_1',
-                              staging_access_key='k', debug=False)
+                              debug=False)
         with self.assertRaises(ImproperlyConfigured):
             check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_live_1',
-                              staging_access_key='k', debug=False)
+                              debug=False)
 
-    def test_staging_needs_an_access_key_and_debug_off(self):
+    def test_staging_needs_debug_off_but_no_access_key(self):
         from vrcrides.environment import check_environment
 
         with self.assertRaises(ImproperlyConfigured):
             check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
-                              staging_access_key='', debug=False)
-        with self.assertRaises(ImproperlyConfigured):
-            check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
-                              staging_access_key='k', debug=True)
+                              debug=True)
         check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
-                          staging_access_key='k', debug=False)
+                          debug=False)
+
+    def test_accounts_are_confirmed_automatically_only_on_test_sites(self):
+        from vrcrides.environment import check_environment
+
+        check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
+                          debug=False, auto_verify_email=True)
+        for env in ('production', 'prod', 'live', ''):
+            with self.subTest(env=env), self.assertRaises(ImproperlyConfigured):
+                check_environment(environment=env, stripe_secret_key='', stripe_publishable_key='',
+                                  debug=False, auto_verify_email=True)
 
     def test_other_environments_are_not_checked_here(self):
         from vrcrides.environment import check_environment
 
-        check_environment(environment='development', stripe_secret_key='', stripe_publishable_key='',
-                          staging_access_key='', debug=True)
+        check_environment(environment='development', stripe_secret_key='', stripe_publishable_key='', debug=True)
 
 
 class ImageContentsTests(SimpleTestCase):
