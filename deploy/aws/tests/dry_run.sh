@@ -181,4 +181,6 @@ check "mailbox asks for its password" "awk '/handle \/mail\*/,/^\}/' '$AWS_DIR/m
 check "web build does not need an access key" "! grep -q 'STAGING_ACCESS_KEY:?' '$(dirname "$AWS_DIR")/staging/docker-compose.staging.yml'"
 check "logins file has no access key" "! grep -q staging-access-key '$AWS_DIR/seal.sh'"
 
+check "a failed stack update prints why" "grep -q 'describe-stack-events' '$AWS_DIR/up.sh'"
+
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi

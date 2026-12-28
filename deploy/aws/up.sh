@@ -84,7 +84,13 @@ echo "Code uploaded: vrc-backend $(git -C ../.. rev-parse --short HEAD)"
 # 4. The VM, address, backup bucket, snapshots, alarm and budget.
 aws cloudformation deploy --region "$REGION" --stack-name "$STACK" --template-file staging-stack.yml \
   --capabilities CAPABILITY_NAMED_IAM --no-fail-on-empty-changeset \
-  --parameter-overrides "AlertEmail=$ALERT_EMAIL"
+  --parameter-overrides "AlertEmail=$ALERT_EMAIL" || {
+  echo "Stack update failed. Why (newest first):" >&2
+  aws cloudformation describe-stack-events --region "$REGION" --stack-name "$STACK" --max-items 40 \
+    --query "StackEvents[?contains(ResourceStatus,'FAILED')].[Timestamp,LogicalResourceId,ResourceStatusReason]" \
+    --output text | sed 's/[^ \t]*@[^ \t]*/<email>/g' >&2 || true
+  exit 1
+}
 out() { aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 ip="$(out PublicIp)"; vm="$(out InstanceId)"
