@@ -91,6 +91,32 @@ class AdminMfaLoginTests(TestCase):
         r = self.client.post('/api/auth/login/', {'email': 'member@example.com', 'password': PW}, format='json')
         self.assertEqual(r.status_code, 200)
 
+    def test_wrong_codes_lock_the_code_step_even_for_a_valid_code(self):
+        for _ in range(mfa.MAX_FAILED_CODES):
+            self.client.post('/admin/login/', {'username': 'boss@example.com', 'password': PW, 'otp': '000000'})
+        code = mfa.code_at(self.secret, mfa.current_step())
+        r = self.client.post('/api/token/', {'email': 'boss@example.com', 'password': PW, 'otp': code},
+                             format='json')
+        self.assertEqual(r.status_code, 401)
+        self.assertTrue(r.json()['mfa_required'])
+        r = self.client.post('/api/auth/login/', {'email': 'member@example.com', 'password': PW}, format='json')
+        self.assertEqual(r.status_code, 200)
+
+    def test_asking_for_the_code_does_not_count_as_a_wrong_code(self):
+        for _ in range(mfa.MAX_FAILED_CODES + 2):
+            self.client.post('/api/auth/login/', {'email': 'boss@example.com', 'password': PW}, format='json')
+        code = mfa.code_at(self.secret, mfa.current_step())
+        r = self.client.post('/api/token/', {'email': 'boss@example.com', 'password': PW, 'otp': code},
+                             format='json')
+        self.assertEqual(r.status_code, 200)
+
+    def test_the_same_code_sent_twice_at_once_is_accepted_only_once(self):
+        first = User.objects.get(pk=self.admin.pk)
+        second = User.objects.get(pk=self.admin.pk)  # loaded before either login records the step
+        code = mfa.code_at(self.secret, mfa.current_step())
+        self.assertTrue(mfa.check_code(first, code))
+        self.assertFalse(mfa.check_code(second, code))
+
     def test_django_admin_login_needs_the_code_too(self):
         r = self.client.post('/admin/login/', {'username': 'boss@example.com', 'password': PW})
         self.assertNotEqual(r.status_code, 302)  # stays on the login page

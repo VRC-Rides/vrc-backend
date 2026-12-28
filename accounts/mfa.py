@@ -3,7 +3,10 @@
 
 - Secrets: 160 random bits, base32, stored encrypted with Fernet (keys in MFA_DATA_KEYS, comma-separated: the
   first encrypts, all decrypt, so keys can be rotated).
-- Codes: HMAC-SHA1, 6 digits, 30-second steps; one step of drift either way; a step is never accepted twice.
+- Codes: HMAC-SHA1, 6 digits, 30-second steps; one step of drift either way; a step is never accepted twice,
+  even by two logins sent at the same moment (the step is recorded with a conditional update).
+- After MAX_FAILED_CODES wrong codes the code step is locked for LOCK_SECONDS for that admin, on every login path
+  (counted in the shared cache), so a known password cannot be paired with guessed codes.
 - ADMIN_MFA_REQUIRED (forced on in production by vrcrides.environment) makes every admin login need a code.
   Admins enrol with `python manage.py admin_mfa enable <email>`, which prints the otpauth link once.
 """
@@ -22,6 +25,8 @@ STEP_SECONDS = 30
 DIGITS = 6
 DRIFT_STEPS = 1
 ISSUER = 'VRC Rides'
+MAX_FAILED_CODES = 5
+LOCK_SECONDS = 15 * 60
 
 
 def _fernet():
@@ -87,13 +92,47 @@ def needs_mfa(user) -> bool:
                                                      or getattr(user, 'role', '') == 'admin')
 
 
+def _failures_key(user) -> str:
+    return f'mfa-failed:{user.pk}'
+
+
+def is_locked(user) -> bool:
+    from django.core.cache import cache
+
+    return int(cache.get(_failures_key(user), 0) or 0) >= MAX_FAILED_CODES
+
+
+def _count_failure(user) -> None:
+    from django.core.cache import cache
+
+    key = _failures_key(user)
+    if cache.add(key, 1, LOCK_SECONDS):
+        return
+    try:
+        cache.incr(key)
+    except ValueError:  # expired between add and incr
+        cache.add(key, 1, LOCK_SECONDS)
+
+
 def check_code(user, code: str) -> bool:
-    """True and records the step when ``code`` is valid for this user's enrolled secret."""
-    if not user.mfa_secret:
+    """True and records the step when ``code`` is valid for this user's enrolled secret.
+
+    An empty code is the login asking for one and is not counted; a wrong code is. While locked, every code fails.
+    """
+    from django.db.models import Q
+
+    if not user.mfa_secret or is_locked(user):
+        return False
+    if not (code or '').strip():
         return False
     step = matching_step(decrypt(user.mfa_secret), code, last_step=user.mfa_last_step)
     if step is None:
+        _count_failure(user)
         return False
-    type(user).objects.filter(pk=user.pk).update(mfa_last_step=step)
+    claimed = type(user).objects.filter(
+        Q(mfa_last_step__isnull=True) | Q(mfa_last_step__lt=step), pk=user.pk,
+    ).update(mfa_last_step=step)
+    if claimed != 1:
+        return False
     user.mfa_last_step = step
     return True

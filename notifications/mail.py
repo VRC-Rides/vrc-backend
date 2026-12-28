@@ -13,6 +13,7 @@ AWS role (the EC2 instance role); no AWS user or access key exists for email.
 
 import copy
 import logging
+from email.utils import parseaddr
 
 from django.conf import settings
 from django.core.mail.backends.base import BaseEmailBackend
@@ -26,12 +27,15 @@ def allow_list() -> set[str]:
 
 
 def is_production() -> bool:
-    return (getattr(settings, 'ENVIRONMENT', '') or '').lower() == 'production'
+    """Same rule as vrcrides.environment: anything other than staging or development is the live site."""
+    from accounts.backends import qa_accounts_allowed
+
+    return not qa_accounts_allowed()
 
 
 def may_use_ses(address: str) -> bool:
     """True when this address may receive real email through SES in this environment."""
-    address = (address or '').strip().lower()
+    address = parseaddr(address or '')[1].strip().lower()
     if not address:
         return False
     if not is_production() and address not in allow_list():

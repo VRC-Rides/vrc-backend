@@ -102,6 +102,18 @@ class ProductionTests(TestCase):
         self.assertEqual(_ses_recipients(b), [['anyone@gmail.com']])
 
 
+    def test_suppressed_address_with_a_display_name_is_still_skipped(self):
+        User.objects.create_user(email='gone@example.com', password='x' * 12, email_suppressed=True)
+        b = _backend()
+        b.send_messages([EmailMessage('Hi', 'Body', 'x@vrcrides.com', ['Gone Person <Gone@Example.com>'])])
+        b._ses.send_email.assert_not_called()
+
+    @override_settings(ENVIRONMENT='prod')
+    def test_any_name_other_than_staging_or_development_counts_as_the_live_site(self):
+        from notifications.mail import is_production
+        self.assertTrue(is_production())
+
+
 class LocmemStillWorksTests(TestCase):
     def test_tests_keep_using_the_locmem_backend(self):
         mail.send_mail('s', 'b', 'x@vrcrides.com', ['a@example.com'])
