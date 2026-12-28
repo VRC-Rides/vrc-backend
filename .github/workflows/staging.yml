@@ -68,7 +68,7 @@ jobs:
         run: |
           bash vm.sh 'set -e
           $C exec -T backup sh /usr/local/bin/backup.sh
-          bucket="$(aws s3 ls | awk "/vrcrides-staging-backups-/{print \$3}")"
+          bucket="vrcrides-staging-backups-$(aws sts get-caller-identity --query Account --output text)"
           aws s3 sync /var/lib/docker/volumes/vrc-staging_backups/_data "s3://$bucket/db/" --sse AES256 --only-show-errors
           latest="$(ls -1t /var/lib/docker/volumes/vrc-staging_backups/_data/vrcrides-*.dump | head -n1)"
           echo "copy in S3:"; aws s3 ls "s3://$bucket/db/$(basename "$latest")"
