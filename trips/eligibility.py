@@ -165,7 +165,8 @@ def awaiting(booking) -> list[str]:
         waits.append('owner')
     if booking.vehicle.drive_mode == 'self_drive':
         licence = DriverLicense.objects.filter(user=booking.user).first()
-        if licence is None or licence.status != DriverLicense.Status.APPROVED:
+        if (licence is None or licence.status != DriverLicense.Status.APPROVED
+                or _licence_dates_blockers(booking, licence)):
             waits.append('license')
     if settings.BOOKINGS_REQUIRE_INSURANCE and not insurance_satisfied(booking):
         waits.append('insurance')

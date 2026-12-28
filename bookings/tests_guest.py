@@ -357,3 +357,32 @@ class QaTestPaymentTests(TestCase):
         owner.force_authenticate(car.organization.owner)
         owner.post(f'/api/bookings/{booking_id}/accept/')
         self.assertEqual(Booking.objects.get(pk=booking_id).status, Booking.Status.CONFIRMED)
+
+
+class GuestReviewFixTests(GuestBase):
+    def setUp(self):
+        super().setUp()
+        r = self.book()
+        self.token = r.data['trip_token']
+        self.booking = Booking.objects.get(pk=r.data['booking']['id'])
+
+    def test_claim_moves_the_conversation_too(self):
+        c = self.trip(self.token)
+        conv = c.post('/api/conversations/', {'booking': self.booking.id, 'body': 'Hi'}, format='json').data['id']
+        member = make_user('guest@example.com')
+        proven = issue_link(self.booking, proven=True)
+        account = APIClient()
+        account.force_authenticate(member)
+        account.post('/api/guest/trip/claim/', {}, format='json', HTTP_X_TRIP_TOKEN=proven)
+        self.assertEqual(account.get(f'/api/conversations/{conv}/').status_code, 200)
+
+    def test_replace_and_keep_are_rate_limited(self):
+        from unittest.mock import patch
+
+        from rest_framework.throttling import ScopedRateThrottle
+
+        rates = {**ScopedRateThrottle.THROTTLE_RATES, 'guest_link': '2/hour'}
+        with patch.object(ScopedRateThrottle, 'THROTTLE_RATES', rates):
+            codes = [self.trip(self.token).post('/api/guest/trip/keep/', {}, format='json').status_code
+                     for _ in range(3)]
+        self.assertEqual(codes[-1], 429)

@@ -316,6 +316,10 @@ class GuestTripReplaceView(APIView):
     """POST /api/guest/trip/replace/: revoke every link of the trip, return a new one (and email it)."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = 'guest_link'
+
+    def get_throttles(self):
+        return [ScopedRateThrottle()]
 
     def post(self, request):
         from notifications.services import notify
@@ -361,6 +365,10 @@ class GuestKeepView(APIView):
     """POST /api/guest/trip/keep/: "Add a password to keep your trips"."""
 
     permission_classes = [IsAuthenticated]
+    throttle_scope = 'guest_link'
+
+    def get_throttles(self):
+        return [ScopedRateThrottle()]
 
     def post(self, request):
         from django.contrib.auth.password_validation import validate_password
@@ -387,6 +395,8 @@ class GuestKeepView(APIView):
         if len(password) < 8:
             raise ValidationError({'password': ['Use at least 8 characters.']})
         user = guest.convert_to_account(guest_user, password=password)
+        if user is None:
+            return Response({'status': 'email_sent'})
         refresh = issue_tokens(user)
         response = Response({'status': 'account_created', 'user': _user_response_payload(user),
                              'access': str(refresh.access_token), 'refresh': str(refresh)})

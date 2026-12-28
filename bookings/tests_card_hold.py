@@ -301,3 +301,57 @@ class TimezoneLabelTests(TestCase):
                             ('Pacific/Honolulu', 'Hawaii time'), ('America/Vancouver', 'Pacific time')]:
             self.assertEqual(timezone_label(zone), label, zone)
 
+
+
+class ReviewFixTests(HoldBase):
+    """Findings of the independent review (28 Dec 2026)."""
+
+    def test_late_failed_webhook_does_not_undo_a_held_card(self):
+        licence(self.renter)
+        booking = self.book()
+        payment = self.hold(booking)
+        process_stripe_event({'type': 'payment_intent.payment_failed',
+                              'data': {'object': {'id': payment.transaction_id, 'metadata': {'kind': 'rental'}}}})
+        process_stripe_event({'type': 'charge.failed', 'data': {'object': {'payment_intent': payment.transaction_id}}})
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.AUTHORIZED)
+
+    def test_approval_after_the_deadline_never_charges(self):
+        lic = licence(self.renter)
+        booking = self.book()
+        payment = self.hold(booking)
+        Booking.objects.filter(pk=booking.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+        lic.status = ReviewStatus.APPROVED
+        lic.save()
+        from payments.services import capture_held_booking
+
+        self.assertIsNone(capture_held_booking(booking.id))
+        expire_bookings()
+        booking.refresh_from_db()
+        payment.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.EXPIRED)
+        self.assertEqual(payment.status, Payment.Status.CANCELED)
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
+
+    def test_license_expiring_before_return_is_not_charged_even_if_approved(self):
+        lic = licence(self.renter)
+        booking = self.book()
+        self.hold(booking)
+        lic.status = ReviewStatus.APPROVED
+        lic.expiry_date = (booking.end_at - timedelta(days=1)).date()
+        lic.save()
+        from trips.eligibility import awaiting
+
+        self.assertIn('license', awaiting(booking))
+
+    def test_old_request_accepted_counts_as_owner_approval(self):
+        _, _, car = owner_with_car(instant=False)
+        booking = self.book(car)
+        Booking.objects.filter(pk=booking.pk).update(status='requested', owner_approved_at=None,
+                                                     expires_at=timezone.now() + timedelta(hours=5))
+        booking.refresh_from_db()
+        from bookings.services import accept_request
+
+        accepted = accept_request(booking, actor=car.organization.owner)
+        self.assertEqual(accepted.status, Booking.Status.AWAITING_PAYMENT)
+        self.assertIsNotNone(accepted.owner_approved_at)

@@ -227,9 +227,10 @@ def accept_request(booking: Booking, *, actor) -> Booking:
         raise BookingError('Only pending requests can be accepted.')
     if booking.expires_at and booking.expires_at <= timezone.now():
         raise BookingError('This request has expired.')
+    now = timezone.now()
     booking = transition(
-        booking.id, S.AWAITING_PAYMENT, actor=actor, actor_role='owner',
-        expires_at=timezone.now() + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES),
+        booking.id, S.AWAITING_PAYMENT, actor=actor, actor_role='owner', owner_approved_at=now,
+        expires_at=now + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES),
     )
     _notify(booking.user, 'booking_accepted', booking)
     return booking

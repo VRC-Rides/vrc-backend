@@ -122,6 +122,8 @@ def convert_to_account(guest, *, password: str):
         guest = type(guest).objects.select_for_update().get(pk=guest.pk)
         if not guest.is_guest:
             return guest
+        if account_for_email(guest.guest_email):  # someone signed up with it meanwhile: leave it alone
+            return None
         guest.email = guest.guest_email
         guest.is_guest = False
         guest.guest_email = ''
@@ -142,9 +144,14 @@ def claim_trip(link: GuestTripLink, account) -> Booking:
         booking = Booking.objects.select_for_update().get(pk=link.booking_id)
         for model in apps.get_models():
             for field in model._meta.get_fields():
-                if (getattr(field, 'many_to_one', False) and field.concrete
-                        and field.related_model is type(guest) and model is not type(guest)):
+                if field.related_model is not type(guest) or model is type(guest) or not field.concrete:
+                    continue
+                if getattr(field, 'many_to_one', False):
                     _move(model, field, guest, account)
+                elif getattr(field, 'many_to_many', False):  # e.g. conversation participants
+                    for obj in model._default_manager.filter(**{field.name: guest}):
+                        getattr(obj, field.name).remove(guest)
+                        getattr(obj, field.name).add(account)
         GuestTripLink.objects.filter(booking=booking, revoked_at__isnull=True).update(revoked_at=timezone.now())
         booking.refresh_from_db()
     _move_license(guest, account)

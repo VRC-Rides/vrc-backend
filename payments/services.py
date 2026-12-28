@@ -328,7 +328,9 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
 def mark_payment_failed(*, payment: Payment, transaction_id: str | None = None) -> Payment:
     with transaction.atomic():
         payment = Payment.objects.select_for_update().get(pk=payment.pk)
-        if payment.status in PAID_STATUSES:
+        # Only an open payment can fail: a late decline of an earlier card (webhooks arrive out of order) never
+        # undoes a held, paid or cancelled one.
+        if payment.status not in OPEN_STATUSES:
             return payment
         if transaction_id:
             payment.transaction_id = transaction_id
@@ -456,6 +458,8 @@ def capture_held_booking(booking_id) -> Payment | None:
         booking = Booking.objects.select_for_update(of=('self',)).select_related('vehicle').get(pk=booking_id)
         if booking.status != Booking.Status.HELD or awaiting(booking):
             return None
+        if booking.expires_at and booking.expires_at <= timezone.now():
+            return None  # approved too late: the renter was promised the hold is released, never charged
         payment = Payment.objects.select_for_update().filter(booking=booking, status__in=HOLD_STATUSES).first()
         if payment is None:
             return None
@@ -1384,8 +1388,7 @@ def process_stripe_event(event: dict) -> tuple[str, Payment | None]:
         payment = Payment.objects.filter(transaction_id=intent_id).first()
         if payment is None:
             return 'not_found', None
-        if event_type == 'payment_intent.amount_capturable_updated' or (
-                event_type == 'payment_intent.requires_capture'):
+        if event_type == 'payment_intent.amount_capturable_updated':
             payment = mark_payment_authorized(payment=payment, transaction_id=intent_id)
         elif event_type == 'payment_intent.succeeded':
             payment = mark_payment_succeeded(payment=payment, transaction_id=intent_id)

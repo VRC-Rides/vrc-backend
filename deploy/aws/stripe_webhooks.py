@@ -16,7 +16,7 @@ VERSION = '2026-12-16.endive'  # the version pinned by the stripe library in req
 MARK = 'vrcrides-staging'
 
 PLATFORM_EVENTS = [
-    'payment_intent.succeeded', 'payment_intent.payment_failed', 'payment_intent.canceled',
+    'payment_intent.succeeded', 'payment_intent.amount_capturable_updated', 'payment_intent.payment_failed', 'payment_intent.canceled',
     'charge.failed', 'charge.updated', 'charge.dispute.created', 'charge.dispute.updated',
     'charge.dispute.closed', 'refund.created', 'refund.updated', 'refund.failed', 'charge.refund.updated',
 ]
