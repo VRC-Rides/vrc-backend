@@ -38,12 +38,12 @@ aws sns set-topic-attributes --region "$REGION" --topic-arn "$topic_arn" --attri
   \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ses.amazonaws.com\"}, \"Action\": \"sns:Publish\",
     \"Resource\": \"$topic_arn\", \"Condition\": {\"StringEquals\": {\"AWS:SourceAccount\": \"$account\"}}}]}"
 dest='{"Enabled": true, "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "REJECT"], "SnsDestination": {"TopicArn": "'"$topic_arn"'"}}'
-if ses get-configuration-set-event-destinations --configuration-set-name "$SET" \
-     --query 'EventDestinations[?Name==`bounces`]' --output text | grep -q .; then
-  ses update-configuration-set-event-destination --configuration-set-name "$SET" \
+if [ "$(ses get-configuration-set-event-destinations --configuration-set-name "$SET" \
+       --query 'length(EventDestinations[?Name==`bounces`])' --output text)" = "0" ]; then
+  ses create-configuration-set-event-destination --configuration-set-name "$SET" \
     --event-destination-name bounces --event-destination "$dest"
 else
-  ses create-configuration-set-event-destination --configuration-set-name "$SET" \
+  ses update-configuration-set-event-destination --configuration-set-name "$SET" \
     --event-destination-name bounces --event-destination "$dest"
 fi
 if [ -n "${SES_EVENTS_URL:-}" ]; then
