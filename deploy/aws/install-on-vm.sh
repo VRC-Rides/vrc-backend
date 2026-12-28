@@ -78,11 +78,20 @@ set_line backend.env ALLOWED_HOSTS "$API_DOMAIN"
 set_line backend.env CORS_ALLOWED_ORIGINS "https://$WEB_DOMAIN"
 set_line backend.env FRONTEND_BASE_URL "https://$WEB_DOMAIN"
 set_line backend.env COOKIE_DOMAIN ".$WEB_DOMAIN"
-set_line backend.env DEFAULT_FROM_EMAIL "VRC Rides QA <no-reply@$WEB_DOMAIN>"
+set_line backend.env DEFAULT_FROM_EMAIL "VRC Rides QA <no-reply@vrcrides.com>"
+# Real email through Amazon SES (the VM's role), ONLY to the QA allow list (SSM qa-email-allow); every other
+# address stays in the test mailbox (Mailpit). Replies go to vrcrides@gmail.com.
+set_line backend.env EMAIL_DELIVERY ses
+set_line backend.env SES_REGION us-west-2
+set_line backend.env SES_CONFIGURATION_SET vrcrides-staging
+set_line backend.env EMAIL_REPLY_TO vrcrides@gmail.com
+set_line backend.env QA_EMAIL_ALLOW "$(param qa-email-allow | tr ' ' ',')"
+set_line backend.env SES_EVENTS_TOPIC_ARN \
+  "arn:aws:sns:us-west-2:$(aws sts get-caller-identity --query Account --output text):vrcrides-staging-ses-events"
 # Open QA site: no access key (an empty key turns the API gate off and the web sends no header).
 set_line .env STAGING_ACCESS_KEY ""
 set_line backend.env STAGING_ACCESS_KEY ""
-# Emails stay in the test mailbox, so new QA accounts are confirmed at sign-up.
+# Most addresses get no real email on QA (they stay in the test mailbox), so new QA accounts are confirmed at sign-up.
 set_line backend.env QA_AUTO_VERIFY_EMAIL True
 # QA helpers: "Use sample documents" (approved automatically), the "Test payment, no real money" step while
 # there are no Stripe test keys, and the guest's trip link on screen. Refused by the API on the live site.

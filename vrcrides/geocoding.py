@@ -75,26 +75,75 @@ def provider() -> str:
     return 'none'
 
 
+# A ZIP or postal area is used only when it lies near the town given (a typo'd or out-of-town code must not move
+# the car to another state).
+POSTAL_TOWN_MAX_KM = 60
+
+
 def _table(country: str, city: str, state: str = '', postal_code: str = ''):
-    """Offline lookup: a town named with its state, then the city table, then the postal code, then
-    the biggest town of that name."""
+    lat_lng_precision = _table_with_precision(country, city, state, postal_code)
+    return lat_lng_precision[:2] if lat_lng_precision else None
+
+
+def _table_with_precision(country: str, city: str, state: str = '', postal_code: str = ''):
+    """Offline lookup, most precise first: the ZIP or postal area (when it lies near the town), the town named with
+    its state, the city table, the postal code alone, then the biggest town of that name.
+    Returns (lat, lng, precision) with precision 'postal' or 'town', or None."""
     from . import places
 
     country = (country or 'US').upper()
     name = ' '.join((city or '').split())
     code = places.state_code(state, country) if state else ''
     towns = places.towns_named(name, code or None, country) if name else []
-    if towns and code:
-        return approximate(towns[0].lat, towns[0].lng)
-    centre = CITY_CENTRES.get((country, name.lower()))
-    if centre:
-        return approximate(*centre)
     postal = places.postal_for(postal_code)
-    if postal and postal.country == country:
-        return approximate(postal.lat, postal.lng)
-    if towns:
-        return approximate(towns[0].lat, towns[0].lng)
+    if postal is not None and postal.country != country:
+        postal = None
+    town = None
+    if towns and code:
+        town = (towns[0].lat, towns[0].lng)
+    elif CITY_CENTRES.get((country, name.lower())):
+        town = CITY_CENTRES[(country, name.lower())]
+    elif towns:
+        town = (towns[0].lat, towns[0].lng)
+    if postal is not None and (town is None or haversine_km(postal.lat, postal.lng, *town) <= POSTAL_TOWN_MAX_KM):
+        return (*approximate(postal.lat, postal.lng), 'postal')
+    if town is not None:
+        return (*approximate(*town), 'town')
     return None
+
+
+def geocode_with_precision(*, country: str, state: str = '', city: str = '', postal_code: str = ''):
+    """Like geocode(), with where the position came from ('postal' or 'town')."""
+    if provider() == 'mapbox':
+        try:
+            found = _mapbox(country, state, city, postal_code)
+            if found:
+                return (*found, 'postal' if postal_code else 'town')
+        except Exception:  # noqa: BLE001
+            logger.warning('Geocoding provider failed; using the offline place list')
+    return _table_with_precision(country, city, state, postal_code)
+
+
+CENSUS_URL = 'https://geocoding.geo.census.gov/geocoder/locations/onelineaddress'
+
+
+def geocode_exact_us(address: str):
+    """A street address the owner chose to make public (business location), through the US Census Bureau's free
+    geocoder (public domain, no key). (lat, lng) to 5 decimals, or None. Never raises. US only."""
+    if not address:
+        return None
+    try:
+        url = CENSUS_URL + '?' + urlencode({'address': address, 'benchmark': 'Public_AR_Current', 'format': 'json'})
+        with urlopen(Request(url, headers={'User-Agent': 'vrcrides-geocoder'}), timeout=8) as r:
+            matches = json.load(r)['result']['addressMatches']
+        if not matches:
+            return None
+        c = matches[0]['coordinates']
+        q = Decimal('0.00001')
+        return Decimal(str(c['y'])).quantize(q), Decimal(str(c['x'])).quantize(q)
+    except Exception:  # noqa: BLE001 - service down: no exact position, the area circle stays
+        logger.warning('Exact address geocoding failed')
+        return None
 
 
 def _mapbox(country: str, state: str, city: str, postal_code: str):

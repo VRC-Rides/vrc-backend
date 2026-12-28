@@ -24,6 +24,11 @@ class BookingSerializer(serializers.ModelSerializer):
     pickup_text = serializers.SerializerMethodField()
     return_text = serializers.SerializerMethodField()
     timezone_label = serializers.SerializerMethodField()
+    approved_by = serializers.SerializerMethodField()
+    deposit_state = serializers.SerializerMethodField()
+    deposit_text = serializers.SerializerMethodField()
+    start_time_text = serializers.SerializerMethodField()
+    end_time_text = serializers.SerializerMethodField()
     is_guest = serializers.BooleanField(source='user.is_guest', read_only=True)
 
     class Meta:
@@ -38,7 +43,8 @@ class BookingSerializer(serializers.ModelSerializer):
             'completed_at', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'refund_amount',
             'renter_message', 'created_at', 'viewer_role', 'pickup', 'can_pay',
             'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
-            'timezone_label', 'is_guest',
+            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'start_time_text',
+            'end_time_text',
         ]
         read_only_fields = fields
 
@@ -114,19 +120,94 @@ class BookingSerializer(serializers.ModelSerializer):
         return None
 
     def get_pickup(self, obj):
-        """Exact address and pickup instructions: renter sees them only after confirmation."""
-        viewer = self._viewer()
+        """Exact address, map link, pickup notes and the owner's contact: the renter (or guest) sees them only while
+        the booking is confirmed, under way or done, never before and never after canceling. Owners and admins
+        always."""
         role = self.get_viewer_role(obj)
-        if role in ('owner', 'admin') or (role == 'renter' and obj.status in CONFIRMED_STATES):
-            vehicle = obj.vehicle
-            return {
-                'address_line': vehicle.address_line,
-                'city': vehicle.city,
-                'state': vehicle.state,
-                'postal_code': vehicle.postal_code,
-                'instructions': vehicle.pickup_instructions,
-            }
-        return None if viewer else None
+        if not (role in ('owner', 'admin') or (role == 'renter' and obj.status in CONFIRMED_STATES)):
+            return None
+        from urllib.parse import quote_plus
+
+        vehicle = obj.vehicle
+        address = ', '.join(p for p in (vehicle.address_line, vehicle.city, vehicle.state, vehicle.postal_code) if p)
+        owner = vehicle.organization.owner if vehicle.organization_id else None
+        return {
+            'address_line': vehicle.address_line,
+            'city': vehicle.city,
+            'state': vehicle.state,
+            'postal_code': vehicle.postal_code,
+            'instructions': vehicle.pickup_instructions,
+            'address': address,
+            'map_url': f'https://www.google.com/maps/search/?api=1&query={quote_plus(address)}' if address else '',
+            'notes': vehicle.pickup_instructions,
+            'owner_name': owner.display_name if owner else '',
+            'owner_phone': (owner.phone_number or '') if owner else '',
+        }
+
+    def get_approved_by(self, obj):
+        """'owner' only when an owner accepted; 'instant' for instant-book cars; None before."""
+        if obj.owner_approved_at is None:
+            return None
+        return 'instant' if obj.instant_book and obj.accepted_at is None else 'owner'
+
+    def _deposit(self, obj):
+        from payments.models import Deposit
+
+        try:
+            return obj.deposit
+        except Deposit.DoesNotExist:
+            return None
+
+    def get_deposit_state(self, obj):
+        return self._deposit_state_text(obj)[0]
+
+    def get_deposit_text(self, obj):
+        return self._deposit_state_text(obj)[1]
+
+    def _deposit_state_text(self, obj):
+        from django.conf import settings
+
+        from notifications.emails import money_text
+        from payments.models import Deposit
+
+        ended = (Booking.Status.CANCELLED, Booking.Status.DECLINED, Booking.Status.EXPIRED)
+        amount = obj.deposit_amount or 0
+        if not amount:
+            return 'none', 'No deposit is held for this car.'
+        text = money_text(obj.currency, amount)
+        lead = settings.DEPOSIT_AUTH_LEAD_HOURS
+        deposit = self._deposit(obj)
+        if deposit is None:
+            if obj.status in ended:
+                return 'none', 'No deposit is held.'
+            return 'will_hold', (f'We hold the {text} deposit on your card {lead} hours before pickup and release '
+                                 f'it after the car is returned. It is not charged unless there is damage.')
+        status = deposit.status
+        if status == Deposit.Status.AUTHORIZED:
+            return 'held', f'The {text} deposit is held on your card. We release it after the car is returned.'
+        if status == Deposit.Status.CAPTURED:
+            return 'captured', (f'{money_text(obj.currency, deposit.captured_amount)} of the {text} deposit was charged '
+                                f'after a damage claim. The rest was released.')
+        if status == Deposit.Status.RELEASED:
+            return 'released', f'The {text} deposit was released. Your bank may take a few days to show it.'
+        if obj.status in ended or status == Deposit.Status.CANCELED:
+            return 'none', 'No deposit is held.'
+        if status == Deposit.Status.FAILED:
+            return 'failed', f'We could not hold the {text} deposit on your card. Please contact the owner or support.'
+        return 'will_hold', (f'We hold the {text} deposit on your card {lead} hours before pickup and release it '
+                             f'after the car is returned. It is not charged unless there is damage.')
+
+    def _clock(self, obj, moment):
+        from .availability import tz_of
+
+        local = moment.astimezone(tz_of(obj.vehicle))
+        return f'{local.hour % 12 or 12}:{local.minute:02d} {"AM" if local.hour < 12 else "PM"}'
+
+    def get_start_time_text(self, obj):
+        return self._clock(obj, obj.start_at)
+
+    def get_end_time_text(self, obj):
+        return self._clock(obj, obj.end_at)
 
     def get_can_pay(self, obj):
         from django.utils import timezone
@@ -152,6 +233,8 @@ class BookingCreateSerializer(serializers.Serializer):
     end_date = serializers.DateField(required=False)
     start_at = serializers.DateTimeField(required=False)
     end_at = serializers.DateTimeField(required=False)
+    start_time = serializers.CharField(required=False, allow_blank=True, max_length=5)
+    end_time = serializers.CharField(required=False, allow_blank=True, max_length=5)
     message = serializers.CharField(required=False, allow_blank=True, max_length=2000)
 
     def validate(self, attrs):

@@ -17,6 +17,12 @@ cert="$(mktemp)"; printf '%s\n' "$SEAL_CERT" > "$cert"
   echo "mailbox_user=vrc"
   echo "mailbox_password=$(get web-password)"
   echo "demo_password=$(get demo-password)"
+  emails="$(get qa-account-emails 2>/dev/null || true)"
+  for role in admin owner renter; do
+    email="$(printf '%s\n' $emails | sed -n "s/^$role://p")"
+    echo "qa_${role}_email=$email"
+    echo "qa_${role}_password=$(get "qa-$role-password" 2>/dev/null || true)"
+  done
 } | openssl cms -encrypt -aes256 -outform PEM -out sealed.pem "$cert"
 rm -f "$cert"
 echo "sealed.pem written"

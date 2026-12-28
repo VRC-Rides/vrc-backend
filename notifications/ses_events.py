@@ -1,0 +1,119 @@
+"""SES bounce and complaint events, delivered by Amazon SNS (POST /api/notifications/ses-events/).
+
+Every message is checked before anything is done with it:
+- it comes from our topic (SES_EVENTS_TOPIC_ARN);
+- its signing certificate is an https URL on sns.<region>.amazonaws.com, and the signature (SignatureVersion 1:
+  SHA1, 2: SHA256) over SNS's canonical fields verifies with that certificate.
+A subscription request is confirmed by visiting its SubscribeURL (again only on sns.<region>.amazonaws.com).
+A permanent bounce or a complaint marks the address suppressed (User.email_suppressed): no more real email goes to
+it (notifications/mail.py). SES's own suppression list stops it too (deploy/aws/ses.sh).
+"""
+
+import base64
+import json
+import logging
+import re
+from functools import lru_cache
+from urllib.parse import urlparse
+from urllib.request import urlopen
+
+from django.conf import settings
+from django.db.models import Q
+from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
+
+SNS_HOST = re.compile(r'^sns\.[a-z0-9-]+\.amazonaws\.com$')
+NOTIFICATION_KEYS = ('Message', 'MessageId', 'Subject', 'Timestamp', 'TopicArn', 'Type')
+SUBSCRIPTION_KEYS = ('Message', 'MessageId', 'SubscribeURL', 'Timestamp', 'Token', 'TopicArn', 'Type')
+
+
+def _is_sns_url(url: str) -> bool:
+    u = urlparse(url or '')
+    return u.scheme == 'https' and bool(SNS_HOST.match(u.hostname or '')) and not u.username and u.port in (None, 443)
+
+
+@lru_cache(maxsize=8)
+def _certificate(url: str):
+    from cryptography import x509
+
+    with urlopen(url, timeout=10) as r:  # noqa: S310 - https on sns.*.amazonaws.com only (checked by the caller)
+        return x509.load_pem_x509_certificate(r.read())
+
+
+def canonical(msg: dict) -> bytes:
+    keys = NOTIFICATION_KEYS if msg.get('Type') == 'Notification' else SUBSCRIPTION_KEYS
+    return ''.join(f'{k}\n{msg[k]}\n' for k in keys if k in msg).encode()
+
+
+def verify(msg: dict) -> bool:
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    topic = settings.SES_EVENTS_TOPIC_ARN
+    if not topic or msg.get('TopicArn') != topic:
+        return False
+    cert_url = msg.get('SigningCertURL') or msg.get('SigningCertUrl') or ''
+    if not _is_sns_url(cert_url) or not urlparse(cert_url).path.endswith('.pem'):
+        return False
+    algorithm = {'1': hashes.SHA1(), '2': hashes.SHA256()}.get(str(msg.get('SignatureVersion')))
+    if algorithm is None:
+        return False
+    try:
+        signature = base64.b64decode(msg.get('Signature') or '')
+        _certificate(cert_url).public_key().verify(signature, canonical(msg), padding.PKCS1v15(), algorithm)
+        return True
+    except (InvalidSignature, ValueError, TypeError):
+        return False
+    except Exception:  # noqa: BLE001 - certificate fetch failed: treat as unverified
+        logger.warning('SNS certificate could not be checked')
+        return False
+
+
+def suppress(addresses) -> int:
+    from accounts.models import User
+
+    count = 0
+    for address in {a.strip().lower() for a in addresses if a}:
+        count += User.objects.filter(Q(email__iexact=address) | Q(guest_email__iexact=address)).update(
+            email_suppressed=True)
+    return count
+
+
+def handle_event(event: dict) -> int:
+    kind = event.get('eventType') or event.get('notificationType')
+    if kind == 'Bounce' and (event.get('bounce') or {}).get('bounceType') == 'Permanent':
+        return suppress(r.get('emailAddress') for r in event['bounce'].get('bouncedRecipients', []))
+    if kind == 'Complaint':
+        return suppress(r.get('emailAddress') for r in (event.get('complaint') or {}).get('complainedRecipients', []))
+    return 0
+
+
+class SesEventsView(APIView):
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    throttle_classes = []
+
+    def post(self, request):
+        try:
+            msg = json.loads(request.body.decode('utf-8'))
+        except (ValueError, UnicodeDecodeError):
+            return Response(status=400)
+        if not isinstance(msg, dict) or not verify(msg):
+            return Response(status=403)
+        if msg.get('Type') == 'SubscriptionConfirmation':
+            url = msg.get('SubscribeURL', '')
+            if not _is_sns_url(url):
+                return Response(status=403)
+            with urlopen(url, timeout=10):  # noqa: S310 - https on sns.*.amazonaws.com only
+                pass
+            return Response({'ok': True})
+        if msg.get('Type') == 'Notification':
+            try:
+                handle_event(json.loads(msg.get('Message') or '{}'))
+            except ValueError:
+                return Response(status=400)
+        return Response({'ok': True})

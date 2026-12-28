@@ -161,6 +161,54 @@ def resolve_near(near, country=None):
 DEFAULT_RADIUS_KM = 50
 
 
+def _distance_expression(lat: float, lng: float):
+    from django.db.models import F, FloatField, Value
+    from django.db.models.functions import ACos, Cast, Cos, Greatest, Least, Radians, Sin
+
+    car_lat = Radians(Cast(F('approx_latitude'), FloatField()))
+    car_lng = Radians(Cast(F('approx_longitude'), FloatField()))
+    here_lat = Radians(Value(lat, output_field=FloatField()))
+    here_lng = Radians(Value(lng, output_field=FloatField()))
+    cosine = Cos(here_lat) * Cos(car_lat) * Cos(car_lng - here_lng) + Sin(here_lat) * Sin(car_lat)
+    return Value(6371.0, output_field=FloatField()) * ACos(
+        Least(Greatest(cosine, Value(-1.0, output_field=FloatField())), Value(1.0, output_field=FloatField())))
+
+
+def is_person_position(p) -> bool:
+    """`lat`/`lng` without `radius_km` (and without `near`) is the person's own position: every car gets a distance
+    and none is filtered out. With `radius_km` it is a distance search, as before."""
+    return (p.get('lat') not in (None, '') and p.get('lng') not in (None, '') and not p.get('near')
+            and p.get('radius_km') in (None, ''))
+
+
+def person_position(p):
+    """The person's own position (`lat`/`lng` without a radius, or `from_lat`/`from_lng`), 2 decimals, or None."""
+    from vrcrides.geocoding import valid_coordinates
+
+    if is_person_position(p):
+        lat, lng = p.get('lat'), p.get('lng')
+    else:
+        lat, lng = p.get('from_lat'), p.get('from_lng')
+    if lat in (None, '') or lng in (None, '') or not valid_coordinates(lat, lng):
+        return None
+    return round(float(lat), 2), round(float(lng), 2)
+
+
+def annotate_from_person(queryset, p):
+    """Distance from the person (`from_lat`/`from_lng`) on every car, without filtering any out ("12 miles from
+    you"). `sort=nearest` puts the nearest first and cars without a position last. A distance search
+    (`near`/`lat`/`lng`) already annotated `distance_km` and is left as it is."""
+    from django.db.models import F
+
+    here = person_position(p)
+    if here is None or p.get('near') or (p.get('lat') not in (None, '') and not is_person_position(p)):
+        return queryset
+    queryset = queryset.annotate(distance_km=_distance_expression(*here))
+    if 'nearest' in (p.get('sort'), p.get('ordering')):
+        queryset = queryset.order_by(F('distance_km').asc(nulls_last=True), '-id')
+    return queryset
+
+
 def apply_distance(queryset, p):
     """Distance search: `lat`+`lng` or `near` (city, with optional `country`), within `radius_km`.
 
@@ -184,6 +232,10 @@ def apply_distance(queryset, p):
 
     lat, lng, near = p.get('lat'), p.get('lng'), ' '.join((p.get('near') or '').split())
     if not near and lat in (None, '') and lng in (None, ''):
+        return queryset
+    if is_person_position(p):  # the person's position: distances only (annotate_from_person)
+        if not valid_coordinates(lat, lng):
+            raise ValidationError({'lat': ['Give a valid latitude and longitude.']})
         return queryset
     if near:
         place = locate_near(near, p.get('country'))

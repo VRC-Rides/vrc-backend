@@ -6,13 +6,27 @@ NotificationTask and hands delivery to a Celery task. Delivery failures are
 isolated, they never break the request that triggered them.
 """
 
+import contextvars
 import logging
+from contextlib import contextmanager
 
 from django.db import transaction
 
 from .models import NotificationTask
 
 logger = logging.getLogger(__name__)
+
+_muted = contextvars.ContextVar('notifications_muted', default=False)
+
+
+@contextmanager
+def muted():
+    """No emails or pushes inside this block (used by seed commands, so seeding never mails anyone)."""
+    token = _muted.set(True)
+    try:
+        yield
+    finally:
+        _muted.reset(token)
 
 
 def notify(*, user, event: str, context: dict | None = None) -> NotificationTask | None:
@@ -22,6 +36,8 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     Returns the NotificationTask, or None if the user has no email or queuing
     fails (we never raise, notifications are best-effort side effects).
     """
+    if _muted.get():
+        return None
     to_email = getattr(user, "contact_email", None) or getattr(user, "email", None) if user is not None else None
     if user is None or not to_email:
         return None
@@ -65,6 +81,8 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
 
 def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> None:
     """Email every admin (and ADMIN_ALERT_EMAILS) and keep an audit record."""
+    if _muted.get():
+        return
     from django.conf import settings
     from django.core.mail import send_mail
 

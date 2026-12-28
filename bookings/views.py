@@ -26,23 +26,35 @@ from .services import (
 
 
 def _resolve_window(vehicle, data):
+    """Pickup and return from `start_date`+`start_time` / `end_date`+`end_time` (car's local time; a missing
+    time is 10:00 AM, or the start of the owner's pickup hours), which must fall inside the owner's pickup hours on
+    the quarter hour. Legacy ISO `start_at`/`end_at` (older apps) skip the hour rules; the turnaround gap and every
+    other check still apply in create_booking."""
+    from .availability import TimeError, check_times, default_time, local_dt, parse_clock
+
     start_at, end_at = data.get('start_at'), data.get('end_at')
     if isinstance(start_at, str):
         start_at = parse_datetime(start_at)
     if isinstance(end_at, str):
         end_at = parse_datetime(end_at)
-    if start_at and end_at:
-        return start_at, end_at
-    start_date, end_date = data.get('start_date'), data.get('end_date')
-    if isinstance(start_date, str):
-        start_date = parse_date(start_date)
-    if isinstance(end_date, str):
-        end_date = parse_date(end_date)
-    if not (start_date and end_date):
-        raise ValidationError('Provide start_date and end_date.')
-    if end_date <= start_date:
-        raise ValidationError('Return date must be after pickup date.')
-    return local_window(vehicle, start_date, end_date)
+    try:
+        if not (start_at and end_at):
+            start_date, end_date = data.get('start_date'), data.get('end_date')
+            if isinstance(start_date, str):
+                start_date = parse_date(start_date)
+            if isinstance(end_date, str):
+                end_date = parse_date(end_date)
+            if not (start_date and end_date):
+                raise ValidationError('Provide start_date and end_date.')
+            start_time = parse_clock(data.get('start_time')) or default_time(vehicle)
+            end_time = parse_clock(data.get('end_time')) or default_time(vehicle)
+            if (end_date, end_time) <= (start_date, start_time):
+                raise ValidationError('Return must be after pickup.')
+            start_at, end_at = local_dt(vehicle, start_date, start_time), local_dt(vehicle, end_date, end_time)
+            check_times(vehicle, start_at, end_at)
+    except TimeError as exc:
+        raise ValidationError(str(exc)) from exc
+    return start_at, end_at
 
 
 class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, GenericViewSet):

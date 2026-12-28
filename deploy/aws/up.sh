@@ -88,6 +88,21 @@ if [ -n "$stripe_key" ]; then
 fi
 unset stripe_key made
 
+# 2c. QA email and QA accounts (environment secrets QA_EMAIL_ALLOW and QA_ACCOUNT_EMAILS, never in git):
+#     the addresses that may get real email from QA, and which address is the admin, owner and renter test
+#     account. Each test account gets its own strong password, made once here and kept in SSM (never printed;
+#     task "logins" seals them for Srini). An unset secret keeps what SSM has.
+[ -z "${QA_EMAIL_ALLOW:-}" ] || [ "$(get_secret qa-email-allow)" = "$QA_EMAIL_ALLOW" ] \
+  || { put_secret qa-email-allow "$QA_EMAIL_ALLOW"; echo "QA email allow list updated from GitHub"; }
+[ -z "${QA_ACCOUNT_EMAILS:-}" ] || [ "$(get_secret qa-account-emails)" = "$QA_ACCOUNT_EMAILS" ] \
+  || { put_secret qa-account-emails "$QA_ACCOUNT_EMAILS"; echo "QA account emails updated from GitHub"; }
+for role in admin owner renter; do
+  if [ -z "$(get_secret "qa-$role-password")" ]; then
+    put_secret "qa-$role-password" "Vrc-$(openssl rand -base64 24 | tr -d '\r\n/+=' | cut -c1-20)"
+    echo "Made the QA $role password (not shown)"
+  fi
+done
+
 # 3. The code: the VM reads both repos as tarballs from the source bucket (bootstrap.yml), so it needs
 #    no GitHub key. This repo is uploaded here; vrc-web by its own staging-source workflow, or here
 #    when WEB_DIR points at a vrc-web checkout.
@@ -111,6 +126,9 @@ aws cloudformation deploy --region "$REGION" --stack-name "$STACK" --template-fi
 out() { aws cloudformation describe-stacks --region "$REGION" --stack-name "$STACK" \
   --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
 ip="$(out PublicIp)"; vm="$(out InstanceId)"
+# The API container reaches the instance role (for SES) through IMDSv2, which needs two network hops from Docker.
+aws ec2 modify-instance-metadata-options --region "$REGION" --instance-id "$vm" --http-tokens required \
+  --http-put-response-hop-limit 2 --http-endpoint enabled >/dev/null
 
 # 5. Install and start the site on the VM.
 echo "Waiting for the VM to be reachable through SSM..."

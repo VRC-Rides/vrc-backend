@@ -48,11 +48,18 @@ QA_AUTO_VERIFY_EMAIL = os.getenv('QA_AUTO_VERIFY_EMAIL', 'False').strip().lower(
 # QA site only: sample documents approved automatically, a "Test payment, no real money" step while there are no
 # Stripe test keys, and the guest's private trip link shown on screen. Refused outside staging/development.
 QA_TOOLS = os.getenv('QA_TOOLS', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+# Admin two-step login (accounts/mfa.py). Always on in production (vrcrides.environment refuses to start
+# otherwise); off on the QA site. MFA_DATA_KEYS: Fernet keys that encrypt the stored secrets.
+ADMIN_MFA_REQUIRED = os.getenv('ADMIN_MFA_REQUIRED', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+MFA_DATA_KEYS = os.getenv('MFA_DATA_KEYS', '').strip()
 from vrcrides.environment import check_environment  # noqa: E402
 
 check_environment(environment=ENVIRONMENT, stripe_secret_key=os.getenv('STRIPE_SECRET_KEY', ''),
                   stripe_publishable_key=os.getenv('STRIPE_PUBLISHABLE_KEY', ''),
-                  debug=DEBUG, auto_verify_email=QA_AUTO_VERIFY_EMAIL, qa_tools=QA_TOOLS)
+                  debug=DEBUG, auto_verify_email=QA_AUTO_VERIFY_EMAIL, qa_tools=QA_TOOLS,
+                  admin_mfa_required=ADMIN_MFA_REQUIRED, mfa_data_keys=MFA_DATA_KEYS,
+                  qa_email_allow=os.getenv('QA_EMAIL_ALLOW', ''))
+AUTHENTICATION_BACKENDS = ['accounts.backends.VRCAuthBackend']
 ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if host.strip()]
 
 # Fail fast in production if SECRET_KEY was not changed from the insecure default.
@@ -399,6 +406,17 @@ if _email_host:
     EMAIL_USE_SSL = os.getenv('EMAIL_USE_SSL', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 else:
     EMAIL_BACKEND = 'django.core.mail.backends.console.EmailBackend'
+# EMAIL_DELIVERY=ses: Amazon SES through the server's AWS role (notifications/mail.py). Outside production only
+# the QA_EMAIL_ALLOW addresses get real email; everyone else goes to the test mailbox (EMAIL_HOST).
+EMAIL_DELIVERY = os.getenv('EMAIL_DELIVERY', '').strip().lower()
+if EMAIL_DELIVERY == 'ses':
+    EMAIL_BACKEND = 'notifications.mail.RoutingEmailBackend'
+SES_REGION = os.getenv('SES_REGION', 'us-west-2')
+SES_CONFIGURATION_SET = os.getenv('SES_CONFIGURATION_SET', '').strip()
+QA_EMAIL_ALLOW = [a.strip().lower() for a in os.getenv('QA_EMAIL_ALLOW', '').replace(',', ' ').split() if a.strip()]
+EMAIL_REPLY_TO = os.getenv('EMAIL_REPLY_TO', 'vrcrides@gmail.com').strip()
+# SNS topic whose bounce and complaint events the API accepts (POST /api/notifications/ses-events/).
+SES_EVENTS_TOPIC_ARN = os.getenv('SES_EVENTS_TOPIC_ARN', '').strip()
 
 # Customer/host-facing links in emails point at the web app.
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:3000')

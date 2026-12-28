@@ -59,6 +59,9 @@ jobs:
           # Optional Stripe TEST keys (environment secrets); up.sh refuses live keys.
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
+          # QA email allow list and the three QA test accounts' addresses (environment secrets, never in git).
+          QA_EMAIL_ALLOW: ${{ secrets.QA_EMAIL_ALLOW }}
+          QA_ACCOUNT_EMAILS: ${{ secrets.QA_ACCOUNT_EMAILS }}
         run: bash up.sh
       - name: ses
         if: inputs.task == 'ses'
@@ -72,6 +75,14 @@ jobs:
         run: |
           bash vm.sh 'set -e
           $C run --rm -T -e ALLOW_DEMO_SEED=yes -e DEMO_PASSWORD="$(param demo-password)" api python manage.py seed_demo_data
+          emails="$(param qa-account-emails)"
+          pick() { printf "%s\n" $emails | sed -n "s/^$1://p"; }
+          if [ -n "$emails" ]; then
+            $C run --rm -T -e QA_ADMIN_EMAIL="$(pick admin)" -e QA_OWNER_EMAIL="$(pick owner)" -e QA_RENTER_EMAIL="$(pick renter)" \
+              -e QA_ADMIN_PASSWORD="$(param qa-admin-password)" -e QA_OWNER_PASSWORD="$(param qa-owner-password)" \
+              -e QA_RENTER_PASSWORD="$(param qa-renter-password)" api python manage.py seed_qa_accounts
+          fi
+          $C exec -T api python manage.py geocode_vehicles >/dev/null || true
           $C exec -T api python manage.py make_photo_versions >/dev/null || true'
       - name: restore-test
         if: inputs.task == 'restore-test'

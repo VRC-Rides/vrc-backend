@@ -28,8 +28,8 @@ REFUSED = {403, 404, 405}
 PUBLIC = [
     ('get', r'/api/vehicles/{listed}/', {200}),
     ('head', r'/api/vehicles/{listed}/', {200}),
-    ('get', r'/api/vehicles/{listed}/(available_slots|calendar|similar|addons)/', {200}),
-    ('head', r'/api/vehicles/{listed}/(available_slots|calendar|similar|addons)/', {200}),
+    ('get', r'/api/vehicles/{listed}/(available_slots|availability|calendar|similar|addons)/', {200}),
+    ('head', r'/api/vehicles/{listed}/(available_slots|availability|calendar|similar|addons)/', {200}),
     ('get', r'/api/sale-listings/{published}/', {200}),
     ('head', r'/api/sale-listings/{published}/', {200}),
     ('get', r'/api/sale-listings/{published}/(similar|offers)/', {200}),   # offers: only the caller's own
@@ -189,6 +189,7 @@ class StrangerCannotTouchOthersThingsTests(E2EBase):
         self.as_user(self.signup('stranger3@test.com'))
         self.assertEqual(self.client.get(f'/api/vehicles/{hidden.pk}/calendar/').status_code, 404)
         self.assertEqual(self.client.get(f'/api/vehicles/{hidden.pk}/available_slots/').status_code, 404)
+        self.assertEqual(self.client.get(f'/api/vehicles/{hidden.pk}/availability/').status_code, 404)
 
 
 del E2EBase  # imported for its helpers; its own tests run in bookings.tests_e2e
