@@ -13,10 +13,17 @@ NAME=vrcrides-github-infra
 SELF="${BASH_SOURCE[0]}"
 
 if [ "${1:-}" = --bundle ]; then
-  cat "$SELF"; echo "__TEMPLATE__"; cat "$(dirname "$SELF")/bootstrap.yml"; exit 0
+  # One file for CloudShell: the template in a variable, then this script.
+  echo '#!/bin/bash'
+  echo "BUNDLED_TEMPLATE=\"\$(cat <<'END_OF_TEMPLATE'"
+  cat "$(dirname "$SELF")/bootstrap.yml"
+  echo 'END_OF_TEMPLATE'
+  echo ')"'
+  tail -n +2 "$SELF"
+  exit 0
 fi
 tpl="$(mktemp)"
-if grep -q '^__TEMPLATE__$' "$SELF"; then sed -n '/^__TEMPLATE__$/,$p' "$SELF" | tail -n +2 > "$tpl"
+if [ -n "${BUNDLED_TEMPLATE:-}" ]; then printf '%s\n' "$BUNDLED_TEMPLATE" > "$tpl"
 else cp "$(dirname "$SELF")/bootstrap.yml" "$tpl"; fi
 
 me="$(aws sts get-caller-identity --query Account --output text)"
