@@ -1,7 +1,5 @@
-mail.{$WEB_DOMAIN} {
-	basic_auth {
-		{$STAGING_BASIC_USER} {$STAGING_BASIC_HASH}
-	}
-	header X-Robots-Tag "noindex, nofollow"
+# Test mailbox at https://<WEB_DOMAIN>/mail/ on the AWS QA site. Imported inside the website block,
+# so the website password covers it and no extra DNS record is needed.
+handle /mail* {
 	reverse_proxy mailpit:8025
 }

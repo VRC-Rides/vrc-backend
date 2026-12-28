@@ -1,5 +1,5 @@
 #!/bin/bash
-# Creates the VRC Rides private test site in the VRC Rides AWS member account. Run it from
+# Creates the VRC Rides private QA test site (qa.vrcrides.com) in the VRC Rides AWS member account. Run it from
 # vrc-backend/deploy/aws on your computer, after the steps in README.md. Safe to run again.
 #
 #   VRC_ACCOUNT_ID=<12 digits> ALERT_EMAIL=<you> ./up.sh
@@ -13,8 +13,10 @@ export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")"
 REGION="${REGION:-us-west-2}"
 STACK=vrcrides-staging
-WEB_DOMAIN="${WEB_DOMAIN:-staging.vrcrides.com}"
-API_DOMAIN="${API_DOMAIN:-api.staging.vrcrides.com}"
+# Test sites are always qa.<domain> and api.qa.<domain>. Internal AWS names (stack, SSM path,
+# roles) keep "staging": the CloudShell bootstrap depends on them.
+WEB_DOMAIN="${WEB_DOMAIN:-qa.vrcrides.com}"
+API_DOMAIN="${API_DOMAIN:-api.qa.vrcrides.com}"
 : "${VRC_ACCOUNT_ID:?set VRC_ACCOUNT_ID to the VRC Rides member account id}"
 : "${ALERT_EMAIL:?set ALERT_EMAIL for budget and outage alerts}"
 P=/vrcrides/staging
@@ -109,11 +111,11 @@ if [ "$status" != Success ]; then echo "Install on the VM did not finish: $statu
 
 cat <<MSG
 
-Add these three records in GoDaddy DNS for vrcrides.com (type A, TTL 600):
-  staging        -> $ip
-  api.staging    -> $ip
-  mail.staging   -> $ip
+Add these two records in GoDaddy DNS for vrcrides.com (type A, TTL 600):
+  qa       -> $ip
+  api.qa   -> $ip
 HTTPS starts by itself a few minutes after the names point at the VM.
+QA website: https://$WEB_DOMAIN   test mailbox: https://$WEB_DOMAIN/mail/ (same password)
 
 Website password (user "vrc"):
   aws ssm get-parameter --region $REGION --with-decryption --name $P/web-password --query Parameter.Value --output text

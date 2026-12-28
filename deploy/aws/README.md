@@ -1,4 +1,9 @@
-# Private test site on AWS (staging.vrcrides.com)
+# Private QA test site on AWS (qa.vrcrides.com)
+
+Website **https://qa.vrcrides.com**, API **https://api.qa.vrcrides.com**, test mailbox
+**https://qa.vrcrides.com/mail/** (same password). DeepTrics test sites are always `qa.<domain>` and
+`api.qa.<domain>`. Internal names (stack `vrcrides-staging`, SSM `/vrcrides/staging/*`, roles, the
+`staging` GitHub environment and workflow) keep "staging": the CloudShell bootstrap depends on them.
 
 A password-protected copy of VRC Rides for testing with test keys only, in the VRC Rides AWS member
 account **830406157030**, region us-west-2 (Oregon). It follows the DeepTrics setup: own member account,
@@ -12,15 +17,17 @@ and BhojanGo method), DNS by hand in GoDaddy. No AWS key exists on any PC, serve
 | Item | Why |
 |---|---|
 | 1 VM, t4g.medium Spot (2 vCPU, 4 GB, arm64), 30 GB encrypted disk | Runs the whole site: website, API, worker, database, Redis, Caddy (HTTPS) and Mailpit |
-| 1 fixed public address | The three DNS names point at it |
+| 1 fixed public address (44.228.193.113) | The two DNS names point at it |
 | Firewall: ports 80 and 443 only | No SSH; commands go through Session Manager |
 | Private S3 bucket, 30 days of nightly database copies | A copy of the database off the VM |
 | Daily disk snapshot, 7 kept | Restores photos and documents too |
 | Alarm "VM failed its system check", emails the alert address | |
 | Budget `vrcrides-staging-monthly`: email at 80 % of $20 and when the forecast passes $20 | |
 
-Two read-only deploy keys on `vrc-backend` and `vrc-web` let the VM pull the code. Test emails stay on
-the VM (Mailpit at `mail.staging.vrcrides.com`, same password); none reach real people.
+Deploy keys are disabled in the VRC-Rides org, so the VM gets the code from the bucket
+`vrcrides-source-830406157030` (`up.sh` uploads vrc-backend; vrc-web's `staging-source` workflow uploads
+vrc-web). Test emails stay on the VM (Mailpit at `https://qa.vrcrides.com/mail/`, same password); none
+reach real people.
 
 ## Monthly cost (estimate)
 
@@ -45,10 +52,10 @@ starts again by itself, data kept. `UseSpot=false` in the stack makes it on-dema
    - OIDC subject with the workflow: `gh api -X PUT repos/VRC-Rides/vrc-backend/actions/oidc/customization/sub`
      with `{"use_default":false,"include_claim_keys":["repo","context","job_workflow_ref"]}`.
    - Environment `staging`: variables `AWS_ROLE_ARN` (`arn:aws:iam::830406157030:role/vrcrides-github-infra`),
-     `VRC_ACCOUNT_ID`, `SEAL_CERT`; secrets `ALERT_EMAIL`, `DEPLOY_KEY_VRC_BACKEND`, `DEPLOY_KEY_VRC_WEB`
-     (private halves of the read-only deploy keys; the public halves are on the two repos).
-3. `gh workflow run staging.yml -f task=up`, then add the three A records it prints in GoDaddy DNS for
-   vrcrides.com (`staging`, `api.staging`, `mail.staging`, TTL 600). HTTPS starts by itself.
+     `VRC_ACCOUNT_ID`, `SEAL_CERT`; secret `ALERT_EMAIL`. vrc-web: variable `STAGING_SOURCE_ENABLED=true`.
+3. `gh workflow run staging.yml -f task=up`, then add the two A records it prints in GoDaddy DNS for
+   vrcrides.com (`qa`, `api.qa`, TTL 600). HTTPS starts by itself. A VM installed under older names
+   is moved to the current ones by the next `up` (passwords and data kept).
 4. `-f task=seed` (demo cars), `-f task=restore-test`, `-f task=status`.
 
 ## Day to day: `gh workflow run staging.yml -f task=<task>` (main only)
