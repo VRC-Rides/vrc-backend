@@ -420,6 +420,8 @@ SES_EVENTS_TOPIC_ARN = os.getenv('SES_EVENTS_TOPIC_ARN', '').strip()
 
 # Customer/host-facing links in emails point at the web app.
 FRONTEND_BASE_URL = os.getenv('FRONTEND_BASE_URL', 'http://localhost:3000')
+# Public address of this API, for car photos in emails when the storage gives a relative URL.
+PUBLIC_API_URL = os.getenv('PUBLIC_API_URL', '').strip()
 
 # Map / distance search: approximate car coordinates. GEOCODING_PROVIDER=mapbox needs a key;
 # without one a built-in table of city centres is used (see vrcrides/geocoding.py).

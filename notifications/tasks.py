@@ -5,8 +5,7 @@ from django.conf import settings
 from django.core.mail import send_mail
 from django.utils import timezone
 
-from .emails import render
-from .html_email import build_html
+from .compose import compose
 from .models import NotificationTask
 
 logger = logging.getLogger(__name__)
@@ -59,15 +58,14 @@ def deliver_notification(self, task_id: int) -> None:
         return
 
     try:
-        subject, body = render(event, ctx)
-        body = _guest_links(task, ctx, body)
+        subject, body, html = compose(event, ctx, user=task.user, link_fix=lambda text: _guest_links(task, ctx, text))
         send_mail(
             subject=subject,
             message=body,
             from_email=settings.DEFAULT_FROM_EMAIL,
             recipient_list=[to_email],
             fail_silently=False,
-            html_message=build_html(subject, body),
+            html_message=html,
         )
     except Exception:
         task.status = NotificationTask.Status.FAILED

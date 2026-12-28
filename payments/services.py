@@ -1215,11 +1215,14 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
         deposit.save(update_fields=['status', 'last_error', 'payment_intent_id', 'attempts', 'updated_at'])
         _deposit_declined(deposit)
         return deposit
+    first_hold = deposit.authorized_at is None
     deposit.status = Deposit.Status.AUTHORIZED
     deposit.payment_intent_id = intent['id']
     deposit.authorized_at = timezone.now()
     deposit.last_error = ''
     deposit.save()
+    if first_hold:
+        _notify(booking.user, 'deposit_held', booking_id=booking.id, amount=str(deposit.amount), currency=deposit.currency)
     if old_intent and old_intent != intent['id']:
         try:
             adapter.cancel_intent(old_intent, idempotency_key=f'deposit-{deposit.id}-release-{old_intent}')
@@ -1253,6 +1256,9 @@ def release_deposit(deposit: Deposit) -> Deposit:
         adapter.cancel_intent(deposit.payment_intent_id, idempotency_key=f'deposit-{deposit.id}-release')
         deposit.status = Deposit.Status.RELEASED
         deposit.is_released = True
+        if deposit.booking_id:
+            _notify(deposit.booking.user, 'deposit_released', booking_id=deposit.booking_id, amount=str(deposit.amount),
+                    currency=deposit.currency)
     elif deposit.status in (Deposit.Status.SCHEDULED, Deposit.Status.FAILED):
         if deposit.status == Deposit.Status.FAILED and deposit.payment_intent_id:
             # A failed re-authorization can leave the earlier hold in place: let it go.

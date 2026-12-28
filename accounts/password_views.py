@@ -162,6 +162,9 @@ class VerifyEmailView(APIView):
             return Response(INVALID_LINK, status=status.HTTP_400_BAD_REQUEST)
         if user.email_verified_at is None:
             User.objects.filter(pk=user.pk).update(email_verified_at=timezone.now())
+            from notifications.services import notify
+
+            notify(user=user, event='welcome')
         return Response({'detail': 'Your email address is confirmed.', 'email_verified': True})
 
 
