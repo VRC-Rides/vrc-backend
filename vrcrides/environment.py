@@ -7,13 +7,14 @@ def check_environment(*, environment: str, stripe_secret_key: str, stripe_publis
                       debug: bool, auto_verify_email: bool = False) -> None:
     """Refuse to start with an unsafe mix of settings.
 
-    - Production never confirms new accounts automatically (QA_AUTO_VERIFY_EMAIL is for the QA site,
+    - Only staging and development may confirm new accounts automatically (QA_AUTO_VERIFY_EMAIL is for the QA site,
       which sends no real emails).
     - Staging (the QA site, open to everyone like the other DeepTrics QA sites) runs with DEBUG off
       and Stripe TEST keys only. An access key (STAGING_ACCESS_KEY) is optional.
     """
     env = (environment or '').lower()
-    if env == 'production' and auto_verify_email:
+    # Allow-list: a mistyped ENVIRONMENT (prod, live, empty) never confirms accounts automatically.
+    if auto_verify_email and env not in ('staging', 'development'):
         raise ImproperlyConfigured('QA_AUTO_VERIFY_EMAIL is for test sites only, never production.')
     if env != 'staging':
         return

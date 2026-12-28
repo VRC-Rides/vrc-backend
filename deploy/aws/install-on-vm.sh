@@ -70,7 +70,7 @@ if [ ! -f backend.env ]; then
   chmod 600 backend.env
 fi
 
-# Every run: the addresses and site rules, so a change (staging -> qa, open site) (staging -> qa) reaches a VM installed earlier.
+# Every run: the addresses and site rules, so a change (new names, open site) reaches a VM installed earlier.
 # Passwords, keys and data above are kept.
 set_line .env WEB_DOMAIN "$WEB_DOMAIN"
 set_line .env API_DOMAIN "$API_DOMAIN"

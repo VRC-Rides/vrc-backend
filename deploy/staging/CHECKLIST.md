@@ -40,7 +40,7 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 - [ ] `curl -I https://api.qa.example.com/api/vehicles/` returns **200**; `/api/auth/me/` returns **401**.
 - [ ] `curl -I https://qa.example.com/robots.txt` shows `Disallow: /`;
       every response has `X-Robots-Tag: noindex, nofollow`.
-- [ ] The API refuses to start with a live Stripe key, without `STAGING_ACCESS_KEY` or with
+- [ ] The API refuses to start with a live Stripe key or with
       `DEBUG=True` (`docker compose logs api` shows why).
 - [ ] Rate limits count visitors: 45 different search pages opened at once from one browser all load;
       `curl -H "X-VRC-Visitor-IP: 192.0.2.1" ...` without the key is ignored (the API still limits your address).

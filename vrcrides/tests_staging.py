@@ -72,14 +72,15 @@ class TestKeysOnlyTests(SimpleTestCase):
         check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
                           debug=False)
 
-    def test_accounts_are_confirmed_automatically_only_outside_production(self):
+    def test_accounts_are_confirmed_automatically_only_on_test_sites(self):
         from vrcrides.environment import check_environment
 
         check_environment(environment='staging', stripe_secret_key='sk_test_1', stripe_publishable_key='pk_test_1',
                           debug=False, auto_verify_email=True)
-        with self.assertRaises(ImproperlyConfigured):
-            check_environment(environment='production', stripe_secret_key='', stripe_publishable_key='',
-                              debug=False, auto_verify_email=True)
+        for env in ('production', 'prod', 'live', ''):
+            with self.subTest(env=env), self.assertRaises(ImproperlyConfigured):
+                check_environment(environment=env, stripe_secret_key='', stripe_publishable_key='',
+                                  debug=False, auto_verify_email=True)
 
     def test_other_environments_are_not_checked_here(self):
         from vrcrides.environment import check_environment
