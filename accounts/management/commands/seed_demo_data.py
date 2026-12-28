@@ -53,20 +53,48 @@ STREETS = ['Maple Street', 'Oak Avenue', 'Cedar Lane', 'Elm Street', 'Willow Roa
            'Station Road', 'Orchard Way', 'Harbour Street']
 
 
+# A real ZIP or postal area inside each demo city, with a well-known neighborhood there, so QA shows the car's
+# area the way a real listing would (the street address stays made up).
+CITY_AREAS = {
+    ('US', 'Atlanta'): [('30307', 'Inman Park'), ('30306', 'Virginia-Highland')],
+    ('US', 'Austin'): [('78704', 'South Congress'), ('78702', 'East Austin')],
+    ('US', 'Boise'): [('83702', 'North End'), ('83706', 'Boise Bench'), ('83712', 'East End')],
+    ('US', 'Chicago'): [('60614', 'Lincoln Park'), ('60657', 'Lakeview')],
+    ('US', 'Detroit'): [('48207', 'Lafayette Park'), ('48201', 'Midtown')],
+    ('US', 'Los Angeles'): [('90026', 'Echo Park'), ('90027', 'Los Feliz'), ('90039', 'Silver Lake')],
+    ('US', 'Milwaukee'): [('53202', 'Historic Third Ward'), ('53204', "Walker's Point")],
+    ('US', 'Minneapolis'): [('55408', 'Uptown'), ('55414', 'Dinkytown')],
+    ('US', 'Nashville'): [('37206', 'East Nashville'), ('37212', 'Hillsboro Village')],
+    ('US', 'Palm Springs'): [('92262', 'Movie Colony'), ('92264', 'Deepwell')],
+    ('US', 'Phoenix'): [('85018', 'Arcadia'), ('85013', 'Midtown')],
+    ('US', 'Salt Lake City'): [('84103', 'The Avenues'), ('84106', 'Sugar House')],
+    ('US', 'San Diego'): [('92103', 'Hillcrest'), ('92104', 'North Park')],
+    ('CA', 'Halifax'): [('B3H', 'South End'), ('B3K', 'North End')],
+    ('CA', 'Toronto'): [('M5V', 'King West'), ('M5R', 'The Annex')],
+    ('CA', 'Vancouver'): [('V6K', 'Kitsilano'), ('V5T', 'Mount Pleasant')],
+}
+
+
 def pickup_details(e) -> dict:
     """A made-up street address and short pickup note for a demo car (test data, no real person or place)."""
     n = sum(ord(c) for c in e['slug'])
     street = f"{100 + (n * 7) % 880} {STREETS[n % len(STREETS)]}"
-    if e['country'] == 'CA':
-        postal = f"M5V {1 + n % 9}{'ABCEGH'[n % 6]}{1 + (n * 3) % 9}"
+    areas = CITY_AREAS.get((e['country'], e['city']))
+    if areas:
+        postal, neighborhood = areas[n % len(areas)]
+        if e['country'] == 'CA':
+            postal = f"{postal} {1 + n % 9}{'ABCEGH'[n % 6]}{1 + (n * 3) % 9}"
+    elif e['country'] == 'CA':
+        postal, neighborhood = f"M5V {1 + n % 9}{'ABCEGH'[n % 6]}{1 + (n * 3) % 9}", ''
     else:
-        postal = f"{83700 + n % 90:05d}"
+        postal, neighborhood = f"{83700 + n % 90:05d}", ''
     notes = [
         'Park on the street in front of the house. The keys are handed over in person.',
         'Meet at the driveway on the left. Call when you arrive and the owner comes out.',
         'The car is in the garage at the back. Ring the bell and the owner will show you.',
     ]
-    return {'address_line': street, 'postal_code': postal, 'pickup_instructions': notes[n % len(notes)]}
+    return {'address_line': street, 'postal_code': postal, 'neighborhood': neighborhood,
+            'pickup_instructions': notes[n % len(notes)]}
 
 
 def refuse_reason() -> str | None:

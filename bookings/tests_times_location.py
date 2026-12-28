@@ -273,7 +273,15 @@ class LocationTests(Base):
         by_id = {row['id']: row for row in rows}
         self.assertEqual(rows[0]['id'], self.car.id)
         self.assertRegex(by_id[self.car.id]['distance_text'], r'^\d+ miles from you$')
-        self.assertRegex(by_id[toronto.id]['distance_text'], r'^[\d,]+ km from you$')
+        # The unit follows where the person is: someone in Idaho reads miles, also for a car in Canada.
+        self.assertRegex(by_id[toronto.id]['distance_text'], r'^[\d,]+ miles from you$')
+        # Someone in Canada reads km, also for a car in the US.
+        r = self.client.get('/api/vehicles/', {'from_near': 'M5V', 'ordering': 'nearest'})
+        rows = r.data['results'] if isinstance(r.data, dict) else r.data
+        by_id = {row['id']: row for row in rows}
+        self.assertRegex(by_id[self.car.id]['distance_text'], r'^[\d,]+ km from you$')
+        r = self.client.get(f'/api/vehicles/{toronto.id}/', {'from_near': '83702'})
+        self.assertRegex(r.data['distance_text'], r'^[\d,]+ miles from you$')
 
     def test_remembered_place_only_adds_distances(self):
         far = make_car(make_org(make_user()), city='Miami', state='FL', approx_latitude=Decimal('25.76'),
@@ -293,6 +301,26 @@ class LocationTests(Base):
         # A ZIP from another state does not move the car there.
         found = _table_with_precision('US', 'Boise', 'ID', '10001')
         self.assertEqual(found[2], 'town')
+
+
+class DemoLocationTests(TestCase):
+    """QA's demo cars sit in a real ZIP or postal area of their own city (not Boise's), with a neighborhood."""
+
+    def test_every_demo_car_gets_a_postal_area_in_its_own_city_and_a_neighborhood(self):
+        import json
+        from pathlib import Path
+
+        from accounts.management.commands.seed_demo_data import pickup_details
+        from vrcrides.geocoding import _table_with_precision
+
+        manifest = Path(__file__).resolve().parent.parent / 'accounts/management/commands/demo_photos/manifest.json'
+        raw = json.loads(manifest.read_text(encoding='utf-8'))
+        entries = raw if isinstance(raw, list) else raw.get('vehicles') or raw.get('entries') or list(raw.values())[0]
+        for e in entries:
+            details = pickup_details(e)
+            found = _table_with_precision(e['country'], e['city'], e['region'], details['postal_code'])
+            self.assertEqual(found and found[2], 'postal', (e['slug'], e['city'], details['postal_code']))
+            self.assertTrue(details.get('neighborhood'), e['slug'])
 
 
 class TripDetailsTests(Base):

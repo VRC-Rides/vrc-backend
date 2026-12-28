@@ -83,6 +83,10 @@ class VehicleViewSet(ModelViewSet):
         params = self.request.query_params
         if params.get('near') or (params.get('lat') and not is_person_position(params)):
             context['distance_suffix'] = 'away'
+        if any(params.get(k) for k in ('near', 'from_near', 'lat', 'from_lat')):
+            from .search import person_country
+
+            context['distance_country'] = person_country(params)
         return context
 
     def _base(self):
