@@ -119,7 +119,7 @@ class TodoTests(APITestCase):
         # Self-drive request without a licence.
         Vehicle.objects.filter(pk=self.car.pk).update(drive_mode='self_drive')
         other = self.book(start=days_from_now(30))
-        self.assertEqual(other.status, 'requested')
+        self.assertEqual(other.status, 'held')
         self.assertIn('license_needed', kinds(self.get(self.renter)))
         # Owner without payouts.
         weak_owner = make_user()
@@ -190,7 +190,7 @@ class OwnerCalendarTests(APITestCase):
         booking = next(e for e in res.data['entries'] if e['kind'] == 'booking')
         self.assertEqual(booking['booking_id'], self.booking.pk)
         self.assertEqual(booking['renter_first_name'], 'Riley')
-        self.assertEqual(booking['status'], 'requested')
+        self.assertEqual(booking['status'], 'awaiting_payment')
         block = next(e for e in res.data['entries'] if e['kind'] == 'blocked')
         self.assertEqual(block['block_id'], self.block.pk)
         self.assertTrue(all(e['vehicle_id'] == self.car.pk for e in res.data['entries']))

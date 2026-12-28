@@ -22,6 +22,7 @@ def png(name='front.png'):
     return SimpleUploadedFile(name, _real_png(), content_type='image/png')
 
 
+@override_settings(QA_TOOLS=False)  # the live site unless a test says QA
 class GuestBase(StripeMixin, TestCase):
     def setUp(self):
         super().setUp()

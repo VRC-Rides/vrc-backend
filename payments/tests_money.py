@@ -42,6 +42,14 @@ class MoneyBase(StripeMixin, APITestCase):
         return create_booking(user=user or self.renter, vehicle=car or self.car, start_at=start,
                               end_at=start + timedelta(days=nights))
 
+    def hold(self, booking):
+        """The renter's card is held (authorized), as Stripe reports it after the card step."""
+        from payments.services import mark_payment_authorized
+
+        payment = create_booking_payment(booking=booking, customer=booking.user)
+        self.stripe.set_status(payment.transaction_id, 'requires_capture')
+        return mark_payment_authorized(payment=payment, transaction_id=payment.transaction_id)
+
     def pay(self, booking):
         payment = create_booking_payment(booking=booking, customer=booking.user)
         self.stripe.set_status(payment.transaction_id, 'succeeded')
@@ -236,15 +244,21 @@ class Item06AbandonedCheckoutExpires(MoneyBase):
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)
 
     def test_unanswered_request_expires_after_24h(self):
+        # Card hold (2026-12-28): the card is held first, then the owner has 24 hours.
         self.car.instant_book = False
         self.car.save()
         booking = self.book()
-        self.assertEqual(booking.status, Booking.Status.REQUESTED)
+        payment = self.hold(booking)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.HELD)
         self.assertAlmostEqual((booking.expires_at - timezone.now()).total_seconds(), 24 * 3600, delta=60)
         Booking.objects.filter(pk=booking.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
         expire_bookings()
         booking.refresh_from_db()
+        payment.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.EXPIRED)
+        self.assertEqual(payment.status, Payment.Status.CANCELED)  # hold released, nothing charged
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
 
 
 class Item07CheckoutReloadResumesIntent(MoneyBase):
@@ -283,13 +297,18 @@ class Item08CannotPayDeadBooking(MoneyBase):
         res = self.client.post(reverse('payment-list'), {'booking_id': booking.id}, format='json')
         self.assertEqual(res.status_code, 400)
 
-    def test_request_cannot_be_paid_before_owner_accepts(self):
+    def test_request_is_not_charged_before_owner_accepts(self):
+        # Card hold: the card may be held before the owner answers, but never charged.
         self.car.instant_book = False
         self.car.save()
         booking = self.book()
-        self.client.force_authenticate(self.renter)
-        res = self.client.post(reverse('payment-list'), {'booking_id': booking.id}, format='json')
-        self.assertEqual(res.status_code, 400)
+        payment = self.hold(booking)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.HELD)
+        self.assertEqual(payment.status, Payment.Status.AUTHORIZED)
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
+        expire_bookings()  # the sweep does not charge it either
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
 
 
 class Item09OnlyPaymentConfirms(MoneyBase):
@@ -575,19 +594,19 @@ class DepositHoldTests(MoneyBase):
 
 
 class RequestToBookTests(MoneyBase):
-    def test_owner_accepts_then_renter_pays_within_60_minutes(self):
+    def test_card_held_then_owner_accepts_and_it_is_charged(self):
         self.car.instant_book = False
         self.car.save()
         booking = self.book()
+        self.assertLessEqual((booking.expires_at - timezone.now()).total_seconds(), 20 * 60 + 5)  # card step
+        self.hold(booking)
         self.client.force_authenticate(self.owner)
         res = self.client.post(reverse('booking-accept', args=[booking.id]))
         self.assertEqual(res.status_code, 200, res.data)
         booking.refresh_from_db()
-        self.assertEqual(booking.status, Booking.Status.AWAITING_PAYMENT)
-        self.assertAlmostEqual((booking.expires_at - timezone.now()).total_seconds(), 3600, delta=60)
-        self.pay(booking)
-        booking.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.stripe.count('capture_intent'), 1)
+        self.assertEqual(Payment.objects.get(booking=booking).status, Payment.Status.SUCCEEDED)
 
     def test_other_member_cannot_accept(self):
         self.car.instant_book = False

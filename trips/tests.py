@@ -53,6 +53,14 @@ class TrustBase(StripeMixin, APITestCase):
         return create_booking(user=user or self.renter, vehicle=car or self.car, start_at=start,
                               end_at=start + timedelta(days=nights))
 
+    def hold(self, booking):
+        """The card step: Stripe reports the card held (authorized, not charged)."""
+        from payments.services import mark_payment_authorized
+
+        payment = create_booking_payment(booking=booking, customer=booking.user)
+        self.stripe.set_status(payment.transaction_id, 'requires_capture')
+        return mark_payment_authorized(payment=payment, transaction_id=payment.transaction_id)
+
     def pay(self, booking):
         payment = create_booking_payment(booking=booking, customer=booking.user)
         self.stripe.set_status(payment.transaction_id, 'succeeded')
@@ -149,16 +157,23 @@ class LicenceRuleTests(TrustBase):
         self.car.min_renter_age = 25
         self.car.save()
 
-    def test_self_drive_needs_approved_licence_before_paying(self):
+    def test_self_drive_needs_a_licence_to_hold_and_an_approved_one_to_charge(self):
+        # Card hold (2026-12-28): a submitted licence lets the card be held; only approval lets it be charged.
+        from trips.eligibility import renter_blockers
+
         booking = self.book()
         with self.assertRaises(PaymentError):
             create_booking_payment(booking=booking, customer=self.renter)
         lic = self.licence(self.renter, status=DriverLicense.Status.PENDING)
+        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+        self.assertTrue(any('approved' in b for b in renter_blockers(booking)))
+        lic.status = DriverLicense.Status.REJECTED
+        lic.save()
         with self.assertRaises(PaymentError):
             create_booking_payment(booking=booking, customer=self.renter)
         lic.status = DriverLicense.Status.APPROVED
         lic.save()
-        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+        self.assertEqual(renter_blockers(booking), [])
 
     def test_age_is_checked_on_pickup_day(self):
         booking = self.book(start_days=10)
@@ -204,24 +219,26 @@ class InsuranceTests(TrustBase):
         super().setUp()
         self.bare_car = make_car(self.org, insured=False, make='Ford', model='Bronco')
 
-    def test_uninsured_booking_cannot_pay_until_renter_proof_is_verified(self):
+    def test_uninsured_booking_needs_proof_to_hold_and_verification_to_charge(self):
+        from trips.eligibility import renter_blockers
+
         booking = self.book(car=self.bare_car)
-        with self.assertRaisesMessage(PaymentError, 'Insurance is required'):
+        with self.assertRaisesMessage(PaymentError, 'proof of your own insurance'):
             create_booking_payment(booking=booking, customer=self.renter)
         self.client.force_authenticate(self.renter)
         res = self.client.post(reverse('booking-insurance', args=[booking.id]),
                                {'provider_name': 'My Insurer', 'policy_number': 'P1', 'proof_document': pdf()},
                                format='multipart')
         self.assertEqual(res.status_code, 201, res.data)
-        # Uploaded proof is not enough: an admin must verify it first.
-        with self.assertRaisesMessage(PaymentError, 'waiting for review'):
-            create_booking_payment(booking=booking, customer=self.renter)
+        # Uploaded proof lets the card be held; it is charged only after an admin verifies it.
+        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+        self.assertTrue(any('waiting for review' in b for b in renter_blockers(booking)))
 
         record = BookingInsurance.objects.get(booking=booking)
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
         self.assertEqual(res.status_code, 200)
-        self.assertIsNotNone(create_booking_payment(booking=booking, customer=self.renter))
+        self.assertEqual(renter_blockers(booking), [])
 
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('booking-insurance-reject', args=[record.id]), {'reason': 'Expired card'})

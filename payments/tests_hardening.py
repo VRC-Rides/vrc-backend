@@ -223,7 +223,17 @@ class RenterInsuranceNeedsReviewTests(MoneyBase):
     def _requirements(self):
         return self.client.get(reverse('booking-requirements', args=[self.booking.id])).data
 
-    def test_submitted_proof_does_not_allow_payment_and_alerts_admins(self):
+    def _hold(self):
+        from payments.services import mark_payment_authorized
+
+        payment = create_booking_payment(booking=self.booking, customer=self.renter)
+        self.stripe.set_status(payment.transaction_id, 'requires_capture')
+        payment = mark_payment_authorized(payment=payment, transaction_id=payment.transaction_id)
+        self.booking.refresh_from_db()
+        return payment
+
+    def test_submitted_proof_lets_the_card_be_held_but_not_charged_and_alerts_admins(self):
+        # Card hold (2026-12-28): proof under review is enough to hold the card, never to charge it.
         with patch('notifications.services.alert_admins') as alert:
             res = self._upload()
         self.assertEqual(res.status_code, 201, res.data)
@@ -231,38 +241,56 @@ class RenterInsuranceNeedsReviewTests(MoneyBase):
         req = self._requirements()
         self.assertFalse(req['insurance_ok'])
         self.assertEqual(req['insurance_status'], 'submitted')
-        self.assertTrue(any('waiting for review' in b.lower() for b in req['blockers']), req['blockers'])
-        with self.assertRaises(PaymentError):
-            create_booking_payment(booking=self.booking, customer=self.renter)
+        self.assertEqual(req['blockers'], [])
+        self.assertTrue(any('waiting for review' in b.lower() for b in req['approval_blockers']), req)
+        payment = self._hold()
+        self.assertEqual(payment.status, Payment.Status.AUTHORIZED)
+        self.assertEqual(self.booking.status, Booking.Status.HELD)
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
 
-    def test_payment_window_does_not_expire_during_review_and_restarts_after(self):
+    def test_proof_alone_cannot_skip_the_card_step(self):
+        # The 20-minute card step is no longer paused during review: dates are held only until the card is.
         self._upload()
         Booking.objects.filter(pk=self.booking.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
         expire_bookings()
         self.booking.refresh_from_db()
-        self.assertEqual(self.booking.status, Booking.Status.AWAITING_PAYMENT)
+        self.assertEqual(self.booking.status, Booking.Status.EXPIRED)
 
+    def test_verified_proof_charges_the_held_card(self):
+        self._upload()
+        self._hold()
         record = BookingInsurance.objects.get(booking=self.booking)
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
         self.assertEqual(res.status_code, 200, res.data)
         self.booking.refresh_from_db()
-        self.assertGreater(self.booking.expires_at, timezone.now() + timedelta(minutes=55))
+        self.assertEqual(self.booking.status, Booking.Status.CONFIRMED)
+        self.assertEqual(self.stripe.count('capture_intent'), 1)
 
-        payment = create_booking_payment(booking=self.booking, customer=self.renter)
-        self.assertEqual(payment.status, Payment.Status.PENDING)
-
-    def test_rejected_proof_blocks_and_gives_time_to_upload_again(self):
+    def test_rejected_proof_releases_the_hold(self):
         self._upload()
-        Booking.objects.filter(pk=self.booking.pk).update(expires_at=timezone.now() - timedelta(minutes=1))
+        payment = self._hold()
         record = BookingInsurance.objects.get(booking=self.booking)
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('booking-insurance-reject', args=[record.id]), {'reason': 'Expired card'})
         self.assertEqual(res.status_code, 200, res.data)
         self.booking.refresh_from_db()
-        self.assertGreater(self.booking.expires_at, timezone.now() + timedelta(minutes=55))
+        payment.refresh_from_db()
+        self.assertEqual(self.booking.status, Booking.Status.DECLINED)
+        self.assertEqual(payment.status, Payment.Status.CANCELED)
+        self.assertEqual(self.stripe.count('capture_intent'), 0)
+
+    def test_rejected_proof_before_the_card_step_can_be_uploaded_again(self):
+        self._upload()
+        record = BookingInsurance.objects.get(booking=self.booking)
+        self.client.force_authenticate(self.admin)
+        self.client.post(reverse('booking-insurance-reject', args=[record.id]), {'reason': 'Expired card'})
         self.client.force_authenticate(self.renter)
         self.assertFalse(self._requirements()['insurance_ok'])
+        with self.assertRaises(PaymentError):
+            create_booking_payment(booking=self.booking, customer=self.renter)
+        self.assertEqual(self._upload().status_code, 201)
+        self.assertEqual(self._requirements()['blockers'], [])
 
     def test_review_pause_ends_at_pickup(self):
         self._upload()
