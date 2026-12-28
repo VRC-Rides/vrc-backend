@@ -26,7 +26,7 @@ and BhojanGo method), DNS by hand in GoDaddy. No AWS key exists on any PC, serve
 | Private S3 bucket, 30 days of nightly database copies | A copy of the database off the VM |
 | Daily disk snapshot, 7 kept | Restores photos and documents too |
 | Alarm "VM failed its system check", emails the alert address | |
-| Budget `vrcrides-staging-monthly`: email at 80 % of $20 and when the forecast passes $20 | |
+| Budget `vrcrides-qa-monthly`: email at 80 % of $20 and when the forecast passes $20 | |
 
 Deploy keys are disabled in the VRC-Rides org, so the VM gets the code from the bucket
 `vrcrides-source-830406157030` (`up.sh` uploads vrc-backend; vrc-web's `staging-source` workflow uploads
