@@ -234,6 +234,13 @@ SIMPLE = {
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
     "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}.{hold_line}", "/dashboard/bookings/{booking_id}"),
     "insurance_verified": ("Insurance accepted", "Your insurance proof for booking #{booking_id} was accepted.\n\n" + INSURANCE_NOTE, "/dashboard/bookings/{booking_id}"),
+    "welcome": ("Welcome to VRC Rides", "Your email address is confirmed. You can now book cars, list your own, make offers and message owners.", "/vehicles"),
+    "check_in_done": ("Check-in recorded: {vehicle_name}", "{who} recorded the check-in for booking #{booking_id} ({vehicle_name}): mileage {mileage}. You can see the notes and photos on the booking.", "/dashboard/bookings/{booking_id}"),
+    "return_done": ("Return recorded: {vehicle_name}", "{return_line}", "/dashboard/bookings/{booking_id}"),
+    "deposit_held": ("Security deposit held: {amount}", "We placed a hold of {amount} on your card for the security deposit on booking #{booking_id}. It is not a charge. We release it after the trip unless the owner opens a damage claim.", "/dashboard/bookings/{booking_id}"),
+    "deposit_released": ("Security deposit released: {amount}", "We released the {amount} security deposit hold on your card for booking #{booking_id}. Your bank may take a few days to show it.", "/dashboard/bookings/{booking_id}"),
+    "insurance_received": ("We received your insurance proof", "Thanks. An admin will review the insurance proof for booking #{booking_id}. We will email you when it is accepted or if we need a new document.", "/dashboard/bookings/{booking_id}"),
+    "account_deletion_requested": ("We received your request to delete your account", "We will delete your VRC Rides account and personal data once any open bookings, offers and payouts are settled. If you did not ask for this, contact vrcrides@gmail.com.", ""),
 }
 
 
@@ -260,6 +267,13 @@ def _with_lines(ctx: dict) -> dict:
     who = ctx.get('cancelled_by')
     out['cancelled_by_text'] = {'renter': 'The renter canceled', 'owner': 'You canceled', 'admin': 'VRC Rides support canceled'}.get(
         who or '', 'Canceled:')
+    out['who'] = {'renter': 'The renter', 'owner': 'The owner'}.get(ctx.get('by') or '', 'The other party')
+    out['return_line'] = (
+        f"The owner confirmed the return of {ctx.get('vehicle_name', 'the car')}, so booking #{ctx.get('booking_id')} is complete. "
+        f"Any security deposit hold is released unless the owner opens a damage claim."
+        if ctx.get('by') == 'owner' else
+        f"The renter recorded the return of {ctx.get('vehicle_name', 'the car')} for booking #{ctx.get('booking_id')}. "
+        f"Open the booking to check the car and confirm the return.")
     out['decision_text'] = 'approved' if ctx.get('decision') == 'approved' else 'did not approve'
     capture = ctx.get('capture_amount')
     out['capture_line'] = f" {capture} will be taken from the deposit." if ctx.get('decision') == 'approved' and capture and _positive(capture) else (
@@ -280,9 +294,54 @@ def render(event: str, ctx: dict) -> tuple[str, str]:
     if event in SIMPLE:
         subject, body, path = SIMPLE[event]
         safe = _SafeDict({k: v for k, v in ctx.items()})
-        text = (
-            f"{_greeting(ctx)}\n\n{body.format_map(safe)}\n\n"
-            f"{_frontend(path.format_map(safe)) if not path.format_map(safe).startswith('http') else path.format_map(safe)}\n\nVRC Rides"
-        )
+        target = path.format_map(safe)
+        link = "" if not target else (target if target.startswith('http') else _frontend(target))
+        text = f"{_greeting(ctx)}\n\n{body.format_map(safe)}\n\n" + (f"{link}\n\n" if link else "") + "VRC Rides"
         return subject.format_map(safe), text
     raise ValueError(f"Unknown notification event: {event}")
+
+
+# ---------------------------------------------------------------------------
+# Facts block: the car, the times, the amount and (only when allowed) the address.
+# ---------------------------------------------------------------------------
+# Events whose recipient may be given the exact pickup address. notifications.facts adds the address only when the
+# booking is also confirmed or in progress and the recipient is its renter or owner.
+ADDRESS_EVENTS = frozenset({'payment_succeeded', 'trip_reminder', 'owner_trip_reminder', 'owner_booking_confirmed',
+                            'check_in_done'})
+
+
+def facts_from_context(ctx: dict) -> dict | None:
+    """What the email's facts block shows, from the context. None when the email has no car or times to show."""
+    if not (ctx.get('pickup_text') or ctx.get('return_text')):
+        return None
+    rows = []
+    if ctx.get('pickup_text'):
+        rows.append(('Pickup', ctx['pickup_text']))
+    if ctx.get('return_text'):
+        rows.append(('Return', ctx['return_text']))
+    if ctx.get('facts_total'):
+        rows.append(('Total', ctx['facts_total']))
+    if ctx.get('address'):
+        rows.append(('Pickup address', ctx['address']))
+    if ctx.get('pickup_notes'):
+        rows.append(('Pickup notes', ctx['pickup_notes']))
+    return {'image': ctx.get('vehicle_image') or '', 'title': ctx.get('vehicle_name') or '', 'rows': rows}
+
+
+def facts_text(facts: dict) -> str:
+    lines = [facts['title']] if facts.get('title') else []
+    lines += [f'{label}: {value}' for label, value in facts['rows']]
+    return '\n'.join(lines)
+
+
+def insert_facts_text(body: str, facts: dict | None) -> str:
+    """Put the facts in the plain-text part, just before the paragraph with the main link (or the sign-off)."""
+    if not facts:
+        return body
+    paragraphs = body.strip().split('\n\n')
+    at = len(paragraphs) - 1 if paragraphs and paragraphs[-1].strip().endswith('VRC Rides') else len(paragraphs)
+    for i, p in enumerate(paragraphs):
+        if p.strip().startswith(('http://', 'https://')):
+            at = i
+    paragraphs.insert(at, facts_text(facts))
+    return '\n\n'.join(paragraphs)

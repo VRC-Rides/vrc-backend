@@ -167,8 +167,9 @@ def submit_renter_proof(booking, user, data) -> tuple[dict, int]:
             existing.delete()
         record = serializer.save(booking=booking, source=BookingInsurance.Source.RENTER_PROOF,
                                  status=BookingInsurance.Status.SUBMITTED, submitted_by=user)
-    from notifications.services import alert_admins
+    from notifications.services import alert_admins, notify
 
+    notify(user=booking.user, event='insurance_received', context={'booking_id': booking.id})
     alert_admins(
         subject='Insurance proof to review',
         body=f'Booking #{booking.id}: the renter uploaded insurance proof ({record.provider_name}). '
