@@ -114,6 +114,17 @@ def towns_named(name, state=None, country=None):
     return found
 
 
+def country_at(lat, lng) -> str | None:
+    """'US' or 'CA' for a position: the country of the nearest state or province centre (good enough near
+    the border for choosing miles or km), or None far from both."""
+    best = None
+    for st in data().states:
+        d = (st.lat - lat) ** 2 + ((st.lng - lng) * 0.7) ** 2
+        if best is None or d < best[0]:
+            best = (d, st.country)
+    return best[1] if best and best[0] < 400 else None
+
+
 def postal_for(text):
     """A ZIP code or Canadian postal code/area as a Postal, or None."""
     key = (text or '').strip().lower()

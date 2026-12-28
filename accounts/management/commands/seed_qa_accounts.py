@@ -94,6 +94,13 @@ class Command(BaseCommand):
         existing = list(Vehicle.objects.filter(organization=org, registration_number__startswith=QA_REG_PREFIX)
                         .order_by('registration_number'))
         if len(existing) >= 3:
+            # Keep their area in step with the demo cars of the same city (ZIP and neighborhood).
+            for car in existing:
+                src = (Vehicle.objects.filter(registration_number__startswith='DEMO-', country=car.country,
+                                              city=car.city).exclude(neighborhood='').order_by('id').first())
+                if src and (car.postal_code, car.neighborhood) != (src.postal_code, src.neighborhood):
+                    car.postal_code, car.neighborhood = src.postal_code, src.neighborhood
+                    car.save(update_fields=['postal_code', 'neighborhood'])
             return existing
         sources = list(Vehicle.objects.filter(registration_number__startswith='DEMO-', is_active=True,
                                               country='US', daily_rate__isnull=False).order_by('id')[:3])

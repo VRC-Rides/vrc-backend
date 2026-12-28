@@ -199,6 +199,25 @@ def person_position(p):
     return round(float(lat), 2), round(float(lng), 2)
 
 
+def person_country(p) -> str | None:
+    """Where the person is, 'US' or 'CA', for the distance unit (miles in the US, km in Canada): the country of
+    the place they gave (`from_near` or `near`), else of their position, else None (the car's country is used)."""
+    from vrcrides.places import country_at
+
+    for key in ('from_near', 'near'):
+        if p.get(key):
+            place = locate_near(' '.join(str(p[key]).split()), p.get('country'))
+            if place and place.get('country'):
+                return str(place['country']).upper()
+    here = person_position(p)
+    if here is None and p.get('lat') not in (None, '') and p.get('lng') not in (None, ''):
+        try:
+            here = (float(p['lat']), float(p['lng']))
+        except (TypeError, ValueError):
+            here = None
+    return country_at(*here) if here else None
+
+
 def annotate_from_person(queryset, p):
     """Distance from the person (`from_lat`/`from_lng`) on every car, without filtering any out ("12 miles from
     you"). `sort=nearest` puts the nearest first and cars without a position last. A distance search

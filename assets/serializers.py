@@ -44,7 +44,8 @@ def area_for(vehicle) -> dict | None:
 
 
 def distance_text(km, country: str, *, suffix: str = 'from you') -> str:
-    """"12 miles from you" (US cars) or "19 km from you" (Canadian cars)."""
+    """"12 miles from you" (a person in the US) or "19 km from you" (in Canada). `country` is where the person
+    is, or the car's country when that is not known."""
     if country == 'CA':
         value, unit = km, 'km'
     else:
@@ -147,7 +148,8 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
         distance = getattr(instance, 'distance_km', None)
         if distance is not None:  # only when the request gave a place or position
             data['distance_km'] = round(float(distance), 1)
-            data['distance_text'] = distance_text(float(distance), instance.country,
+            data['distance_text'] = distance_text(float(distance),
+                                                  self.context.get('distance_country') or instance.country,
                                                   suffix=self.context.get('distance_suffix', 'from you'))
         return data
 
