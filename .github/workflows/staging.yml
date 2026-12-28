@@ -85,6 +85,16 @@ jobs:
           aws cloudwatch describe-alarms --region "$REGION" --query 'MetricAlarms[].[AlarmName,StateValue]' --output text
           aws ec2 describe-instances --region "$REGION" --filters Name=tag:Name,Values=vrcrides-staging --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,InstanceLifecycle,PublicIpAddress]' --output text
           aws dlm get-lifecycle-policies --region "$REGION" --output text
+          echo "Spot request (state, status, since):"
+          aws ec2 describe-spot-instance-requests --region "$REGION" --query 'SpotInstanceRequests[].[State,Status.Code,Status.UpdateTime]' --output text
+          echo "Spot interruptions in the last 14 days (time, instance):"
+          aws cloudtrail lookup-events --region "$REGION" --start-time "$(date -u -d '-14 days' +%FT%TZ)" \
+            --lookup-attributes AttributeKey=EventName,AttributeValue=BidEvictedEvent \
+            --query 'Events[].[EventTime,Resources[0].ResourceName]' --output text || true
+          echo "Cost this month so far (Cost Explorer, about a day behind):"
+          aws ce get-cost-and-usage --region us-east-1 --granularity MONTHLY --metrics UnblendedCost \
+            --time-period "Start=$(date -u +%Y-%m-01),End=$(date -u -d tomorrow +%F)" \
+            --query 'ResultsByTime[].[TimePeriod.Start,Total.UnblendedCost.Amount,Total.UnblendedCost.Unit]' --output text || true
           bash vm.sh '$C ps --format "{{.Service}} {{.Status}}"; df -h / | tail -1; free -m | head -2' || true
       - name: logins
         if: inputs.task == 'logins'
