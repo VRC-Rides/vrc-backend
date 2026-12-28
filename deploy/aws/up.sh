@@ -90,18 +90,26 @@ unset stripe_key made
 
 # 2c. QA email and QA accounts (environment secrets QA_EMAIL_ALLOW and QA_ACCOUNT_EMAILS, never in git):
 #     the addresses that may get real email from QA, and which address is the admin, owner and renter test
-#     account. Each test account gets its own strong password, made once here and kept in SSM (never printed;
-#     task "logins" seals them for Srini). An unset secret keeps what SSM has.
+#     account. Each test account's password comes from the environment secret QA_<ROLE>_PASSWORD (made on
+#     Srini's PC, which keeps the only copy outside AWS) and is kept in SSM. Without that secret a strong one is
+#     made once here. Never printed, never uploaded. An unset secret keeps what SSM has.
 [ -z "${QA_EMAIL_ALLOW:-}" ] || [ "$(get_secret qa-email-allow)" = "$QA_EMAIL_ALLOW" ] \
   || { put_secret qa-email-allow "$QA_EMAIL_ALLOW"; echo "QA email allow list updated from GitHub"; }
 [ -z "${QA_ACCOUNT_EMAILS:-}" ] || [ "$(get_secret qa-account-emails)" = "$QA_ACCOUNT_EMAILS" ] \
   || { put_secret qa-account-emails "$QA_ACCOUNT_EMAILS"; echo "QA account emails updated from GitHub"; }
 for role in admin owner renter; do
-  if [ -z "$(get_secret "qa-$role-password")" ]; then
+  var="QA_$(printf '%s' "$role" | tr '[:lower:]' '[:upper:]')_PASSWORD"
+  given="${!var:-}"
+  if [ -n "$given" ]; then
+    [ "${#given}" -ge 16 ] || { echo "$var must be at least 16 characters"; exit 1; }
+    [ "$(get_secret "qa-$role-password")" = "$given" ] \
+      || { put_secret "qa-$role-password" "$given"; echo "QA $role password updated from GitHub (not shown)"; }
+  elif [ -z "$(get_secret "qa-$role-password")" ]; then
     put_secret "qa-$role-password" "Vrc-$(openssl rand -base64 24 | tr -d '\r\n/+=' | cut -c1-20)"
     echo "Made the QA $role password (not shown)"
   fi
 done
+unset given
 
 # 3. The code: the VM reads both repos as tarballs from the source bucket (bootstrap.yml), so it needs
 #    no GitHub key. This repo is uploaded here; vrc-web by its own staging-source workflow, or here

@@ -71,7 +71,6 @@ starts again by itself, data kept. `UseSpot=false` in the stack makes it on-dema
 | `seed` | Demo cars and accounts; their password is `demo-password` in SSM, not the public demo one |
 | `restore-test` | Backup now, copy to S3, restore the S3 copy into a scratch database, compare row counts |
 | `status` | Budget, alarms, VM, containers, disk |
-| `logins` | The logins, encrypted to `SEAL_CERT` (artifact `sealed`, 1 day) |
 | `stop` / `start` | Stops or starts the VM |
 | `down` | Removes the stack (`down.sh`); keeps the backup bucket and the disk |
 | `vm` | Runs the given shell commands on the VM (`vm.sh`) |
@@ -91,6 +90,9 @@ Stripe test key, `up.sh` makes the three test webhooks (`stripe_webhooks.py`). L
 - `up.sh`: refuses any account but VRC Rides and live Stripe keys; stores deploy keys, deploys the stack,
   installs the site through Session Manager and waits for it; prints the DNS records.
 - `install-on-vm.sh`: pulls the code, makes passwords once and keeps them, copies keys on every run.
-- `vm.sh`, `seal.sh`, `down.sh`: see the tasks above.
+- `vm.sh`, `down.sh`: see the tasks above.
+- Logins: never uploaded or printed (the repositories may be public). The QA accounts' passwords are made on
+  Srini's PC, kept in `VRCRides_QA_Logins.txt` there, and sent as environment secrets `QA_<ROLE>_PASSWORD`; task
+  `up` stores them in SSM. Server ids and addresses are masked in the logs.
 - `tests/dry_run.sh`: runs `up.sh` and `install-on-vm.sh` against stand-ins for AWS, GitHub, Docker and
   Stripe. It creates nothing and runs in CI.

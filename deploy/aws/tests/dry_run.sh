@@ -107,9 +107,13 @@ check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
 check "no key value printed" "! grep -q 'sk_test\|whsec\|pk_test' '$FAKE/run2.log'"
 
 echo "Run 3: nothing new, nothing remade"
-printf '' | bash "$AWS_DIR/up.sh" > "$FAKE/run3.log" 2>&1 || true
+renter1="$(ssm qa-renter-password)"
+printf '' | QA_OWNER_PASSWORD=Given-Owner-Pass-1234 bash "$AWS_DIR/up.sh" > "$FAKE/run3.log" 2>&1 || true
 check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run3.log'"
 check "no new webhooks" "[ \"\$(creates)\" = 3 ]"
+check "QA password from the GitHub secret goes to SSM, unprinted; others kept" "[ \"\$(ssm qa-owner-password)\" = Given-Owner-Pass-1234 ] && [ \"\$(ssm qa-renter-password)\" = \"$renter1\" ] && ! grep -q Given-Owner '$FAKE/run3.log'"
+if printf '' | QA_ADMIN_PASSWORD=short bash "$AWS_DIR/up.sh" > "$FAKE/run3b.log" 2>&1; then rc=0; else rc=$?; fi
+check "a short QA password is refused" "[ $rc -ne 0 ] && grep -q 'at least 16' '$FAKE/run3b.log'"
 
 echo "Run 4: CHANGE_KEYS=1, new Stripe secret key, others kept"
 wh1="$(ssm stripe-webhook-secret)"
@@ -191,7 +195,7 @@ CADDY="$(dirname "$AWS_DIR")/staging/Caddyfile"
 check "no password box on the website" "! awk '/^\{\\\$WEB_DOMAIN\}/,/^\}/' '$CADDY' | grep -q basic_auth"
 check "mailbox asks for its password" "awk '/handle \/mail\*/,/^\}/' '$AWS_DIR/mail.caddy' | grep -q basic_auth"
 check "web build does not need an access key" "! grep -q 'STAGING_ACCESS_KEY:?' '$(dirname "$AWS_DIR")/staging/docker-compose.staging.yml'"
-check "logins file has no access key" "! grep -q staging-access-key '$AWS_DIR/seal.sh'"
+check "no logins artifact or seal step" "! grep -q -e upload-artifact -e seal.sh '$AWS_DIR/../../.github/workflows/staging.yml'"
 
 check "a failed stack update prints why" "grep -q 'describe-stack-events' '$AWS_DIR/up.sh'"
 
