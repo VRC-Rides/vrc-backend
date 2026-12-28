@@ -55,6 +55,10 @@ def record_check(*, booking: Booking, user, kind: str, odometer: int, fuel_level
     elif kind == TripCheck.Kind.CHECK_OUT and role == 'owner' and booking.status == S.IN_PROGRESS:
         # The owner confirming the return completes the trip.
         mark_completed(booking, actor=user)
+    # Tell the other side that the check is recorded.
+    other = booking.user if role == 'owner' else (booking.vehicle.organization.owner if booking.vehicle.organization else None)
+    _notify(other, 'check_in_done' if kind == TripCheck.Kind.CHECK_IN else 'return_done', booking_id=booking.id,
+            vehicle_name=booking.vehicle.name, by=role, mileage=odometer)
     return check
 
 

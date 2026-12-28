@@ -45,13 +45,17 @@ def password_reset_message(user, uid: str, token: str) -> tuple[str, str]:
     return 'Reset your VRC Rides password', body
 
 
-def send_password_changed(user) -> None:
+def password_changed_message(user) -> tuple[str, str]:
     body = (
         f"Hi {user.first_name or 'there'},\n\n"
         "The password for your VRC Rides account was just changed, and other devices were signed out.\n\n"
         "If this was not you, reset your password now from the login page and contact support.\n\nVRC Rides"
     )
-    _queue(user.email, 'Your VRC Rides password was changed', body)
+    return 'Your VRC Rides password was changed', body
+
+
+def send_password_changed(user) -> None:
+    _queue(user.email, *password_changed_message(user))
 
 
 def verification_token(user) -> str:
@@ -65,7 +69,7 @@ def read_verification_token(token: str) -> dict | None:
         return None
 
 
-def send_verification(user) -> None:
+def verification_message(user) -> tuple[str, str]:
     link = _frontend(f'/verify-email?token={verification_token(user)}')
     days = max(1, settings.EMAIL_VERIFY_MAX_AGE // 86400)
     body = (
@@ -74,4 +78,23 @@ def send_verification(user) -> None:
         f"{link}\n\n"
         f"The link expires in {days} days. If you did not create an account, ignore this email.\n\nVRC Rides"
     )
-    _queue(user.email, 'Confirm your email for VRC Rides', body)
+    return 'Confirm your email for VRC Rides', body
+
+
+def send_verification(user) -> None:
+    _queue(user.email, *verification_message(user))
+
+
+def account_deleted_message(first_name: str = '') -> tuple[str, str]:
+    body = (
+        f"Hi {first_name or 'there'},\n\n"
+        "Your VRC Rides account was deleted, and your personal data was removed. Records we must keep, such as payment "
+        "records, stay without your name and contact details.\n\n"
+        "If you did not do this, write to vrcrides@gmail.com right away.\n\nVRC Rides"
+    )
+    return 'Your VRC Rides account was deleted', body
+
+
+def send_account_deleted(to: str, first_name: str = '') -> None:
+    """Goes to the address the account had, read before deletion (the account itself no longer has it)."""
+    _queue(to, *account_deleted_message(first_name))

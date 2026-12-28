@@ -55,6 +55,8 @@ elif cmd == 's3 cp':
             out.write(f.read())
 elif cmd == 'cloudformation deploy':
     pass
+elif cmd == 'ec2 modify-instance-metadata-options':
+    pass
 elif cmd == 'cloudformation describe-stacks':
     print('203.0.113.10' if 'PublicIp' in opt('--query', '') else 'i-0fake0000')
 elif cmd == 'ssm describe-instance-information':

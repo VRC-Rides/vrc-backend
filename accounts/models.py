@@ -74,6 +74,13 @@ class User(AbstractBaseUser, PermissionsMixin):
     # account's own `email` is a placeholder, so a guest never touches an existing account.
     is_guest = models.BooleanField(default=False)
     guest_email = models.EmailField(blank=True)
+    # SES reported a permanent bounce or a complaint for this address: no more real email to it.
+    email_suppressed = models.BooleanField(default=False)
+    # Made by `seed_qa_accounts` for the QA site; refused at login anywhere else (accounts/backends.py).
+    is_qa_account = models.BooleanField(default=False)
+    # Admin two-step login (accounts/mfa.py): Fernet-encrypted TOTP secret and the last accepted step.
+    mfa_secret = models.TextField(blank=True, default='')
+    mfa_last_step = models.BigIntegerField(null=True, blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 

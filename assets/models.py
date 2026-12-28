@@ -1,3 +1,5 @@
+import datetime
+
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.utils import timezone
@@ -87,6 +89,19 @@ class Vehicle(models.Model):
     approx_latitude = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     approx_longitude = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     location_key = models.CharField(max_length=200, blank=True)  # what the coordinates were computed from
+    # Where the approximate position came from: 'postal' (ZIP or postal area), 'town' (town or city centre) or
+    # 'exact' (the owner chose to show a business address). Sets the size of the area circle on the map.
+    location_precision = models.CharField(max_length=8, blank=True)
+    neighborhood = models.CharField(max_length=80, blank=True)
+    # Off by default: the street address stays private until a booking is confirmed. An owner with a business
+    # location may show it on the car page.
+    show_exact_address = models.BooleanField(default=False)
+    exact_latitude = models.DecimalField(max_digits=8, decimal_places=5, null=True, blank=True)
+    exact_longitude = models.DecimalField(max_digits=9, decimal_places=5, null=True, blank=True)
+    # Pickup and return hours (car's local time) and the gap kept free between two trips.
+    pickup_hours_start = models.TimeField(default=datetime.time(9, 0))
+    pickup_hours_end = models.TimeField(default=datetime.time(18, 0))
+    turnaround_hours = models.PositiveSmallIntegerField(default=2, validators=[MaxValueValidator(24)])
     timezone = models.CharField(max_length=64, blank=True)
     registration_number = models.CharField(max_length=40, unique=True)
 

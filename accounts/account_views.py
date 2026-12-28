@@ -31,11 +31,15 @@ class DeleteAccountView(APIView):
             return Response({'password': ['Your password is not correct.']}, status=status.HTTP_400_BAD_REQUEST)
         if str(request.data.get('confirm') or '').strip() != 'DELETE':
             return Response({'confirm': ['Type DELETE to confirm.']}, status=status.HTTP_400_BAD_REQUEST)
+        address, first_name = request.user.email, request.user.first_name
         try:
             delete_account(request.user)
         except DeletionBlocked as exc:
             return Response({'detail': 'Your account cannot be deleted yet.', 'code': 'deletion_blocked',
                              'blockers': exc.blockers}, status=status.HTTP_409_CONFLICT)
+        from .emails import send_account_deleted
+
+        send_account_deleted(address, first_name)
         response = Response({'detail': 'Your account was deleted. We are sorry to see you go.'})
         _clear_auth_cookies(response)
         return response

@@ -33,9 +33,17 @@ def _q(value) -> Decimal:
     return Decimal(value).quantize(CENTS, rounding=ROUND_HALF_UP)
 
 
-def rental_days(start_at, end_at) -> int:
+def rental_days(start_at, end_at, tz=None) -> int:
+    """Each started 24 hours counts as one day, measured on the car's local clock, so a clock change never adds or
+    removes a day (10:00 AM to 10:00 AM the next day is one day even when the clocks go back)."""
+    if tz is not None:
+        start_at = start_at.astimezone(tz).replace(tzinfo=None)
+        end_at = end_at.astimezone(tz).replace(tzinfo=None)
     seconds = max(0, (end_at - start_at).total_seconds())
     return max(1, ceil(seconds / 86400))
+
+
+DAY_RULE_TEXT = 'Each started 24 hours counts as one day.'
 
 
 def service_fee_percent() -> Decimal:
@@ -80,6 +88,7 @@ class Quote:
     end_at: str
     # Legacy keys kept for older clients.
     base_price: str = ''
+    day_rule_text: str = DAY_RULE_TEXT
 
     def as_dict(self) -> dict:
         return asdict(self)
@@ -102,8 +111,8 @@ def compute_quote(*, vehicle, start_at, end_at, package=None) -> Quote:
     if end_at <= start_at:
         raise PricingError('Return must be after pickup.')
 
-    days = rental_days(start_at, end_at)
     tz = ZoneInfo(vehicle.timezone or 'UTC')
+    days = rental_days(start_at, end_at, tz)
     daily = Decimal(vehicle.daily_rate)
     weekend = Decimal(vehicle.weekend_rate) if vehicle.weekend_rate else None
     local_start = start_at.astimezone(tz)

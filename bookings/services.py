@@ -181,13 +181,10 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
             raise BookingError(f'This car has a minimum of {vehicle.min_days} day(s).')
         if blocked_overlap(vehicle, start_at, end_at):
             raise BookingError('The owner has blocked some of these dates.')
-        conflict = Booking.objects.filter(
-            vehicle=vehicle,
-            status__in=Booking.HOLDING_STATUSES,
-            start_at__lt=end_at,
-            end_at__gt=start_at,
-        ).exists()
-        if conflict:
+        from .availability import conflicts
+
+        # Another trip, or the owner's turnaround gap before or after it (the car row is locked above).
+        if conflicts(vehicle, start_at, end_at):
             raise BookingError('This car is already booked for the requested dates.')
 
         # Every booking starts at the card step; the dates are held only for that short window.

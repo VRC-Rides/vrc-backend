@@ -144,6 +144,8 @@ class AuthLoginView(APIView):
 
         user = authenticate(request, username=email, password=password)
         if user is None:
+            if getattr(request, "mfa_required", False):
+                return Response(_mfa_body(request), status=status.HTTP_401_UNAUTHORIZED)
             return Response({"detail": "Invalid credentials."}, status=status.HTTP_401_UNAUTHORIZED)
 
         refresh = issue_tokens(user)
@@ -210,8 +212,26 @@ class AuthMeView(APIView):
         return Response(_user_response_payload(request.user), status=status.HTTP_200_OK)
 
 
+def _mfa_body(request) -> dict:
+    """Admin login needs the code from the authenticator app (accounts/mfa.py)."""
+    if not getattr(request, "mfa_enrolled", False):
+        return {"detail": "Two-step login is not set up for this admin account yet. Ask the site operator.",
+                "mfa_required": True}
+    return {"detail": "Enter the 6-digit code from your authenticator app.", "mfa_required": True}
+
+
 class ThrottledTokenObtainPairView(TokenObtainPairView):
     """Mobile login (Bearer tokens): same rate limit as the web login."""
 
     throttle_classes = [ScopedRateThrottle]
     throttle_scope = "auth_login"
+
+    def post(self, request, *args, **kwargs):
+        from rest_framework.exceptions import AuthenticationFailed
+
+        try:
+            return super().post(request, *args, **kwargs)
+        except AuthenticationFailed:
+            if getattr(request, "mfa_required", False):
+                return Response(_mfa_body(request), status=status.HTTP_401_UNAUTHORIZED)
+            raise

@@ -71,6 +71,9 @@ printf '\n\n\n' | bash "$AWS_DIR/up.sh" > "$FAKE/run1.log" 2>&1 || true
 check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run1.log'"
 check "DNS records printed: qa and api.qa only" "grep -q '^  qa       -> 203.0.113.10' '$FAKE/run1.log' && grep -q '^  api.qa   -> 203.0.113.10' '$FAKE/run1.log' && ! grep -q 'staging *->\\|mail\\.' '$FAKE/run1.log'"
 check "site addresses are qa.vrcrides.com and api.qa.vrcrides.com" "[ \"\$(line .env WEB_DOMAIN)\" = qa.vrcrides.com ] && [ \"\$(line .env API_DOMAIN)\" = api.qa.vrcrides.com ] && [ \"\$(line backend.env ALLOWED_HOSTS)\" = api.qa.vrcrides.com ]"
+check "real email only through SES with replies to vrcrides@gmail.com" "[ \"\$(line backend.env EMAIL_DELIVERY)\" = ses ] && [ \"\$(line backend.env EMAIL_REPLY_TO)\" = vrcrides@gmail.com ] && [ \"\$(line backend.env SES_CONFIGURATION_SET)\" = vrcrides-staging ]"
+check "QA test-account passwords made in SSM and never printed" "[ -s '$FAKE/ssm/vrcrides__staging__qa-owner-password' ] && ! grep -qF \"\$(cat '$FAKE/ssm/vrcrides__staging__qa-owner-password')\" '$FAKE/run1.log'"
+check "instance metadata reachable from Docker (hop limit 2) for SES" "grep -q 'modify-instance-metadata-options.*--http-put-response-hop-limit 2' '$FAKE/aws.log'"
 check "database password made" "[ -n \"\$(line .env DB_PASSWORD)\" ]"
 check "website password stored in SSM" "[ -n \"\$(ssm web-password)\" ]"
 check "no Stripe key on the VM" "[ -z \"\$(line backend.env STRIPE_SECRET_KEY)\" ]"
@@ -104,9 +107,13 @@ check "no key value in the aws log" "! grep -q 'sk_test\|whsec' '$FAKE/aws.log'"
 check "no key value printed" "! grep -q 'sk_test\|whsec\|pk_test' '$FAKE/run2.log'"
 
 echo "Run 3: nothing new, nothing remade"
-printf '' | bash "$AWS_DIR/up.sh" > "$FAKE/run3.log" 2>&1 || true
+renter1="$(ssm qa-renter-password)"
+printf '' | QA_OWNER_PASSWORD=Given-Owner-Pass-1234 bash "$AWS_DIR/up.sh" > "$FAKE/run3.log" 2>&1 || true
 check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run3.log'"
 check "no new webhooks" "[ \"\$(creates)\" = 3 ]"
+check "QA password from the GitHub secret goes to SSM, unprinted; others kept" "[ \"\$(ssm qa-owner-password)\" = Given-Owner-Pass-1234 ] && [ \"\$(ssm qa-renter-password)\" = \"$renter1\" ] && ! grep -q Given-Owner '$FAKE/run3.log'"
+if printf '' | QA_ADMIN_PASSWORD=short bash "$AWS_DIR/up.sh" > "$FAKE/run3b.log" 2>&1; then rc=0; else rc=$?; fi
+check "a short QA password is refused" "[ $rc -ne 0 ] && grep -q 'at least 16' '$FAKE/run3b.log'"
 
 echo "Run 4: CHANGE_KEYS=1, new Stripe secret key, others kept"
 wh1="$(ssm stripe-webhook-secret)"
@@ -152,7 +159,7 @@ check "finished" "[ $rc = 0 ] && grep -q 'INSTALL DONE' '$FAKE/run7b.log'"
 check "no staging address left in the VM settings" "! grep -hv '^#' '$VMDIR/.env' '$VMDIR/backend.env' | grep -q 'staging\.vrcrides'"
 check "web and API addresses moved" "[ \"\$(line .env WEB_DOMAIN)\" = qa.vrcrides.com ] && [ \"\$(line .env API_DOMAIN)\" = api.qa.vrcrides.com ]"
 check "API accepts the new names" "[ \"\$(line backend.env ALLOWED_HOSTS)\" = api.qa.vrcrides.com ] && [ \"\$(line backend.env CORS_ALLOWED_ORIGINS)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env FRONTEND_BASE_URL)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env COOKIE_DOMAIN)\" = .qa.vrcrides.com ]"
-check "emails say QA and come from qa.vrcrides.com" "[ \"\$(line backend.env DEFAULT_FROM_EMAIL)\" = 'VRC Rides QA <no-reply@qa.vrcrides.com>' ]"
+check "emails say QA and come from the SES-verified vrcrides.com" "[ \"\$(line backend.env DEFAULT_FROM_EMAIL)\" = 'VRC Rides QA <no-reply@vrcrides.com>' ]"
 check "passwords and data kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ] && [ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ] && [ \"\$(ssm web-password)\" = '$web1' ]"
 check "no duplicate lines in env files" "[ -z \"\$(cut -d= -f1 '$VMDIR/backend.env' | grep -v '^#' | grep . | sort | uniq -d)\" ] && [ -z \"\$(cut -d= -f1 '$VMDIR/.env' | grep -v '^#' | grep . | sort | uniq -d)\" ]"
 
@@ -188,7 +195,7 @@ CADDY="$(dirname "$AWS_DIR")/staging/Caddyfile"
 check "no password box on the website" "! awk '/^\{\\\$WEB_DOMAIN\}/,/^\}/' '$CADDY' | grep -q basic_auth"
 check "mailbox asks for its password" "awk '/handle \/mail\*/,/^\}/' '$AWS_DIR/mail.caddy' | grep -q basic_auth"
 check "web build does not need an access key" "! grep -q 'STAGING_ACCESS_KEY:?' '$(dirname "$AWS_DIR")/staging/docker-compose.staging.yml'"
-check "logins file has no access key" "! grep -q staging-access-key '$AWS_DIR/seal.sh'"
+check "no logins artifact or seal step" "! grep -q -e upload-artifact -e seal.sh '$AWS_DIR/../../.github/workflows/staging.yml'"
 
 check "a failed stack update prints why" "grep -q 'describe-stack-events' '$AWS_DIR/up.sh'"
 

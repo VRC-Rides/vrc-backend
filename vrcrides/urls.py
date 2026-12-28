@@ -31,6 +31,7 @@ from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
 from insurance.views import BookingInsuranceViewSet, ClaimViewSet, InsurancePolicyViewSet
+from notifications.ses_events import SesEventsView
 from notifications.views import NotificationTaskViewSet
 from marketplace.views import FavoriteViewSet, OfferViewSet, SaleListingViewSet, SavedSearchViewSet
 from messaging.views import ConversationViewSet, ReportViewSet
@@ -77,6 +78,7 @@ urlpatterns = [
     path('api/account/notification-settings/', NotificationSettingsView.as_view(), name='notification_settings'),
     path('api/push/devices/', PushDeviceView.as_view(), name='push_devices'),
     path('api/push/devices/remove/', PushDeviceRemoveView.as_view(), name='push_devices_remove'),
+    path('api/notifications/ses-events/', SesEventsView.as_view(), name='ses_events'),
     path('api/token/', ThrottledTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('api/token/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('api/webhooks/stripe/', StripeWebhookView.as_view(), name='stripe_webhook'),

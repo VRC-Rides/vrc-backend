@@ -5,7 +5,7 @@ Also: two people booking the same days, last-minute pickups and the US clock cha
 """
 
 import threading
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
 
@@ -407,6 +407,8 @@ class ClockAndDaysTests(TrustBase):
 
     def test_today_is_refused_once_pickup_time_has_passed_and_tomorrow_works(self):
         car = make_car(self.org, daily_rate='100.00', instant=False)
+        # Pickup hours that include midnight, so the default pickup time can be 00:00.
+        type(car).objects.filter(pk=car.pk).update(pickup_hours_start=time(0, 0), pickup_hours_end=time(23, 45))
         today_there = timezone.now().astimezone(ZoneInfo(car.timezone)).date()
         self.client.force_authenticate(self.renter)
         with override_settings(PICKUP_HOUR_LOCAL=0):  # pickup at midnight: today's has always passed

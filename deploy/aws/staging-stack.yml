@@ -100,6 +100,13 @@ Resources:
                 Effect: Allow
                 Action: [ssm:GetParameter, ssm:GetParametersByPath]
                 Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/vrcrides/staging/*
+              # QA email through Amazon SES (notifications/mail.py), signed with this role; no AWS user or key.
+              - Sid: SendEmail
+                Effect: Allow
+                Action: [ses:SendEmail, ses:SendRawEmail]
+                Resource:
+                  - !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
+                  - !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/vrcrides-staging
               # The VM makes these passwords once on its first install (install-on-vm.sh).
               - Sid: MadeOnTheVm
                 Effect: Allow

@@ -3,7 +3,8 @@
 The plain-text body stays the source of truth (and is still sent as the text part).
 This module turns it into one shared, table-based, inline-styled layout
 (``emails/base.html``, in the site's colours): an oxblood rule and the name as text, paragraphs, one clear button for the main
-link, and a short footer that says why the email was sent. No remote images.
+link, and a short footer that says why the email was sent. The only image is the car's photo in the facts block
+(with its name as alt text); the email reads fully without it. Light and dark colour schemes.
 """
 
 import re
@@ -29,6 +30,9 @@ _LABELS = (
     ("/dashboard/payouts", "View payouts"),
     ("/dashboard/my-cars", "Add a car"),
     ("/dashboard/identity", "Open verification"),
+    ("/trip/", "Open your trip"),
+    ("/login", "Log in"),
+    ("/dashboard/settings", "Open settings"),
     ("/vehicles", "Browse cars"),
     ("/admin", "Open admin"),
 )
@@ -56,7 +60,7 @@ def _is_ours(url: str) -> bool:
 
 
 def _link(url: str):
-    return format_html('<a href="{}" style="color:#7D1A20;word-break:break-all;">{}</a>', url, url)
+    return format_html('<a class="lnk" href="{}" style="color:#7D1A20;word-break:break-all;">{}</a>', url, url)
 
 
 def _paragraph_html(text: str):
@@ -75,7 +79,7 @@ def _paragraph_html(text: str):
 
 
 def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
-               button_label: str | None = None) -> str:
+               button_label: str | None = None, facts: dict | None = None) -> str:
     paragraphs = [p.strip() for p in body.strip().split("\n\n") if p.strip()]
     if paragraphs and paragraphs[-1] in _SIGNOFF:
         paragraphs.pop()
@@ -94,15 +98,22 @@ def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
                 button_url, button_at = u, i
 
     rendered = []
+    facts_item = {"facts": True} if facts else None
     for i, p in enumerate(paragraphs):
         if i == button_at:
+            if facts_item:
+                rendered.append(facts_item)
+                facts_item = None
             rest = p.replace(button_url, "").strip().rstrip(":").strip()
             if rest:
                 rendered.append({"html": _paragraph_html(rest)})
             rendered.append({"button": True})
             continue
         rendered.append({"html": _paragraph_html(p)})
+    if facts_item:
+        rendered.append(facts_item)
     context = {
+        "facts": facts,
         "subject": subject,
         "preheader": re.sub(r"\s+", " ", paragraphs[1] if len(paragraphs) > 1 else subject)[:120],
         "paragraphs": rendered,

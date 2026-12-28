@@ -14,14 +14,47 @@ PUBLIC_FIELDS = [
     'transmission', 'fuel', 'condition', 'capacity', 'seats', 'country', 'state', 'city', 'timezone', 'timezone_label',
     'min_renter_age', 'daily_distance_limit', 'drive_mode', 'currency', 'daily_rate', 'weekend_rate', 'min_days',
     'security_deposit', 'cancellation_policy', 'instant_book', 'is_active', 'created_at', 'images', 'owner',
-    'addons', 'for_sale_listing_id', 'approx_latitude', 'approx_longitude',
+    'addons', 'for_sale_listing_id', 'approx_latitude', 'approx_longitude', 'neighborhood', 'area', 'public_address',
+    'pickup_hours', 'turnaround_hours',
 ]
 
 # Never public: registration_number, address_line, postal_code, pickup_instructions.
 OWNER_EXTRA_FIELDS = [
     'organization', 'registration_number', 'address_line', 'postal_code', 'pickup_instructions', 'checklist',
-    'is_listed', 'is_draft', 'can_publish', 'published_at', 'updated_at',
+    'is_listed', 'is_draft', 'can_publish', 'published_at', 'updated_at', 'pickup_hours_start', 'pickup_hours_end',
+    'show_exact_address',
 ]
+
+# Area circle radius by where the approximate position came from.
+AREA_RADIUS_M = {('US', 'postal'): 2500, ('CA', 'postal'): 3500, 'town': 6000}
+
+
+def area_for(vehicle) -> dict | None:
+    """The map area: an exact point only when the owner chose to show a business address, else a circle around
+    the ZIP / postal area or town centre. Never the private street address."""
+    if vehicle.show_exact_address and vehicle.exact_latitude is not None:
+        return {'lat': float(vehicle.exact_latitude), 'lng': float(vehicle.exact_longitude), 'radius_m': 0,
+                'exact': True}
+    if vehicle.approx_latitude is None:
+        return None
+    precision = vehicle.location_precision or 'town'
+    radius = AREA_RADIUS_M.get((vehicle.country, precision)) or AREA_RADIUS_M['town']
+    return {'lat': float(vehicle.approx_latitude), 'lng': float(vehicle.approx_longitude), 'radius_m': radius,
+            'exact': False}
+
+
+def distance_text(km, country: str, *, suffix: str = 'from you') -> str:
+    """"12 miles from you" (US cars) or "19 km from you" (Canadian cars)."""
+    if country == 'CA':
+        value, unit = km, 'km'
+    else:
+        value, unit = km * 0.621371, 'miles'
+    if value < 1:
+        return f'Under 1 {"mile" if unit == "miles" else "km"} {suffix}'
+    n = round(value)
+    if unit == 'miles' and n == 1:
+        unit = 'mile'
+    return f'{n} {unit} {suffix}'
 
 
 class VehicleImageSerializer(serializers.ModelSerializer):
@@ -81,11 +114,25 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
     addons = serializers.SerializerMethodField()
     for_sale_listing_id = serializers.SerializerMethodField()
     timezone_label = serializers.SerializerMethodField()
+    area = serializers.SerializerMethodField()
+    public_address = serializers.SerializerMethodField()
+    pickup_hours = serializers.SerializerMethodField()
 
     class Meta:
         model = Vehicle
         fields = PUBLIC_FIELDS
         read_only_fields = PUBLIC_FIELDS
+
+    def get_area(self, obj):
+        return area_for(obj)
+
+    def get_public_address(self, obj):
+        if not obj.show_exact_address or not obj.address_line:
+            return None
+        return ', '.join(p for p in (obj.address_line, obj.city, obj.state) if p)
+
+    def get_pickup_hours(self, obj):
+        return {'start': obj.pickup_hours_start.strftime('%H:%M'), 'end': obj.pickup_hours_end.strftime('%H:%M')}
 
     def get_timezone_label(self, obj):
         from vrcrides.timezones import timezone_label
@@ -98,8 +145,10 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         distance = getattr(instance, 'distance_km', None)
-        if distance is not None:  # only in a distance search
+        if distance is not None:  # only when the request gave a place or position
             data['distance_km'] = round(float(distance), 1)
+            data['distance_text'] = distance_text(float(distance), instance.country,
+                                                  suffix=self.context.get('distance_suffix', 'from you'))
         return data
 
     def get_owner(self, obj):
@@ -136,6 +185,10 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
         extra_kwargs = {
             'name': {'required': False, 'allow_blank': True},
             'capacity': {'required': False},
+            'pickup_hours_start': {'required': False},
+            'pickup_hours_end': {'required': False},
+            'turnaround_hours': {'required': False, 'min_value': 0, 'max_value': 24},
+            'neighborhood': {'required': False},
         }
 
     def get_checklist(self, obj):
@@ -195,6 +248,14 @@ class VehicleOwnerSerializer(VehiclePublicSerializer):
         elif 'state' in attrs or 'country' in attrs:
             # Recompute the default time zone from the new location.
             attrs['timezone'] = ''
+        start = attrs.get('pickup_hours_start', getattr(self.instance, 'pickup_hours_start', None))
+        end = attrs.get('pickup_hours_end', getattr(self.instance, 'pickup_hours_end', None))
+        if start and end and end <= start:
+            raise serializers.ValidationError({'pickup_hours_end': 'Pickup hours must end after they start.'})
+        for key in ('pickup_hours_start', 'pickup_hours_end'):
+            value = attrs.get(key)
+            if value is not None and (value.minute % 15 or value.second):
+                raise serializers.ValidationError({key: 'Use 15-minute steps.'})
         for key in ('daily_rate', 'weekend_rate', 'security_deposit'):
             value = attrs.get(key)
             if value is not None and Decimal(value) < 0:

@@ -28,7 +28,7 @@ from vrcrides.storage import validate_image_upload, clean_photo, PUBLIC_PHOTO_MA
 
 from .listing import publicly_listed
 from .geo_tasks import locate_vehicle
-from .search import _int, apply_distance, search_vehicles
+from .search import _int, annotate_from_person, apply_distance, search_vehicles
 from .models import Package, Vehicle, VehicleImage
 from .serializers import PackageSerializer, VehicleImageSerializer, VehicleOwnerSerializer, VehiclePublicSerializer
 
@@ -58,7 +58,7 @@ class VehicleViewSet(ModelViewSet):
     pagination_class = ResultsPagination
 
     def get_permissions(self):
-        if self.action in {'list', 'pins', 'retrieve', 'available_slots', 'calendar', 'similar'}:
+        if self.action in {'list', 'pins', 'retrieve', 'available_slots', 'calendar', 'similar', 'availability'}:
             return [AllowAny()]
         return [IsAuthenticated()]
 
@@ -76,6 +76,15 @@ class VehicleViewSet(ModelViewSet):
         vehicle = Vehicle.objects.filter(pk=self.kwargs.get('pk')).first()
         return bool(vehicle and (owns_vehicle(user, vehicle) or is_admin(user)))
 
+    def get_serializer_context(self):
+        context = super().get_serializer_context()
+        from .search import is_person_position
+
+        params = self.request.query_params
+        if params.get('near') or (params.get('lat') and not is_person_position(params)):
+            context['distance_suffix'] = 'away'
+        return context
+
     def _base(self):
         return Vehicle.objects.select_related('organization', 'organization__owner').prefetch_related('images', 'addons')
 
@@ -86,7 +95,9 @@ class VehicleViewSet(ModelViewSet):
             return self._search(publicly_listed(base))
         if self.action == 'pins':
             return self._search(publicly_listed(Vehicle.objects.all()))
-        if self.action in {'retrieve', 'available_slots', 'calendar'}:
+        if self.action == 'retrieve':
+            return annotate_from_person(self._visible(base), self.request.query_params)
+        if self.action in {'retrieve', 'available_slots', 'calendar', 'availability'}:
             return self._visible(base)
         # Mutations: own cars only (admins: all).
         if is_admin(user):
@@ -103,7 +114,8 @@ class VehicleViewSet(ModelViewSet):
         return publicly_listed(base)
 
     def _search(self, queryset):
-        return apply_distance(search_vehicles(queryset, self.request.query_params), self.request.query_params)
+        params = self.request.query_params
+        return annotate_from_person(apply_distance(search_vehicles(queryset, params), params), params)
 
     # ---- owner actions ---------------------------------------------------
     def perform_create(self, serializer):
@@ -345,6 +357,30 @@ class VehicleViewSet(ModelViewSet):
             rows.append(o)
         return Response(VehiclePublicSerializer(rows, many=True, context={'request': request}).data)
 
+    @action(detail=True, methods=['get'])
+    def availability(self, request, pk=None):
+        """Busy times (trips plus the turnaround gap, and owner blocks; no booking details) and which days are
+        taken or partly taken, for `from`..`to` (at most 180 days). Same visibility as the car page."""
+        from bookings.availability import MAX_RANGE_DAYS, day_states, tz_of
+        from vrcrides.timezones import timezone_label
+
+        vehicle = get_object_or_404(self._visible(self._base()), pk=pk)
+        today = timezone.now().astimezone(tz_of(vehicle)).date()
+        first = parse_date(request.query_params.get('from', '') or '') or today
+        first = max(first, today)
+        last = parse_date(request.query_params.get('to', '') or '') or first + timedelta(days=90)
+        last = min(max(last, first), first + timedelta(days=MAX_RANGE_DAYS))
+        busy, states = day_states(vehicle, first, last)
+        tz = tz_of(vehicle)
+        return Response({
+            'timezone': vehicle.timezone or 'UTC', 'timezone_label': timezone_label(vehicle.timezone),
+            'pickup_hours': {'start': vehicle.pickup_hours_start.strftime('%H:%M'),
+                             'end': vehicle.pickup_hours_end.strftime('%H:%M')},
+            'turnaround_hours': vehicle.turnaround_hours,
+            'busy': [{'start': s.astimezone(tz).isoformat(), 'end': e.astimezone(tz).isoformat()} for s, e in busy],
+            'days': states,
+        })
+
     @action(detail=True, methods=['get'], url_path='available_slots')
     def available_slots(self, request, pk=None):
         """Suggested free date ranges (respects bookings and owner blocks). Same visibility as the car page."""
@@ -353,32 +389,25 @@ class VehicleViewSet(ModelViewSet):
         limit = max(1, min(20, _int(request.query_params.get('limit')) or 5))
         after_date = parse_date(request.query_params.get('after', '').strip()) or timezone.now().date()
         after_date = max(after_date, timezone.now().date() + timedelta(days=1))
-        start_dt = timezone.make_aware(datetime.combine(after_date, time.min))
-        end_search = start_dt + timedelta(days=120)
-        busy = [
-            (s, e) for s, e in Booking.objects.filter(
-                vehicle=vehicle, status__in=Booking.HOLDING_STATUSES, start_at__lt=end_search, end_at__gt=start_dt,
-            ).values_list('start_at', 'end_at')
-        ]
-        for block in vehicle.blocked_dates.filter(end_date__gte=after_date):
-            busy.append((
-                timezone.make_aware(datetime.combine(block.start_date, time.min)),
-                timezone.make_aware(datetime.combine(block.end_date + timedelta(days=1), time.min)),
-            ))
-        busy.sort()
+        # Same rules as a date-only booking: the default pickup time, the owner's hours and the gap between trips.
+        from bookings import availability as av
+
+        at = av.default_time(vehicle)
+        last_date = after_date + timedelta(days=120)
+        busy = av.busy_intervals(vehicle, av.local_dt(vehicle, after_date, time.min),
+                                 av.local_dt(vehicle, last_date + timedelta(days=slot_days + 1), time.min))
+        now = timezone.now()
         slots = []
-        cursor = start_dt
-        while len(slots) < limit and cursor < end_search:
-            slot_end = cursor + timedelta(days=slot_days)
-            clash = next(((s, e) for s, e in busy if cursor < e and slot_end > s), None)
-            if clash is None:
-                slots.append({
-                    'start_date': cursor.date().isoformat(),
-                    'end_date': slot_end.date().isoformat(),
-                })
-                cursor = slot_end
+        day = after_date
+        while len(slots) < limit and day < last_date:
+            s_at = av.local_dt(vehicle, day, at)
+            e_at = av.local_dt(vehicle, day + timedelta(days=slot_days), at)
+            if av.free_given(vehicle, busy, s_at, e_at, now):
+                slots.append({'start_date': day.isoformat(),
+                              'end_date': (day + timedelta(days=slot_days)).isoformat()})
+                day += timedelta(days=slot_days)
             else:
-                cursor = timezone.make_aware(datetime.combine((clash[1] + timedelta(hours=23)).date(), time.min))
+                day += timedelta(days=1)
         return Response(slots)
 
 

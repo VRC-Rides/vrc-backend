@@ -55,10 +55,38 @@ def _problems(vehicle, start_at, end_at, quote) -> list[str]:
         problems.append("The owner's payout account is not ready, so this car can't be booked yet.")
     if quote is not None and quote.days < vehicle.min_days:
         problems.append(f'This car has a minimum of {vehicle.min_days} day(s).')
-    if blocked_overlap(vehicle, start_at, end_at) or Booking.objects.filter(
-            vehicle=vehicle, status__in=Booking.HOLDING_STATUSES, start_at__lt=end_at, end_at__gt=start_at).exists():
-        problems.append('This car is already booked for some of these dates.')
+    if is_taken(vehicle, start_at, end_at):
+        problems.append(TAKEN_TEXT)
     return problems
+
+
+TAKEN_TEXT = 'This car is already booked for some of these dates and times.'
+
+
+def is_taken(vehicle, start_at, end_at) -> bool:
+    from .availability import conflicts
+
+    return conflicts(vehicle, start_at, end_at)
+
+
+def suggestions(request, vehicle, start_at, end_at) -> dict:
+    """When the chosen time is taken: the nearest free windows for this car and other cars free then."""
+    from assets.serializers import VehiclePublicSerializer
+
+    from .availability import free_alternatives, nearest_windows
+
+    cars = free_alternatives(vehicle, start_at, end_at)
+    data = VehiclePublicSerializer(cars, many=True, context={'request': request, 'distance_suffix': 'away'}).data
+    for row, car in zip(data, cars):
+        row['total'] = car.quote_total
+    return {'nearest': nearest_windows(vehicle, start_at, end_at), 'alternatives': data}
+
+
+def _clock_text(vehicle, moment) -> str:
+    from .availability import tz_of
+
+    local = moment.astimezone(tz_of(vehicle))
+    return f'{local.hour % 12 or 12}:{local.minute:02d} {"AM" if local.hour < 12 else "PM"}'
 
 
 def _window(request_data, vehicle):
@@ -116,6 +144,11 @@ class CheckoutView(APIView):
             'timezone_label': timezone_label(vehicle.timezone),
             'quote': quote.public_dict(),
             'available': not problems, 'problems': problems,
+            **(suggestions(request, vehicle, start_at, end_at) if TAKEN_TEXT in problems else
+               {'nearest': [], 'alternatives': []}),
+            'start_time_text': _clock_text(vehicle, start_at), 'end_time_text': _clock_text(vehicle, end_at),
+            'pickup_hours': {'start': vehicle.pickup_hours_start.strftime('%H:%M'),
+                             'end': vehicle.pickup_hours_end.strftime('%H:%M')},
             'needs': needs, 'have': have,
             'hold_text': hold_text(preview),
             'approval_text': ('The owner approves each request. We charge your card only after they accept and your '
@@ -145,6 +178,8 @@ class GuestBookingSerializer(serializers.Serializer):
     end_date = serializers.DateField(required=False)
     start_at = serializers.DateTimeField(required=False)
     end_at = serializers.DateTimeField(required=False)
+    start_time = serializers.CharField(required=False, allow_blank=True, max_length=5)
+    end_time = serializers.CharField(required=False, allow_blank=True, max_length=5)
     first_name = serializers.CharField(max_length=120)
     last_name = serializers.CharField(max_length=120)
     email = serializers.EmailField(max_length=254)

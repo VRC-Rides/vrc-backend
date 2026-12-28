@@ -9,7 +9,7 @@ on:
       task:
         description: What to do
         type: choice
-        options: [check, up, ses, seed, restore-test, status, logins, stop, start, down, vm]
+        options: [check, up, ses, seed, restore-test, status, stop, start, down, vm]
         default: check
       command:
         description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
@@ -35,12 +35,22 @@ jobs:
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: us-west-2
+          mask-aws-account-id: true
           role-duration-seconds: 7200
       - name: Confirm the VRC Rides account
         run: |
           acct="$(aws sts get-caller-identity --query Account --output text)"
-          echo "Signed in to $acct"
           [ "$acct" = "$VRC_ACCOUNT_ID" ] && [ "$acct" = 830406157030 ] || { echo "Wrong account"; exit 1; }
+          echo "Signed in to the VRC Rides account"
+      - name: Keep server details out of this public log
+        run: |
+          # The repositories can be public, so their logs are too: hide the server's ids and addresses.
+          echo "::add-mask::$VRC_ACCOUNT_ID"
+          for v in $(aws ec2 describe-instances --region "$REGION" --output text \
+                       --query 'Reservations[].Instances[].[InstanceId,PublicIpAddress,PrivateIpAddress,PrivateDnsName,PublicDnsName,VpcId,SubnetId]') \
+                   $(aws ec2 describe-addresses --region "$REGION" --output text --query 'Addresses[].[PublicIp,AllocationId,AssociationId]'); do
+            [ "$v" = None ] || [ -z "$v" ] || echo "::add-mask::$v"
+          done
       - name: check
         if: inputs.task == 'check'
         run: |
@@ -59,6 +69,14 @@ jobs:
           # Optional Stripe TEST keys (environment secrets); up.sh refuses live keys.
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
+          # QA email allow list and the three QA test accounts' addresses (environment secrets, never in git).
+          QA_EMAIL_ALLOW: ${{ secrets.QA_EMAIL_ALLOW }}
+          QA_ACCOUNT_EMAILS: ${{ secrets.QA_ACCOUNT_EMAILS }}
+          # The QA accounts' passwords (environment secrets, made on Srini's PC and kept there in the logins
+          # file). They go only to SSM; nothing about logins is ever printed or uploaded from here.
+          QA_ADMIN_PASSWORD: ${{ secrets.QA_ADMIN_PASSWORD }}
+          QA_OWNER_PASSWORD: ${{ secrets.QA_OWNER_PASSWORD }}
+          QA_RENTER_PASSWORD: ${{ secrets.QA_RENTER_PASSWORD }}
         run: bash up.sh
       - name: ses
         if: inputs.task == 'ses'
@@ -72,6 +90,14 @@ jobs:
         run: |
           bash vm.sh 'set -e
           $C run --rm -T -e ALLOW_DEMO_SEED=yes -e DEMO_PASSWORD="$(param demo-password)" api python manage.py seed_demo_data
+          emails="$(param qa-account-emails)"
+          pick() { printf "%s\n" $emails | sed -n "s/^$1://p"; }
+          if [ -n "$emails" ]; then
+            $C run --rm -T -e QA_ADMIN_EMAIL="$(pick admin)" -e QA_OWNER_EMAIL="$(pick owner)" -e QA_RENTER_EMAIL="$(pick renter)" \
+              -e QA_ADMIN_PASSWORD="$(param qa-admin-password)" -e QA_OWNER_PASSWORD="$(param qa-owner-password)" \
+              -e QA_RENTER_PASSWORD="$(param qa-renter-password)" api python manage.py seed_qa_accounts
+          fi
+          $C exec -T api python manage.py geocode_vehicles >/dev/null || true
           $C exec -T api python manage.py make_photo_versions >/dev/null || true'
       - name: restore-test
         if: inputs.task == 'restore-test'
@@ -106,14 +132,6 @@ jobs:
             --time-period "Start=$(date -u +%Y-%m-01),End=$(date -u -d tomorrow +%F)" \
             --query 'ResultsByTime[].[TimePeriod.Start,Total.UnblendedCost.Amount,Total.UnblendedCost.Unit]' --output text || true
           bash vm.sh '$C ps --format "{{.Service}} {{.Status}}"; df -h / | tail -1; free -m | head -2' || true
-      - name: logins
-        if: inputs.task == 'logins'
-        env:
-          SEAL_CERT: ${{ vars.SEAL_CERT }}
-        run: bash seal.sh
-      - uses: actions/upload-artifact@v4
-        if: inputs.task == 'logins'
-        with: { name: sealed, path: deploy/aws/sealed.pem, retention-days: 1 }
       - name: stop
         if: inputs.task == 'stop'
         run: aws ec2 stop-instances --region "$REGION" --instance-ids "$(aws cloudformation describe-stacks --region "$REGION" --stack-name vrcrides-staging --query "Stacks[0].Outputs[?OutputKey=='InstanceId'].OutputValue" --output text)" --output text
