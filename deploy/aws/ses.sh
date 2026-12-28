@@ -71,6 +71,15 @@ for a in $VERIFY_ADDRESSES; do
   if ! ses get-email-identity --email-identity "$a" >/dev/null 2>&1; then
     ses create-email-identity --email-identity "$a" --configuration-set-name "$SET" >/dev/null
     echo "AWS sent a confirmation link to address #$n"
+    continue
+  fi
+  # A link lasts 24 hours. SES marks an unclicked one "Failed": send a new one. SES_RESEND="3" (address
+  # numbers, as printed below) also sends a new link to an address still waiting, on request.
+  state="$(aws ses get-identity-verification-attributes --region "$REGION" --identities "$a" \
+             --query "VerificationAttributes.*.VerificationStatus | [0]" --output text 2>/dev/null || echo unknown)"
+  if [ "$state" = Failed ] || { [ "$state" != Success ] && [[ " ${SES_RESEND:-} " == *" $n "* ]]; }; then
+    aws ses verify-email-identity --region "$REGION" --email-address "$a" >/dev/null
+    echo "AWS sent a new confirmation link to address #$n (was $state)"
   fi
 done
 
@@ -83,7 +92,8 @@ ses get-account --query '{production_access:ProductionAccessEnabled,sending:Send
 i=0
 for a in $VERIFY_ADDRESSES; do
   i=$((i + 1))
-  echo "address #$i: $(ses get-email-identity --email-identity "$a" --query VerifiedForSendingStatus --output text 2>/dev/null || echo missing)"
+  echo "address #$i: $(aws ses get-identity-verification-attributes --region "$REGION" --identities "$a" \
+             --query "VerificationAttributes.*.VerificationStatus | [0]" --output text 2>/dev/null || echo missing)"
 done
 echo
 echo "== GoDaddy records for $DOMAIN (add these; change nothing that exists)"

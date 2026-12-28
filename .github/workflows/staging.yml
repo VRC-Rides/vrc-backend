@@ -15,6 +15,10 @@ on:
         description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
         required: false
         default: ""
+      resend:
+        description: For task "ses" only - address numbers to send a new confirmation link to, e.g. "3"
+        required: false
+        default: ""
 permissions:
   id-token: write
   contents: read
@@ -84,6 +88,7 @@ jobs:
           # Space-separated addresses allowed to get real email from QA (environment secret, never in git).
           SES_VERIFY_ADDRESSES: ${{ secrets.QA_EMAIL_ALLOW }}
           SES_EVENTS_URL: ${{ vars.SES_EVENTS_URL }}
+          SES_RESEND: ${{ inputs.resend }}
         run: bash ses.sh
       - name: seed
         if: inputs.task == 'seed'
