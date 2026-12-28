@@ -31,7 +31,9 @@ for repo in vrc-backend vrc-web; do
   aws s3 cp "$SRC/$repo.tar.gz" "$ROOT/$repo.tar.gz" --only-show-errors \
     || { echo "No code for $repo in $SRC (run its staging-source workflow)." >&2; exit 1; }
   tar -xzf "$ROOT/$repo.tar.gz" -C "$new"
-  echo "$repo at $(gunzip -c "$ROOT/$repo.tar.gz" | git get-tar-commit-id 2>/dev/null || echo unknown)"
+  # git reads only the first block, so gunzip may end on a closed pipe: not an error here.
+  commit="$( (gunzip -c "$ROOT/$repo.tar.gz" 2>/dev/null || true) | git get-tar-commit-id 2>/dev/null || true)"
+  echo "$repo at ${commit:-unknown}"
   if [ -d "$ROOT/$repo" ]; then
     for f in deploy/staging/.env deploy/staging/backend.env; do
       if [ -f "$ROOT/$repo/$f" ]; then cp -p "$ROOT/$repo/$f" "$new/$f"; fi

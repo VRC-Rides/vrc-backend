@@ -100,6 +100,14 @@ Resources:
                 Effect: Allow
                 Action: [ssm:GetParameter, ssm:GetParametersByPath]
                 Resource: !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/vrcrides/staging/*
+              # The VM makes these passwords once on its first install (install-on-vm.sh).
+              - Sid: MadeOnTheVm
+                Effect: Allow
+                Action: [ssm:PutParameter]
+                Resource:
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/vrcrides/staging/web-password
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/vrcrides/staging/staging-access-key
+                  - !Sub arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:parameter/vrcrides/staging/demo-password
 
   InstanceProfile:
     Type: AWS::IAM::InstanceProfile
