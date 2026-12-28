@@ -1,4 +1,4 @@
-# The private test site (staging.vrcrides.com) in the VRC Rides AWS account 830406157030.
+# The private QA test site (qa.vrcrides.com, api.qa.vrcrides.com) in the VRC Rides AWS account 830406157030.
 # Signs in through the role vrcrides-github-infra (deploy/aws/bootstrap.yml), which trusts only this
 # file on main in the environment "staging". No AWS key is stored anywhere.
 #   gh workflow run staging.yml -f task=up

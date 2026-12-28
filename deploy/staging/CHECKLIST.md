@@ -4,8 +4,8 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 **test keys only**. Nothing in this folder creates accounts, buys anything or deploys by itself.
 
 ## Before you start (needs you)
-- [ ] A VM with Docker and two DNS names pointing at it, e.g. `staging.example.com` (web) and
-      `api.staging.example.com` (API). Ports 80 and 443 open.
+- [ ] A VM with Docker and two DNS names pointing at it, e.g. `qa.example.com` (web) and
+      `api.qa.example.com` (API). Ports 80 and 443 open.
 - [ ] Stripe **test-mode** keys (`sk_test_`, `pk_test_`) and three test-mode webhook secrets.
 - [ ] A sandbox mail inbox (SMTP), so test emails never reach real people.
 - [ ] Optional: S3-compatible buckets (one public, one private), a Mapbox token, an Expo project.
@@ -31,13 +31,13 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 6. Optional demo data: `... run --rm -e ALLOW_DEMO_SEED=yes api python manage.py seed_demo_data`
 7. Optional map positions for existing cars: `... run --rm api python manage.py geocode_vehicles`
 8. Stripe test-mode webhooks (three, see DEPLOYMENT.md): platform and connected-account events both go to
-   `https://api.staging.example.com/api/webhooks/stripe/`, Accounts v2 thin events to `.../stripe/accounts/`.
+   `https://api.qa.example.com/api/webhooks/stripe/`, Accounts v2 thin events to `.../stripe/accounts/`.
    On AWS, `deploy/aws/up.sh` makes all three with the test key and stores their secrets.
 
 ## Check it is private and safe
-- [ ] `https://staging.example.com` asks for the password and shows the **TEST** banner.
-- [ ] `curl -I https://api.staging.example.com/api/vehicles/` returns **404** (no access key).
-- [ ] `curl -I https://staging.example.com/robots.txt` (with the password) shows `Disallow: /`;
+- [ ] `https://qa.example.com` asks for the password and shows the **QA** banner.
+- [ ] `curl -I https://api.qa.example.com/api/vehicles/` returns **404** (no access key).
+- [ ] `curl -I https://qa.example.com/robots.txt` (with the password) shows `Disallow: /`;
       every response has `X-Robots-Tag: noindex, nofollow`.
 - [ ] The API refuses to start with a live Stripe key, without `STAGING_ACCESS_KEY` or with
       `DEBUG=True` (`docker compose logs api` shows why).
@@ -90,5 +90,5 @@ Uploaded photos and documents are not in the dump: restore the `media` and `priv
 To run this on AWS in its own VRC Rides account, see `deploy/aws/README.md` (scripts do the setup above).
 
 ## Mobile staging build
-- `eas build --profile staging` in `vrc-mobile` with `EXPO_PUBLIC_API_BASE_URL=https://api.staging.example.com`
+- `eas build --profile staging` in `vrc-mobile` with `EXPO_PUBLIC_API_BASE_URL=https://api.qa.example.com`
   and the same `EXPO_PUBLIC_STAGING_KEY`. Internal distribution only.

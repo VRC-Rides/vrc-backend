@@ -1,13 +1,14 @@
 # Added on the AWS test VM only:
 #   docker compose -f docker-compose.staging.yml -f ../aws/compose.aws.yml up -d --build
-# Test emails go to Mailpit on the VM (never to real people), shown at https://mail.<WEB_DOMAIN>
+# Test emails go to Mailpit on the VM (never to real people), shown at https://<WEB_DOMAIN>/mail/
 # behind the same password as the website.
 services:
   mailpit:
     image: axllent/mailpit:v1.21
     environment:
       MP_MAX_MESSAGES: "2000"
+      MP_WEBROOT: "mail"
     restart: unless-stopped
   caddy:
     volumes:
-      - ../aws/mail.caddy:/etc/caddy/extra/mail.caddy:ro
+      - ../aws/mail.caddy:/etc/caddy/web-extra/mail.caddy:ro

@@ -69,7 +69,8 @@ creates() { grep -c '^POST' "$FAKE/stripe.log" 2>/dev/null || true; }
 echo "Run 1: first install, every key skipped"
 printf '\n\n\n' | bash "$AWS_DIR/up.sh" > "$FAKE/run1.log" 2>&1 || true
 check "install finished" "grep -q 'INSTALL DONE' '$FAKE/run1.log'"
-check "DNS records printed" "grep -q 'api.staging    -> 203.0.113.10' '$FAKE/run1.log'"
+check "DNS records printed: qa and api.qa only" "grep -q '^  qa       -> 203.0.113.10' '$FAKE/run1.log' && grep -q '^  api.qa   -> 203.0.113.10' '$FAKE/run1.log' && ! grep -q 'staging *->\\|mail\\.' '$FAKE/run1.log'"
+check "site addresses are qa.vrcrides.com and api.qa.vrcrides.com" "[ \"\$(line .env WEB_DOMAIN)\" = qa.vrcrides.com ] && [ \"\$(line .env API_DOMAIN)\" = api.qa.vrcrides.com ] && [ \"\$(line backend.env ALLOWED_HOSTS)\" = api.qa.vrcrides.com ]"
 check "database password made" "[ -n \"\$(line .env DB_PASSWORD)\" ]"
 check "website password stored in SSM" "[ -n \"\$(ssm web-password)\" ]"
 check "no Stripe key on the VM" "[ -z \"\$(line backend.env STRIPE_SECRET_KEY)\" ]"
@@ -133,6 +134,17 @@ check "settings files kept across a code update" "[ \"\$(line .env DB_PASSWORD)\
 check "demo password made once and kept" "[ -n '$demo1' ] && [ \"\$(ssm demo-password)\" = '$demo1' ]"
 check "keys from earlier runs still applied" "[ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_second ]"
 
+echo "Run 7b: a VM installed under the old staging names is moved to the qa names"
+for f in .env backend.env; do sed -i 's/qa\.vrcrides\.com/staging.vrcrides.com/g; s/VRC Rides QA/VRC Rides staging/' "$VMDIR/$f"; done
+if NO_PROMPT=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run7b.log" 2>&1; then rc=0; else rc=$?; fi
+check "finished" "[ $rc = 0 ] && grep -q 'INSTALL DONE' '$FAKE/run7b.log'"
+check "no staging address left in the VM settings" "! grep -hv '^#' '$VMDIR/.env' '$VMDIR/backend.env' | grep -q 'staging\.vrcrides'"
+check "web and API addresses moved" "[ \"\$(line .env WEB_DOMAIN)\" = qa.vrcrides.com ] && [ \"\$(line .env API_DOMAIN)\" = api.qa.vrcrides.com ]"
+check "API accepts the new names" "[ \"\$(line backend.env ALLOWED_HOSTS)\" = api.qa.vrcrides.com ] && [ \"\$(line backend.env CORS_ALLOWED_ORIGINS)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env FRONTEND_BASE_URL)\" = https://qa.vrcrides.com ] && [ \"\$(line backend.env COOKIE_DOMAIN)\" = .qa.vrcrides.com ]"
+check "emails say QA and come from qa.vrcrides.com" "[ \"\$(line backend.env DEFAULT_FROM_EMAIL)\" = 'VRC Rides QA <no-reply@qa.vrcrides.com>' ]"
+check "passwords and data kept" "[ \"\$(line .env DB_PASSWORD)\" = '$db1' ] && [ \"\$(line backend.env SECRET_KEY)\" = '$sk1' ] && [ \"\$(ssm web-password)\" = '$web1' ] && [ \"\$(line .env STAGING_ACCESS_KEY)\" = '$acc1' ]"
+check "no duplicate lines in env files" "[ -z \"\$(cut -d= -f1 '$VMDIR/backend.env' | grep -v '^#' | grep . | sort | uniq -d)\" ] && [ -z \"\$(cut -d= -f1 '$VMDIR/.env' | grep -v '^#' | grep . | sort | uniq -d)\" ]"
+
 echo "Run 8: a failed install on the VM fails the run"
 if NO_PROMPT=1 FAKE_INSTALL_FAILS=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run8.log" 2>&1; then rc=0; else rc=$?; fi
 check "stopped with an error" "[ $rc != 0 ] && grep -q 'did not finish' '$FAKE/run8.log'"
@@ -148,5 +160,11 @@ check "install repairs upload folders made before that" "grep -q 'chown -R app:a
 check "seed task stops on the first error" "grep -A4 'name: seed' '$(dirname "$AWS_DIR")/../.github/workflows/staging.yml' | grep -q 'set -e'"
 
 check "restore test finds its bucket without listing all buckets" "! grep -q 'aws s3 ls |' '$(dirname "$AWS_DIR")/../.github/workflows/staging.yml'"
+
+echo "Static: the test mailbox is under the website address, behind its password"
+check "Mailpit served at /mail" "grep -q 'MP_WEBROOT: \"mail\"' '$AWS_DIR/compose.aws.yml'"
+check "website block takes the mailbox route" "awk '/^\{\\\$WEB_DOMAIN\}/,/^\}/' '$(dirname "$AWS_DIR")/staging/Caddyfile' | grep -q 'import /etc/caddy/web-extra/\*.caddy'"
+check "mailbox route goes to Mailpit" "grep -q 'handle /mail\*' '$AWS_DIR/mail.caddy' && grep -q 'reverse_proxy mailpit:8025' '$AWS_DIR/mail.caddy' && ! grep -q 'mail\.{' '$AWS_DIR/mail.caddy'"
+check "mailbox file mounted into the website block" "grep -q 'mail.caddy:/etc/caddy/web-extra/mail.caddy' '$AWS_DIR/compose.aws.yml'"
 
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi

@@ -61,7 +61,7 @@ if [ ! -f .env ]; then
   chmod 600 .env
 fi
 if [ ! -f backend.env ]; then
-  sed -e "s|staging\.example\.com|${WEB_DOMAIN}|g" -e "s|api\.${WEB_DOMAIN}|${API_DOMAIN}|g" \
+  sed -e "s|qa\.example\.com|${WEB_DOMAIN}|g" -e "s|api\.${WEB_DOMAIN}|${API_DOMAIN}|g" \
       backend.env.example > backend.env
   set_line backend.env SECRET_KEY "$(rand 48)"
   set_line backend.env STAGING_ACCESS_KEY "$(grep '^STAGING_ACCESS_KEY=' .env | cut -d= -f2-)"
@@ -71,6 +71,16 @@ if [ ! -f backend.env ]; then
   set_line backend.env EMAIL_USE_SSL False
   chmod 600 backend.env
 fi
+
+# Every run: the addresses, so a changed name (staging -> qa) reaches a VM installed earlier.
+# Passwords, keys and data above are kept.
+set_line .env WEB_DOMAIN "$WEB_DOMAIN"
+set_line .env API_DOMAIN "$API_DOMAIN"
+set_line backend.env ALLOWED_HOSTS "$API_DOMAIN"
+set_line backend.env CORS_ALLOWED_ORIGINS "https://$WEB_DOMAIN"
+set_line backend.env FRONTEND_BASE_URL "https://$WEB_DOMAIN"
+set_line backend.env COOKIE_DOMAIN ".$WEB_DOMAIN"
+set_line backend.env DEFAULT_FROM_EMAIL "VRC Rides QA <no-reply@$WEB_DOMAIN>"
 
 # The demo accounts' password on this internet-facing site (the public demo password is not used here).
 if [ -z "$(param demo-password)" ]; then put_secret demo-password "Vrc-$(rand 12)"; fi
