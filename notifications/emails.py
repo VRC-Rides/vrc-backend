@@ -306,6 +306,10 @@ def render(event: str, ctx: dict) -> tuple[str, str]:
 # ---------------------------------------------------------------------------
 # Events whose recipient may be given the exact pickup address. notifications.facts adds the address only when the
 # booking is also confirmed or in progress and the recipient is its renter or owner.
+# The trip total is shown only where it was or will be charged; a canceled, declined, expired or refunded trip
+# shows its own amount (refund, nothing charged) in the text instead.
+TOTAL_EVENTS = frozenset({'guest_trip_link', 'guest_keep_trip', 'booking_created', 'booking_held',
+                          'booking_owner_approved', 'booking_accepted', 'payment_succeeded', 'trip_reminder'})
 ADDRESS_EVENTS = frozenset({'payment_succeeded', 'trip_reminder', 'owner_trip_reminder', 'owner_booking_confirmed',
                             'check_in_done'})
 

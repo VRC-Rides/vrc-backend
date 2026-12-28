@@ -8,6 +8,7 @@ from django.core.mail import EmailMultiAlternatives
 
 from .catalog import ACCOUNT_EVENTS, ADDRESS, BASE, CAR, CATALOG, sample_context
 from .compose import compose
+from .emails import TOTAL_EVENTS
 from .html_email import FOOTER_ACCOUNT, build_html
 
 # Events that, in the product, have no booking in their context: no car, times or amounts block.
@@ -80,7 +81,7 @@ def build_samples(image_url: str | None = None) -> list[dict]:
                         ctx.pop(key, None)
                 ctx.pop('pickup_text', None)
                 ctx.pop('return_text', None)
-            if audience != 'Renter' and audience != 'Guest':
+            if audience not in ('Renter', 'Guest') or event not in TOTAL_EVENTS:
                 ctx.pop('facts_total', None)
             ctx['vehicle_image'] = image
             fix = None

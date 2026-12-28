@@ -5,7 +5,7 @@ cannot carry the pickup address of a booking that has since been canceled."""
 
 from django.conf import settings
 
-from .emails import ADDRESS_EVENTS, money_text
+from .emails import ADDRESS_EVENTS, TOTAL_EVENTS, money_text
 
 
 def _absolute(url: str) -> str:
@@ -53,7 +53,7 @@ def enrich(user, event: str, ctx: dict) -> dict:
     out['vehicle_image'] = out.get('vehicle_image') or vehicle_image_url(vehicle)
     out['pickup_text'] = local_time_text(vehicle, booking.start_at)
     out['return_text'] = local_time_text(vehicle, booking.end_at)
-    if is_renter:
+    if is_renter and event in TOTAL_EVENTS:
         out['facts_total'] = money_text(booking.currency, booking.total_amount)
     live = booking.status in (Booking.Status.CONFIRMED, Booking.Status.IN_PROGRESS)
     if event in ADDRESS_EVENTS and live:

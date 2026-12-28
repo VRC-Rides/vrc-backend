@@ -186,6 +186,17 @@ class AddressPrivacyTests(StripeMixin, APITestCase):
         self.assertNotIn(ADDRESS_LINE, text)
         self.assertNotIn('Mountain time', text)
 
+    def test_trip_total_only_where_it_was_or_will_be_charged(self):
+        from notifications.facts import enrich
+        for event in ('booking_created', 'booking_held', 'booking_accepted', 'payment_succeeded', 'trip_reminder'):
+            self.assertIn('facts_total', enrich(self.renter, event, {'booking_id': self.booking.id}), event)
+        for event in ('booking_cancelled', 'booking_declined', 'booking_expired', 'booking_hold_expired',
+                      'refund_issued', 'payment_failed', 'new_message', 'deposit_released'):
+            self.assertNotIn('facts_total', enrich(self.renter, event, {'booking_id': self.booking.id}), event)
+        for sample in build_samples(image_url=''):
+            if sample['event'] in ('booking_cancelled', 'refund_issued', 'booking_declined'):
+                self.assertNotIn('>Total<', sample['html'], sample['event'])
+
     def test_address_is_not_stored_in_the_notification_row(self):
         self.set_status(Booking.Status.CONFIRMED)
         self.send(self.renter, 'payment_succeeded')
