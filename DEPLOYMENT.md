@@ -170,7 +170,9 @@ eas secret:create --name EXPO_PUBLIC_SENTRY_ENVIRONMENT    --value production
   "marketplace", the platform **collects fees and is responsible for losses** (owners are Express,
   Accounts v2 recipients), US and Canada. Stripe may review this before live owner accounts work.
 - [ ] **Event destination 1, platform events (snapshot)**: dashboard → Developers → Webhooks → add `https://api.vrcrides.com/api/webhooks/stripe/` with events:
+  - `payment_intent.amount_capturable_updated` (card held: the booking waits for approval)
   - `payment_intent.succeeded`
+  - `payment_intent.canceled` (a card hold dropped by the bank frees the dates)
   - `payment_intent.payment_failed`
   - `charge.failed`
   - `charge.updated` *(required: delivers the settlement currency used for payouts)*

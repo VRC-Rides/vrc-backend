@@ -66,13 +66,13 @@ def _greeting(ctx: dict) -> str:
 
 
 def booking_created(ctx: dict) -> tuple[str, str]:
-    subject = f"Your VRC Rides booking #{ctx['booking_id']}: payment pending"
+    subject = f"Your VRC Rides booking #{ctx['booking_id']}: add your card"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"We're holding the {ctx.get('vehicle_name', 'car')} for you for "
+        f"We're keeping the {ctx.get('vehicle_name', 'car')} for you for "
         f"{ctx.get('start_date')} to {ctx.get('end_date')}.\n\n"
-        f"The total is {ctx.get('total_amount')}.\n\n"
-        f"Complete payment within {settings.BOOKING_PAYMENT_WINDOW_MINUTES} minutes to confirm. "
+        f"The total is {ctx.get('total_amount')}. Add your card within {settings.BOOKING_PAYMENT_WINDOW_MINUTES} "
+        f"minutes: we hold the total on it and charge it only when your booking is approved. "
         f"After that the dates are released so others can book.\n\n"
         f"{_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
@@ -86,11 +86,11 @@ INSURANCE_NOTE = ("Before you drive, check with the insurer that the policy cove
 
 
 def payment_succeeded(ctx: dict) -> tuple[str, str]:
-    subject = f"Payment received. Booking #{ctx['booking_id']} is confirmed"
+    subject = f"Booking #{ctx['booking_id']} is confirmed"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"We've received your payment of {ctx.get('amount')} for booking #{ctx['booking_id']}.\n\n"
-        f"Your booking is now confirmed.\n\n"
+        f"Your booking #{ctx['booking_id']} is approved and confirmed. We charged the {ctx.get('amount')} "
+        f"held on your card.\n\n"
         f"{INSURANCE_NOTE}\n\n"
         f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
@@ -102,8 +102,8 @@ def payment_failed(ctx: dict) -> tuple[str, str]:
     subject = f"Payment for booking #{ctx['booking_id']} could not be completed"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"We weren't able to process payment for booking #{ctx['booking_id']}.\n\n"
-        f"The dates are still held for you for a short while, so you can try again.\n\n"
+        f"Your card was declined for booking #{ctx['booking_id']}. Nothing was charged.\n\n"
+        f"The dates are kept for you for a few more minutes, so you can try another card.\n\n"
         f"{_frontend('/booking/payment?bookingId=' + str(ctx['booking_id']))}\n\n"
         f"VRC Rides"
     )
@@ -194,10 +194,17 @@ BUILDERS = {
 # with the context; missing keys render as blank.
 SIMPLE = {
     "booking_requested": ("Request sent for {vehicle_name}", "Your request for {start_date} to {end_date} was sent to the owner. They have {request_hours} hours to answer. You pay only after they accept.", "/dashboard/bookings/{booking_id}"),
-    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. Accept or decline within {request_hours} hours, or it expires.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_request": ("New booking request: {vehicle_name}", "You have a request for {start_date} to {end_date}. The renter's card is held. Accept or decline by {deadline}, or it expires and the hold is released.", "/dashboard/bookings/{booking_id}"),
     "booking_accepted": ("Request accepted: pay within {payment_minutes} minutes", "The owner accepted your request for {vehicle_name}. Complete payment within {payment_minutes} minutes to confirm.", "/booking/payment?bookingId={booking_id}"),
-    "booking_declined": ("Request declined: {vehicle_name}", "The owner declined your request for {vehicle_name} ({start_date} to {end_date}). You were not charged.{reason_line}", "/vehicles"),
+    "booking_declined": ("Booking not approved: {vehicle_name}", "Your booking for {vehicle_name} ({start_date} to {end_date}) was not approved.{reason_line} You were not charged: the hold on your card is released (your bank may take a few days to show it).", "/vehicles"),
     "booking_expired": ("Booking expired: {vehicle_name}", "Your booking for {vehicle_name} expired before it was confirmed. If you did not pay, you were not charged.", "/vehicles"),
+    "guest_trip_link": ("Your trip link: {vehicle_name}", "Here is the private link to your trip with {vehicle_name} ({start_date} to {end_date}). Use it to see the booking, message the owner, add documents, check in or cancel. Keep it private: anyone with the link can open this trip. Older links no longer work.", "/dashboard/bookings/{booking_id}"),
+    "guest_keep_trip": ("Keep your VRC Rides trips", "{keep_text}", "/dashboard/bookings/{booking_id}"),
+    "booking_held": ("Card held: booking #{booking_id} waits for approval", "We hold {amount} on your card for {vehicle_name}, {start_date} to {end_date}. You are charged only when your booking is approved. We are waiting for {waiting_for}, by {deadline}. If it is not approved by then, the hold is released and nothing is charged.", "/dashboard/bookings/{booking_id}"),
+    "booking_owner_approved": ("The owner approved booking #{booking_id}", "The owner approved your booking for {vehicle_name}. We charge the held amount once your documents are approved.", "/dashboard/bookings/{booking_id}"),
+    "booking_hold_expired": ("Booking not approved in time: {vehicle_name}", "Your booking for {vehicle_name} ({start_date} to {end_date}) was not approved in time. You were not charged: the hold on your card is released (your bank may take a few days to show it).", "/vehicles"),
+    "owner_booking_held": ("New booking: {vehicle_name}", "A renter booked {vehicle_name} for {start_date} to {end_date} and the card is held. It is confirmed once their documents are approved (by {deadline}).", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_expired": ("Booking request expired: {vehicle_name}", "The booking for {vehicle_name} ({start_date} to {end_date}) was not approved in time, so the renter's card hold was released and the dates are free again.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}: {vehicle_name}, {start_date} to {end_date}. Your payout of {amount} will be sent {payout_hours} hours after the trip ends.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_cancelled": ("Booking #{booking_id} canceled", "{cancelled_by_text} booking #{booking_id} for {vehicle_name} ({start_date} to {end_date}).{reason_line}", "/dashboard/bookings/{booking_id}"),
     "payout_sent": ("Payout sent: {amount}", "We sent {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
@@ -225,8 +232,8 @@ SIMPLE = {
     "trip_reminder": ("Your trip starts soon: {vehicle_name}", "Your trip with {vehicle_name} starts {start_date}. Check the pickup details and bring your license.", "/dashboard/bookings/{booking_id}"),
     "owner_trip_reminder": ("Trip tomorrow: {vehicle_name}", "Booking #{booking_id} for {vehicle_name} starts {start_date}. Get the car ready for check-in.", "/dashboard/bookings/{booking_id}"),
     "review_received": ("You received a review", "You received a {rating}-star review for booking #{booking_id}.", "/dashboard"),
-    "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}. Upload a new document within {window_minutes} minutes to keep the booking.", "/dashboard/bookings/{booking_id}"),
-    "insurance_verified": ("Insurance accepted: you can pay now", "Your insurance proof for booking #{booking_id} was accepted. Pay within {window_minutes} minutes to confirm the booking.\n\n" + INSURANCE_NOTE, "/dashboard/bookings/{booking_id}"),
+    "insurance_rejected": ("Insurance proof not accepted", "Your insurance proof for booking #{booking_id} was not accepted: {reason}.{hold_line}", "/dashboard/bookings/{booking_id}"),
+    "insurance_verified": ("Insurance accepted", "Your insurance proof for booking #{booking_id} was accepted.\n\n" + INSURANCE_NOTE, "/dashboard/bookings/{booking_id}"),
 }
 
 
@@ -244,6 +251,12 @@ def _with_lines(ctx: dict) -> dict:
     count = ctx.get('count')
     out['count_text'] = f"{count} new car matches" if str(count) == '1' else f"{count} new cars match"
     out['note_line'] = f" Admin note: {ctx['note']}" if ctx.get('note') else ''
+    out['keep_text'] = ("You already have a VRC Rides account with this email. Log in to it, then open the link below "
+                        "and choose Add to my account: the trip will be added to your account."
+                        if ctx.get('has_account') else
+                        "Open the link below and choose Add a password. Your trip is then kept in your new account.")
+    out['hold_line'] = (" The booking was not approved, so the hold on your card is released and nothing was charged."
+                        if ctx.get('hold_released') else " Upload a new document on the booking page.")
     who = ctx.get('cancelled_by')
     out['cancelled_by_text'] = {'renter': 'The renter canceled', 'owner': 'You canceled', 'admin': 'VRC Rides support canceled'}.get(
         who or '', 'Canceled:')

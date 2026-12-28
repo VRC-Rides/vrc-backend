@@ -51,31 +51,34 @@ class BookingEmailTests(TrustBase):
     def run_commit(self):
         return self.captureOnCommitCallbacks(execute=True)
 
-    def test_request_accept_and_pay_each_email_goes_to_the_right_person(self):
+    def test_request_hold_accept_each_email_goes_to_the_right_person(self):
+        # Card hold (2026-12-28): card step, card held, owner asked, owner accepts, card charged.
         start = days_from_now(20)
         with self.run_commit():
             booking = create_booking(user=self.renter, vehicle=self.request_car, start_at=start,
                                      end_at=start + timedelta(days=2))
-        sent = one(self, self.renter, 'Request sent')
-        self.assertIn('You pay only after they accept', sent.body)
+        step = one(self, self.renter, 'add your card')
+        self.assertIn('charge it only when your booking is approved', step.body)
+        self.assertEqual(sent_to(self.owner), [])  # the owner is not bothered before the card is held
+
+        mail.outbox.clear()
+        with self.run_commit():
+            self.hold(booking)
+        held = one(self, self.renter, 'Card held')
+        self.assertIn('You are charged only when your booking is approved', held.body)
+        self.assertIn("the owner's approval", held.body)
         asked = one(self, self.owner, 'New booking request')
+        self.assertIn("card is held", asked.body)
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', asked.body)
         self.assertEqual(len(mail.outbox), 2)  # nobody else, and no admin
 
         mail.outbox.clear()
         from bookings.services import accept_request
 
-        with self.run_commit():
-            accept_request(booking, actor=self.owner)
-        accepted = one(self, self.renter, 'Request accepted')
-        self.assertIn(f'{SITE}/booking/payment?bookingId={booking.id}', accepted.body)
-        self.assertEqual(sent_to(self.owner), [])
-
-        mail.outbox.clear()
         booking.refresh_from_db()
         with self.run_commit():
-            self.pay(booking)
-        paid = one(self, self.renter, 'Payment received')
+            accept_request(booking, actor=self.owner)
+        paid = one(self, self.renter, 'is confirmed')
         self.assertIn(f'${booking.total_amount}', paid.body)
         self.assertNotIn('USD', paid.body)
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', paid.body)
@@ -91,7 +94,7 @@ class BookingEmailTests(TrustBase):
                                   tzinfo=ZoneInfo('America/Toronto'))
         with self.run_commit():
             create_booking(user=self.renter, vehicle=car, start_at=pickup, end_at=pickup + timedelta(days=2))
-        body = one(self, self.renter, 'Request sent').body
+        body = one(self, self.renter, 'add your card').body
         self.assertIn(f'{pickup.strftime("%b")} {pickup.day}, {pickup.year} to ', body)
         self.assertNotRegex(body, r'\d{4}-\d{2}-\d{2}')
 
@@ -99,12 +102,15 @@ class BookingEmailTests(TrustBase):
         start = days_from_now(20)
         booking = create_booking(user=self.renter, vehicle=self.request_car, start_at=start,
                                  end_at=start + timedelta(days=2))
+        self.hold(booking)
+        booking.refresh_from_db()
         mail.outbox.clear()
         from bookings.services import decline_request
 
         with self.run_commit():
             decline_request(booking, actor=self.owner, reason='Car is in the shop')
-        declined = one(self, self.renter, 'declined')
+        declined = one(self, self.renter, 'not approved')
+        self.assertIn('hold on your card is released', declined.body)
         self.assertIn('You were not charged', declined.body)
         self.assertIn('Car is in the shop', declined.body)
         self.assertEqual(sent_to(self.owner), [])
@@ -176,7 +182,7 @@ class BookingEmailTests(TrustBase):
         with self.run_commit():
             self.assertEqual(send_trip_reminders(), 1)
         renter_mail = one(self, self.renter, 'starts soon')
-        self.assertRegex(renter_mail.body, r'starts [A-Z][a-z]{2} \d{1,2}, \d{4} at \d{1,2}:\d{2} (AM|PM) \(M[SD]T\)')
+        self.assertRegex(renter_mail.body, r'starts [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} (AM|PM), Mountain time')
         self.assertIn(self.car.name, renter_mail.body)
         owner_mail = one(self, self.owner, 'Trip tomorrow')
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', owner_mail.body)
@@ -187,7 +193,7 @@ class BookingEmailTests(TrustBase):
         mail.outbox.clear()
         with self.run_commit():
             self.pay(booking)
-        paid = one(self, self.renter, 'Payment received')
+        paid = one(self, self.renter, 'is confirmed')
         self.assertIn(f'CA${booking.total_amount}', paid.body)
         self.assertNotIn('CAD', paid.body)
         self.assertIn('CA$', one(self, owner, 'confirmed').body)

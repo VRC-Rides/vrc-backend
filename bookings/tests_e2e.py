@@ -155,16 +155,24 @@ class E2EBase(StripeMixin, APITestCase):
         self.assertEqual(D(booking['total_amount']), D(quote['total']))
         return booking
 
-    def pay(self, renter, booking_id):
+    def hold(self, renter, booking_id):
+        """The card step as Stripe reports it: the card is held (manual capture). Returns the booking status."""
         self.as_user(renter)
         payment = self.ok(self.client.post('/api/payments/', {'booking_id': booking_id}, format='json',
                                            HTTP_IDEMPOTENCY_KEY=f'pay-{booking_id}'), 201)
-        self.stripe.set_status(payment['transaction_id'], 'succeeded')
-        self.webhook({'id': f'evt_pi_{booking_id}', 'type': 'payment_intent.succeeded',
+        self.stripe.set_status(payment['transaction_id'], 'requires_capture')
+        self.webhook({'id': f'evt_pi_{booking_id}', 'type': 'payment_intent.amount_capturable_updated',
                       'data': {'object': {'id': payment['transaction_id']}}})
         self.as_user(renter)
-        self.assertEqual(self.client.get(f'/api/bookings/{booking_id}/').data['status'], 'confirmed')
-        return Payment.objects.get(id=payment['id'])
+        return Payment.objects.get(id=payment['id']), self.client.get(f'/api/bookings/{booking_id}/').data['status']
+
+    def pay(self, renter, booking_id):
+        """Card held and, everything being approved already, charged at once."""
+        payment, status = self.hold(renter, booking_id)
+        self.assertEqual(status, 'confirmed')
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, Payment.Status.SUCCEEDED)
+        return payment
 
     def move_start(self, booking_id, hours_from_now, nights=2):
         start = timezone.now() + timedelta(hours=hours_from_now)
@@ -243,13 +251,13 @@ class CollectorJourneyTests(E2EBase):
         # Someone rents my car.
         mine = self.book(other, my_car['id'], start_days=12)
         self.pay(other, mine['id'])
-        # I rent theirs (request to book: they accept, then I pay).
+        # I rent theirs (request to book: my card is held, they accept, then it is charged).
         theirs = self.book(me, their_car['id'], start_days=20)
-        self.assertEqual(theirs['status'], 'requested')
+        self.assertEqual(theirs['status'], 'awaiting_payment')
+        self.assertEqual(self.hold(me, theirs['id'])[1], 'held')
         self.as_user(other)
         self.assertEqual(self.ok(self.client.post(f"/api/bookings/{theirs['id']}/accept/"))['status'],
-                         'awaiting_payment')
-        self.pay(me, theirs['id'])
+                         'confirmed')
 
         self.as_user(me)
         as_renter = self.client.get('/api/bookings/', {'as': 'renter'}).data

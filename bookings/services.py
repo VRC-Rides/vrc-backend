@@ -3,12 +3,16 @@ Booking lifecycle service. `transition()` is the ONLY code that changes
 Booking.status: it locks the row, validates the move, stamps timestamps and
 writes a BookingEvent audit row.
 
-    requested --accept--> awaiting_payment --payment--> confirmed --pickup--> in_progress --return--> completed
-        |  \\--decline--> declined      |                    |                    |
-        |   \\--24h-----> expired       \\--60 min--> expired |                    |
-        \\------------ cancel ----------+--------------------+----(admin only)----/--> cancelled
+    awaiting_payment --card held--> held --approved + charged--> confirmed --pickup--> in_progress --> completed
+          |                         |  \\--refused (license, insurance, owner)--> declined   (hold released)
+          \\--20 min--> expired      \\--not approved in time-----------------> expired    (hold released)
+    cancel at any point before the trip --> cancelled (admin only once the trip started)
 
-Only a successful payment moves a booking to `confirmed`.
+The renter gives details, documents and card in one visit (card hold, 2026-12-28). "Approved" means the owner
+(instant-book cars are pre-approved), the driver's license (self-drive) and insurance. `requested` is kept for
+bookings made before the card hold: requested --accept--> awaiting_payment.
+
+Only a successful charge moves a booking to `confirmed`.
 """
 
 import logging
@@ -33,7 +37,8 @@ S = Booking.Status
 TRANSITIONS = {
     S.CREATED: {S.AWAITING_PAYMENT, S.CONFIRMED, S.CANCELLED, S.EXPIRED},
     S.REQUESTED: {S.AWAITING_PAYMENT, S.DECLINED, S.CANCELLED, S.EXPIRED},
-    S.AWAITING_PAYMENT: {S.CONFIRMED, S.CANCELLED, S.EXPIRED},
+    S.AWAITING_PAYMENT: {S.HELD, S.CONFIRMED, S.CANCELLED, S.EXPIRED},
+    S.HELD: {S.CONFIRMED, S.DECLINED, S.CANCELLED, S.EXPIRED},
     S.CONFIRMED: {S.IN_PROGRESS, S.COMPLETED, S.CANCELLED},
     S.IN_PROGRESS: {S.COMPLETED, S.CANCELLED},
     S.COMPLETED: set(),
@@ -95,15 +100,28 @@ def local_day(vehicle, moment) -> str:
     return moment.astimezone(ZoneInfo(vehicle.timezone or 'UTC')).date().isoformat()
 
 
-def local_pickup_text(booking) -> str:
-    """"Mar 8, 2026 at 10:00 AM (MST)" in the car's own time zone."""
+def local_time_text(vehicle, moment) -> str:
+    """"Mar 8, 2026, 10:00 AM, Mountain time" in the car's own time zone (never "America/Boise")."""
     from zoneinfo import ZoneInfo
 
     from notifications.emails import day_text
+    from vrcrides.timezones import timezone_label
 
-    local = booking.start_at.astimezone(ZoneInfo(booking.vehicle.timezone or 'UTC'))
+    zone = vehicle.timezone or 'UTC'
+    local = moment.astimezone(ZoneInfo(zone))
     hour = local.hour % 12 or 12
-    return f"{day_text(local.date())} at {hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'} ({local.tzname()})"
+    return f"{day_text(local.date())}, {hour}:{local.minute:02d} {'AM' if local.hour < 12 else 'PM'}, {timezone_label(zone)}"
+
+
+def local_pickup_text(booking) -> str:
+    return local_time_text(booking.vehicle, booking.start_at)
+
+
+def approval_deadline(booking, now):
+    """How long a held card waits for approval: BOOKING_APPROVAL_HOURS, never past pickup, never longer than a
+    bank keeps a card hold."""
+    return min(now + timedelta(hours=settings.BOOKING_APPROVAL_HOURS), booking.start_at,
+               now + timedelta(hours=settings.BOOKING_HOLD_MAX_HOURS))
 
 
 def _notify(user, event, booking, **extra):
@@ -172,12 +190,9 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
         if conflict:
             raise BookingError('This car is already booked for the requested dates.')
 
-        if vehicle.instant_book:
-            status = S.AWAITING_PAYMENT
-            expires_at = now + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES)
-        else:
-            status = S.REQUESTED
-            expires_at = now + timedelta(hours=settings.BOOKING_REQUEST_EXPIRY_HOURS)
+        # Every booking starts at the card step; the dates are held only for that short window.
+        status = S.AWAITING_PAYMENT
+        expires_at = now + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES)
         try:
             with transaction.atomic():
                 booking = Booking.objects.create(
@@ -189,6 +204,7 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
                     status=status,
                     expires_at=expires_at,
                     renter_message=message[:2000],
+                    owner_approved_at=now if vehicle.instant_book else None,
                     **snapshot_fields(quote),
                 )
         except IntegrityError as exc:
@@ -196,33 +212,66 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
             raise BookingError('This car is already booked for the requested dates.') from exc
         BookingEvent.objects.create(booking=booking, from_status='', to_status=status, actor=user, actor_role='renter')
 
-    if status == S.REQUESTED:
-        _notify(user, 'booking_requested', booking)
-        for owner in _owner_users(booking):
-            _notify(owner, 'owner_booking_request', booking)
-    else:
-        _notify(user, 'booking_created', booking)
+    # The owner hears about it once the card is held (payments.services._notify_held), so a booking
+    # abandoned at the card step never bothers them.
+    _notify(user, 'booking_created', booking)
     return booking
 
 
 def accept_request(booking: Booking, *, actor) -> Booking:
     if not (owns_vehicle(actor, booking.vehicle) or is_admin(actor)):
         raise BookingError('Only the owner can accept this request.')
+    if booking.status == S.HELD:
+        return _approve_held(booking, actor=actor)
     if booking.status != S.REQUESTED:
         raise BookingError('Only pending requests can be accepted.')
     if booking.expires_at and booking.expires_at <= timezone.now():
         raise BookingError('This request has expired.')
+    now = timezone.now()
     booking = transition(
-        booking.id, S.AWAITING_PAYMENT, actor=actor, actor_role='owner',
-        expires_at=timezone.now() + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES),
+        booking.id, S.AWAITING_PAYMENT, actor=actor, actor_role='owner', owner_approved_at=now,
+        expires_at=now + timedelta(minutes=settings.BOOKING_PAYMENT_WINDOW_MINUTES),
     )
     _notify(booking.user, 'booking_accepted', booking)
+    return booking
+
+
+def _approve_held(booking: Booking, *, actor) -> Booking:
+    """The owner says yes to a held booking; the card is charged once license and insurance are approved too."""
+    from payments.services import capture_held_booking
+
+    with transaction.atomic():
+        locked = Booking.objects.select_for_update().get(pk=booking.pk)
+        if locked.status != S.HELD:
+            raise BookingError('This booking can no longer be accepted.')
+        if locked.owner_approved_at is not None:
+            return locked
+        if locked.expires_at and locked.expires_at <= timezone.now():
+            raise BookingError('This request has expired.')
+        now = timezone.now()
+        Booking.objects.filter(pk=locked.pk).update(owner_approved_at=now, accepted_at=now, updated_at=now)
+        BookingEvent.objects.create(booking=locked, from_status=S.HELD, to_status=S.HELD, actor=actor,
+                                    actor_role='owner', reason='owner approved')
+    capture_held_booking(booking.pk)
+    booking = Booking.objects.get(pk=booking.pk)
+    if booking.status == S.HELD:
+        _notify(booking.user, 'booking_owner_approved', booking)
     return booking
 
 
 def decline_request(booking: Booking, *, actor, reason: str = '') -> Booking:
     if not (owns_vehicle(actor, booking.vehicle) or is_admin(actor)):
         raise BookingError('Only the owner can decline this request.')
+    if booking.status == S.HELD:
+        from payments.services import release_booking_hold
+
+        if booking.owner_approved_at is not None and not is_admin(actor):
+            raise BookingError('You already accepted this booking. Cancel it instead.')
+        declined = release_booking_hold(booking.pk, to_status=S.DECLINED, reason=reason or 'declined by the owner',
+                                        actor=actor, actor_role='owner')
+        if declined is None:
+            raise BookingError('This booking can no longer be declined.')
+        return declined
     if booking.status != S.REQUESTED:
         raise BookingError('Only pending requests can be declined.')
     booking = transition(booking.id, S.DECLINED, actor=actor, actor_role='owner', reason=reason)
@@ -287,7 +336,7 @@ def cancel_booking(booking: Booking, *, user, reason: str = '', as_role: str | N
         paid = Payment.objects.filter(
             booking=booking, status__in=(Payment.Status.SUCCEEDED, Payment.Status.REFUNDED)
         ).exists()
-        if booking.status in (S.REQUESTED, S.AWAITING_PAYMENT, S.CREATED) and not paid:
+        if booking.status in (S.REQUESTED, S.AWAITING_PAYMENT, S.HELD, S.CREATED) and not paid:
             raced = cancel_pending_payments(booking)
             booking = transition(
                 booking.id, S.CANCELLED, actor=user, actor_role=role, reason=reason,

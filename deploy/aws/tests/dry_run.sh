@@ -136,6 +136,15 @@ check "settings files kept across a code update" "[ \"\$(line .env DB_PASSWORD)\
 check "demo password made once and kept" "[ -n '$demo1' ] && [ \"\$(ssm demo-password)\" = '$demo1' ]"
 check "keys from earlier runs still applied" "[ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_second ]"
 
+check "QA helpers on" "[ \"\$(line backend.env QA_TOOLS)\" = True ]"
+
+echo "Run 7c: Stripe test keys from GitHub secrets (as CI passes them)"
+if STRIPE_TEST_SECRET_KEY=sk_test_github STRIPE_TEST_PUBLISHABLE_KEY=pk_test_github NO_PROMPT=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run7c.log" 2>&1; then rc=0; else rc=$?; fi
+check "keys from GitHub applied" "[ $rc = 0 ] && [ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_github ] && [ \"\$(line .env STRIPE_PUBLISHABLE_KEY_TEST)\" = pk_test_github ]"
+check "key value never printed" "! grep -q sk_test_github '$FAKE/run7c.log'"
+if STRIPE_TEST_SECRET_KEY=sk_live_github NO_PROMPT=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run7d.log" 2>&1; then rc=0; else rc=$?; fi
+check "live key from GitHub refused" "[ $rc != 0 ] && grep -q 'Live key refused' '$FAKE/run7d.log' && [ \"\$(line backend.env STRIPE_SECRET_KEY)\" = sk_test_github ]"
+
 echo "Run 7b: a VM installed under the old staging names is moved to the qa names"
 for f in .env backend.env; do sed -i 's/qa\.vrcrides\.com/staging.vrcrides.com/g; s/VRC Rides QA/VRC Rides staging/' "$VMDIR/$f"; done
 if NO_PROMPT=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run7b.log" 2>&1; then rc=0; else rc=$?; fi

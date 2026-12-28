@@ -72,7 +72,9 @@ class KYCProfileSerializer(serializers.ModelSerializer):
 
 
 class DriverLicenseSerializer(serializers.ModelSerializer):
-    user_email = serializers.EmailField(source='user.email', read_only=True)
+    user_email = serializers.EmailField(source='user.contact_email', read_only=True)
+    # The soonest deadline of the renter's held self-drive bookings (admin list order), or null.
+    hold_deadline = serializers.DateTimeField(read_only=True, default=None)
     license_number = serializers.CharField(write_only=True, max_length=40)
     license_number_masked = serializers.CharField(source='masked_number', read_only=True)
     front_image = serializers.FileField(write_only=True, required=False)
@@ -85,9 +87,10 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
             'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
             'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
+            'hold_deadline',
         ]
         read_only_fields = [
-            'id', 'user', 'user_email', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
+            'id', 'user', 'user_email', 'hold_deadline', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
             'resubmitted_at', 'reviewed_at',
         ]
 

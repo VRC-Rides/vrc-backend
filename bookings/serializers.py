@@ -18,6 +18,13 @@ class BookingSerializer(serializers.ModelSerializer):
     viewer_role = serializers.SerializerMethodField()
     pickup = serializers.SerializerMethodField()
     can_pay = serializers.SerializerMethodField()
+    awaiting = serializers.SerializerMethodField()
+    can_accept = serializers.SerializerMethodField()
+    hold_text = serializers.SerializerMethodField()
+    pickup_text = serializers.SerializerMethodField()
+    return_text = serializers.SerializerMethodField()
+    timezone_label = serializers.SerializerMethodField()
+    is_guest = serializers.BooleanField(source='user.is_guest', read_only=True)
 
     class Meta:
         model = Booking
@@ -30,6 +37,8 @@ class BookingSerializer(serializers.ModelSerializer):
             'cancellation_policy', 'instant_book', 'expires_at', 'accepted_at', 'confirmed_at', 'started_at',
             'completed_at', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'refund_amount',
             'renter_message', 'created_at', 'viewer_role', 'pickup', 'can_pay',
+            'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
+            'timezone_label', 'is_guest',
         ]
         read_only_fields = fields
 
@@ -40,10 +49,45 @@ class BookingSerializer(serializers.ModelSerializer):
         viewer = self._viewer()
         # The renter's email is shared with the owner only once the booking is confirmed.
         if viewer and (obj.user_id == viewer.id or is_admin(viewer)):
-            return obj.user.email
+            return obj.user.contact_email
         if viewer and owns_vehicle(viewer, obj.vehicle) and obj.status in CONFIRMED_STATES:
-            return obj.user.email
+            return obj.user.contact_email
         return None
+
+    def get_awaiting(self, obj):
+        if obj.status != Booking.Status.HELD:
+            return []
+        from trips.eligibility import awaiting
+
+        return awaiting(obj)
+
+    def get_can_accept(self, obj):
+        viewer = self._viewer()
+        if not viewer or not (owns_vehicle(viewer, obj.vehicle) or is_admin(viewer)):
+            return False
+        if obj.status == Booking.Status.REQUESTED:
+            return True
+        return obj.status == Booking.Status.HELD and obj.owner_approved_at is None
+
+    def get_hold_text(self, obj):
+        from payments.services import hold_text
+
+        return hold_text(obj)
+
+    def get_pickup_text(self, obj):
+        from .services import local_time_text
+
+        return local_time_text(obj.vehicle, obj.start_at)
+
+    def get_return_text(self, obj):
+        from .services import local_time_text
+
+        return local_time_text(obj.vehicle, obj.end_at)
+
+    def get_timezone_label(self, obj):
+        from vrcrides.timezones import timezone_label
+
+        return timezone_label(obj.vehicle.timezone or obj.timezone)
 
     def get_vehicle_image(self, obj):
         image = obj.vehicle.images.first()

@@ -22,7 +22,8 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     Returns the NotificationTask, or None if the user has no email or queuing
     fails (we never raise, notifications are best-effort side effects).
     """
-    if user is None or not getattr(user, "email", None):
+    to_email = getattr(user, "contact_email", None) or getattr(user, "email", None) if user is not None else None
+    if user is None or not to_email:
         return None
 
     ctx = dict(context or {})
@@ -34,7 +35,7 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
             user=user,
             channel=NotificationTask.Channel.EMAIL,
             subject=event,  # human subject is rendered at delivery time
-            payload={"event": event, "context": ctx, "to": user.email},
+            payload={"event": event, "context": ctx, "to": to_email},
             status=NotificationTask.Status.QUEUED,
         )
     except Exception:  # noqa: BLE001 - never let notification bookkeeping break the caller

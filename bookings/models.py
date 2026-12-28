@@ -13,6 +13,9 @@ class Booking(models.Model):
     class Status(models.TextChoices):
         REQUESTED = 'requested', 'Requested'
         AWAITING_PAYMENT = 'awaiting_payment', 'Awaiting payment'
+        # The renter's card is held (authorized, not charged); waiting for the owner and/or the
+        # license and insurance review. Charged when everything is approved, released otherwise.
+        HELD = 'held', 'Waiting for approval'
         CONFIRMED = 'confirmed', 'Confirmed'
         IN_PROGRESS = 'in_progress', 'In progress'
         COMPLETED = 'completed', 'Completed'
@@ -33,7 +36,7 @@ class Booking(models.Model):
         SYSTEM = 'system', 'System'
 
     # Statuses that hold the car's calendar (enforced by the exclusion constraint).
-    HOLDING_STATUSES = ('requested', 'awaiting_payment', 'confirmed', 'in_progress')
+    HOLDING_STATUSES = ('requested', 'awaiting_payment', 'held', 'confirmed', 'in_progress')
     PAYABLE_STATUSES = ('awaiting_payment',)
 
     user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='bookings')
@@ -71,6 +74,9 @@ class Booking(models.Model):
     # Lifecycle
     expires_at = models.DateTimeField(null=True, blank=True)
     accepted_at = models.DateTimeField(null=True, blank=True)
+    # The owner's yes: set at booking for instant-book cars, on Accept for request-to-book cars.
+    owner_approved_at = models.DateTimeField(null=True, blank=True)
+    held_at = models.DateTimeField(null=True, blank=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
     started_at = models.DateTimeField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
@@ -97,7 +103,7 @@ class Booking(models.Model):
                     (TsTzRange('start_at', 'end_at', RangeBoundary()), RangeOperators.OVERLAPS),
                     ('vehicle', RangeOperators.EQUAL),
                 ],
-                condition=Q(status__in=['requested', 'awaiting_payment', 'confirmed', 'in_progress']),
+                condition=Q(status__in=['requested', 'awaiting_payment', 'held', 'confirmed', 'in_progress']),
             ),
             models.CheckConstraint(condition=Q(end_at__gt=models.F('start_at')), name='booking_end_after_start'),
         ]
@@ -127,6 +133,28 @@ class BookingEvent(models.Model):
 
     def __str__(self) -> str:
         return f'BookingEvent<{self.booking_id}:{self.from_status}->{self.to_status}>'
+
+
+class GuestTripLink(models.Model):
+    """A guest's private link to one trip. Only a SHA-256 of the token is stored. A link opens only
+    its booking (its hidden guest account owns nothing else), expires, and can be replaced.
+
+    `proven`: the link went to the guest's email (or, on QA only, was shown on screen because QA
+    sends no email). Only a proven link may add a password or move the trip into an account."""
+
+    booking = models.ForeignKey(Booking, on_delete=models.CASCADE, related_name='guest_links')
+    token_hash = models.CharField(max_length=64, unique=True)
+    proven = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['booking', 'revoked_at'], name='guestlink_booking_idx')]
+
+    def __str__(self) -> str:
+        return f'GuestTripLink<{self.booking_id}:{"revoked" if self.revoked_at else "active"}>'
 
 
 class BlockedDate(models.Model):

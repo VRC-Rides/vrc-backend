@@ -41,6 +41,9 @@ SUCCESS_STATUSES = {'succeeded', 'paid', 'captured'}
 PAID_STATUSES = (Payment.Status.SUCCEEDED, Payment.Status.REFUNDED)
 # FAILED stays "open": after a decline Stripe keeps the intent payable with another card.
 OPEN_STATUSES = (Payment.Status.PENDING, Payment.Status.FAILED)
+# Card hold: authorized at the bank, charged (captured) only when the booking is approved.
+HOLD_STATUSES = (Payment.Status.AUTHORIZED,)
+AUTHORIZED_INTENT_STATUSES = {'requires_capture'}
 
 
 def _q(value) -> Decimal:
@@ -54,6 +57,10 @@ class PaymentError(ValueError):
 def _get_gateway_adapter(gateway: str = Payment.Gateway.STRIPE):
     if gateway == Payment.Gateway.STRIPE:
         if not os.getenv('STRIPE_SECRET_KEY'):
+            if test_payments_active():
+                from .gateways.test_payments import TestPaymentsGateway
+
+                return TestPaymentsGateway()
             raise ImproperlyConfigured('STRIPE_SECRET_KEY is not configured.')
         return StripeGateway()
     if gateway == Payment.Gateway.RAZORPAY and settings.RAZORPAY_ENABLED:
@@ -61,6 +68,13 @@ def _get_gateway_adapter(gateway: str = Payment.Gateway.STRIPE):
 
         return RazorpayGateway()
     raise ImproperlyConfigured(f'Unsupported gateway: {gateway}')
+
+
+def test_payments_active() -> bool:
+    """QA only, while the QA site has no Stripe test keys: a "Test payment, no real money" step.
+    QA_TOOLS is refused at start-up outside staging/development (vrcrides/environment.py); checked again here."""
+    return bool(getattr(settings, 'QA_TOOLS', False)) and settings.ENVIRONMENT in ('staging', 'development') \
+        and not os.getenv('STRIPE_SECRET_KEY')
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +97,7 @@ def alert_admins(subject: str, body: str, **metadata) -> None:
 # ---------------------------------------------------------------------------
 def _provider_data(payment: Payment, intent: dict) -> dict:
     data = {'gateway': payment.gateway, 'transaction_id': payment.transaction_id}
-    for key in ('client_secret', 'publishable_key', 'status'):
+    for key in ('client_secret', 'publishable_key', 'status', 'test_mode'):
         if intent.get(key):
             data[key] = intent[key]
     data['amount'] = str(payment.amount)
@@ -123,13 +137,16 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
                     raise PaymentError('Idempotency key is already used for a different booking.')
                 if existing.customer_id != customer.id:
                     raise PaymentError('Idempotency key is already used for a different customer.')
-                if existing.status in PAID_STATUSES:
+                if existing.status in PAID_STATUSES or existing.status in HOLD_STATUSES:
                     return _resume(existing)
                 # Not paid (e.g. the card was declined): same checks and resume rules as a
                 # first attempt below, so the renter always gets a usable client_secret.
 
         if Payment.objects.filter(booking=booking, status__in=PAID_STATUSES).exists():
             raise PaymentError('This booking is already paid.')
+        held = Payment.objects.filter(booking=booking, status__in=HOLD_STATUSES).first()
+        if held is not None:
+            return _resume(held)  # a double click after the card was held
 
         _check_payable(booking, customer)
 
@@ -138,7 +155,7 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
         keep = None
         for open_payment in Payment.objects.filter(booking=booking, status__in=OPEN_STATUSES).order_by('-id'):
             resumed = _resume(open_payment)
-            if resumed.status in PAID_STATUSES:
+            if resumed.status in PAID_STATUSES or resumed.status in HOLD_STATUSES:
                 return resumed
             if resumed.status != Payment.Status.PENDING:
                 continue  # cancelled at the gateway
@@ -191,12 +208,17 @@ def create_booking_payment(*, booking: Booking, customer, idempotency_key: str |
             },
             idempotency_key=f'booking-{booking.id}-payment-{payment.id}',
             customer_id=customer_id,
+            capture_method='manual',
         )
         payment.transaction_id = charge['id']
         payment.save(update_fields=['transaction_id', 'updated_at'])
         payment._provider_data = _provider_data(payment, charge)  # noqa: SLF001
 
-    if (charge.get('status') or '').lower() in SUCCESS_STATUSES:
+    status = (charge.get('status') or '').lower()
+    if status in AUTHORIZED_INTENT_STATUSES:
+        payment = mark_payment_authorized(payment=payment, transaction_id=charge['id'])
+        payment._provider_data = _provider_data(payment, charge)  # noqa: SLF001
+    elif status in SUCCESS_STATUSES:
         payment = mark_payment_succeeded(payment=payment, transaction_id=charge['id'])
         payment._provider_data = _provider_data(payment, charge)  # noqa: SLF001
     return payment
@@ -223,7 +245,9 @@ def _resume(payment: Payment) -> Payment:
             payment.refresh_from_db()
         payment._provider_data = _provider_data(payment, intent)  # noqa: SLF001
         return payment
-    if status in SUCCESS_STATUSES:
+    if status in AUTHORIZED_INTENT_STATUSES:
+        payment = mark_payment_authorized(payment=payment, transaction_id=payment.transaction_id)
+    elif status in SUCCESS_STATUSES:
         payment = mark_payment_succeeded(payment=payment, transaction_id=payment.transaction_id)
     elif status == 'canceled':
         Payment.objects.filter(pk=payment.pk, status__in=OPEN_STATUSES).update(
@@ -264,9 +288,10 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
             payment.settlement_amount = payment.amount
             payment.exchange_rate = None
         payment.status = Payment.Status.SUCCEEDED
+        payment.captured_at = payment.captured_at or timezone.now()
         payment.save()
 
-        if booking.status in Booking.PAYABLE_STATUSES or booking.status == Booking.Status.CREATED:
+        if booking.status in Booking.PAYABLE_STATUSES or booking.status in (Booking.Status.CREATED, Booking.Status.HELD):
             transition(booking.id, Booking.Status.CONFIRMED, actor_role='system', reason='payment succeeded',
                        metadata={'payment_id': payment.id})
             _schedule_deposit(booking, payment)
@@ -303,7 +328,9 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
 def mark_payment_failed(*, payment: Payment, transaction_id: str | None = None) -> Payment:
     with transaction.atomic():
         payment = Payment.objects.select_for_update().get(pk=payment.pk)
-        if payment.status in PAID_STATUSES:
+        # Only an open payment can fail: a late decline of an earlier card (webhooks arrive out of order) never
+        # undoes a held, paid or cancelled one.
+        if payment.status not in OPEN_STATUSES:
             return payment
         if transaction_id:
             payment.transaction_id = transaction_id
@@ -324,7 +351,7 @@ def _cancel_intent(payment: Payment) -> bool:
     adapter = _get_gateway_adapter(payment.gateway)
     try:
         adapter.cancel_intent(payment.transaction_id, idempotency_key=f'cancel-payment-{payment.id}')
-        Payment.objects.filter(pk=payment.pk, status__in=OPEN_STATUSES).update(
+        Payment.objects.filter(pk=payment.pk, status__in=(*OPEN_STATUSES, *HOLD_STATUSES)).update(
             status=Payment.Status.CANCELED, updated_at=timezone.now()
         )
         return False
@@ -341,11 +368,157 @@ def _cancel_intent(payment: Payment) -> bool:
 
 def cancel_pending_payments(booking: Booking) -> list[Payment]:
     """Cancel every open PaymentIntent for a booking at the gateway, including
-    declined ones (Stripe keeps those payable with another card).
+    declined ones (Stripe keeps those payable with another card) and card holds
+    (cancelling a held intent releases the hold at the bank; nothing is charged).
 
     Returns payments found to have SUCCEEDED in the meantime (caller decides; they
     are refunded automatically once the booking is no longer payable)."""
-    return [p for p in Payment.objects.filter(booking=booking, status__in=OPEN_STATUSES) if _cancel_intent(p)]
+    return [p for p in Payment.objects.filter(booking=booking, status__in=(*OPEN_STATUSES, *HOLD_STATUSES))
+            if _cancel_intent(p)]
+
+
+# ---------------------------------------------------------------------------
+# Card hold
+# ---------------------------------------------------------------------------
+def hold_text(booking: Booking) -> str:
+    from notifications.emails import money_text
+
+    return (f'We hold {money_text(booking.currency, booking.total_amount)} now. '
+            f'You are charged only when your booking is approved.')
+
+
+def mark_payment_authorized(*, payment: Payment, transaction_id: str | None = None) -> Payment:
+    """The bank authorized the card: hold the booking (HELD) until it is approved, then charge it.
+    If the booking can no longer be held (cancelled or expired meanwhile), the hold is released at once."""
+    from bookings.services import approval_deadline, transition
+
+    release = False
+    with transaction.atomic():
+        booking = Booking.objects.select_for_update().get(pk=payment.booking_id)
+        payment = Payment.objects.select_for_update().get(pk=payment.pk)
+        if payment.status in PAID_STATUSES or payment.status in HOLD_STATUSES:
+            return payment
+        if transaction_id:
+            payment.transaction_id = transaction_id
+        now = timezone.now()
+        payment.status = Payment.Status.AUTHORIZED
+        payment.authorized_at = now
+        payment.save(update_fields=['transaction_id', 'status', 'authorized_at', 'updated_at'])
+        if booking.status in Booking.PAYABLE_STATUSES or booking.status == Booking.Status.CREATED:
+            transition(booking.id, Booking.Status.HELD, actor_role='system', reason='card held',
+                       metadata={'payment_id': payment.id}, held_at=now, expires_at=approval_deadline(booking, now))
+        else:
+            release = True
+
+    if release:
+        logger.warning('Card held for non-payable booking %s (%s); releasing.', booking.id, booking.status)
+        if _cancel_intent(payment):  # it was charged after all: refunded in full as a late payment
+            return mark_payment_succeeded(payment=payment)
+        return Payment.objects.get(pk=payment.pk)
+
+    booking.refresh_from_db()
+    _notify_held(booking, payment)
+    capture_held_booking(booking.id)
+    return Payment.objects.get(pk=payment.pk)
+
+
+def _notify_held(booking: Booking, payment: Payment) -> None:
+    from bookings.services import local_day, local_time_text
+    from trips.eligibility import awaiting
+
+    waits = awaiting(booking)
+    if not waits:
+        return  # charged straight away: the confirmation email follows
+    context = {'booking_id': booking.id, 'vehicle_name': booking.vehicle.name,
+               'start_date': local_day(booking.vehicle, booking.start_at),
+               'end_date': local_day(booking.vehicle, booking.end_at), 'amount': str(payment.amount),
+               'currency': payment.currency, 'waiting_for': ', '.join(WAIT_WORDS[w] for w in waits),
+               'deadline': local_time_text(booking.vehicle, booking.expires_at) if booking.expires_at else 'soon'}
+    _notify(booking.user, 'booking_held', **context)
+    org = booking.vehicle.organization
+    if org and org.owner_id:
+        _notify(org.owner, 'owner_booking_request' if 'owner' in waits else 'owner_booking_held', **context)
+    if 'license' in waits or 'insurance' in waits:
+        alert_admins('Documents to review before a card hold expires',
+                     f"Booking #{booking.id} waits for {', '.join(w for w in waits if w != 'owner')}. "
+                     f"Decide before {context['deadline']}.", booking_id=booking.id)
+
+
+WAIT_WORDS = {'owner': "the owner's approval", 'license': "your driver's license check",
+              'insurance': 'your insurance check'}
+
+
+def capture_held_booking(booking_id) -> Payment | None:
+    """Charge the held card once owner, license and insurance are all approved. Safe to call any time
+    (hooks on every approval, the expiry sweep); returns the charged payment or None."""
+    from bookings.services import transition
+    from trips.eligibility import awaiting
+
+    with transaction.atomic():
+        booking = Booking.objects.select_for_update(of=('self',)).select_related('vehicle').get(pk=booking_id)
+        if booking.status != Booking.Status.HELD or awaiting(booking):
+            return None
+        if booking.expires_at and booking.expires_at <= timezone.now():
+            return None  # approved too late: the renter was promised the hold is released, never charged
+        payment = Payment.objects.select_for_update().filter(booking=booking, status__in=HOLD_STATUSES).first()
+        if payment is None:
+            return None
+        adapter = _get_gateway_adapter(payment.gateway)
+        try:
+            adapter.capture_intent(payment.transaction_id, idempotency_key=f'capture-payment-{payment.id}')
+        except Exception as exc:  # noqa: BLE001 - e.g. the hold expired at the bank
+            status = (adapter.retrieve_intent(payment.transaction_id).get('status') or '').lower()
+            if status == 'canceled':
+                Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.CANCELED, updated_at=timezone.now())
+                transition(booking.id, Booking.Status.EXPIRED, actor_role='system',
+                           reason='card hold expired at the bank')
+                transaction.on_commit(lambda: _notify(booking.user, 'booking_hold_expired', booking_id=booking.id,
+                                                      vehicle_name=booking.vehicle.name))
+                return None
+            if status not in SUCCESS_STATUSES:
+                logger.exception('Capture failed for payment %s; retried on the next sweep', payment.id)
+                alert_admins('Could not charge a held card', f'Payment {payment.id}: {exc}', payment_id=payment.id)
+                return None
+        return mark_payment_succeeded(payment=payment)
+
+
+def on_license_decided(user, approved: bool) -> None:
+    """An admin decided a driver's license: charge the renter's held self-drive bookings that are now fully
+    approved, or release them if the license was refused."""
+    held = Booking.objects.filter(user=user, status=Booking.Status.HELD, vehicle__drive_mode='self_drive')
+    for booking_id in list(held.values_list('id', flat=True)):
+        if approved:
+            capture_held_booking(booking_id)
+        else:
+            release_booking_hold(booking_id, to_status=Booking.Status.DECLINED,
+                                 reason="the driver's license was not approved")
+
+
+def on_insurance_decided(booking_id, verified: bool) -> None:
+    """An admin decided the renter's insurance proof for one booking."""
+    if verified:
+        capture_held_booking(booking_id)
+    else:
+        release_booking_hold(booking_id, to_status=Booking.Status.DECLINED,
+                             reason='the insurance proof was not accepted')
+
+
+def release_booking_hold(booking_id, *, to_status: str, reason: str, actor=None, actor_role: str = 'system',
+                         event: str = 'booking_declined') -> Booking | None:
+    """Refused or not answered in time: release the card hold and the dates. Nothing is charged."""
+    from bookings.services import _notify as notify_booking
+    from bookings.services import transition
+
+    with transaction.atomic():
+        booking = Booking.objects.select_for_update(of=('self',)).select_related('vehicle').get(pk=booking_id)
+        if booking.status != Booking.Status.HELD:
+            return None
+        raced = cancel_pending_payments(booking)
+        booking = transition(booking.id, to_status, actor=actor, actor_role=actor_role, reason=reason)
+    for payment in raced:  # charged meanwhile: the booking is no longer payable, so it is refunded in full
+        mark_payment_succeeded(payment=payment)
+    notify_booking(booking.user, event, booking, reason=reason)
+    return booking
 
 
 # ---------------------------------------------------------------------------
@@ -1215,14 +1388,20 @@ def process_stripe_event(event: dict) -> tuple[str, Payment | None]:
         payment = Payment.objects.filter(transaction_id=intent_id).first()
         if payment is None:
             return 'not_found', None
-        if event_type == 'payment_intent.succeeded':
+        if event_type == 'payment_intent.amount_capturable_updated':
+            payment = mark_payment_authorized(payment=payment, transaction_id=intent_id)
+        elif event_type == 'payment_intent.succeeded':
             payment = mark_payment_succeeded(payment=payment, transaction_id=intent_id)
         elif event_type == 'payment_intent.payment_failed':
             payment = mark_payment_failed(payment=payment, transaction_id=intent_id)
         elif event_type == 'payment_intent.canceled':
-            Payment.objects.filter(pk=payment.pk, status=Payment.Status.PENDING).update(
+            was_held = payment.status in HOLD_STATUSES
+            Payment.objects.filter(pk=payment.pk, status__in=(Payment.Status.PENDING, *HOLD_STATUSES)).update(
                 status=Payment.Status.CANCELED, updated_at=timezone.now()
             )
+            if was_held:  # the bank or Stripe dropped the hold: free the dates
+                release_booking_hold(payment.booking_id, to_status=Booking.Status.EXPIRED,
+                                     reason='card hold expired at the bank', event='booking_hold_expired')
         return 'processed', payment
 
     if event_type in ('charge.succeeded', 'charge.updated'):
@@ -1472,6 +1651,12 @@ __all__ = [
     'alert_admins',
     'authorize_deposit',
     'cancel_pending_payments',
+    'capture_held_booking',
+    'hold_text',
+    'mark_payment_authorized',
+    'on_insurance_decided',
+    'on_license_decided',
+    'release_booking_hold',
     'capture_deposit',
     'claim_payout',
     'complete_webhook_event',

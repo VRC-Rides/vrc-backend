@@ -104,30 +104,22 @@ class BookingInsuranceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, 
         if not is_admin(request.user):
             raise PermissionDenied()
         reason = _reason(request, required=not verified)
-        from datetime import timedelta
-
-        from django.conf import settings
-        from django.utils import timezone
-
         from bookings.models import Booking
         from notifications.services import notify
+        from payments.services import on_insurance_decided
 
-        window = settings.BOOKING_PAYMENT_WINDOW_MINUTES
         with transaction.atomic():
             record = BookingInsurance.objects.select_for_update().get(pk=pk)
             record.status = BookingInsurance.Status.VERIFIED if verified else BookingInsurance.Status.REJECTED
             record.rejection_reason = '' if verified else reason
             record.save(update_fields=['status', 'rejection_reason'])
-            # The payment window was paused during review: restart it now, so the
-            # renter has the full window to pay (or to upload a new proof).
-            booking = Booking.objects.select_for_update(of=('self',)).get(pk=record.booking_id)
-            if booking.status in (Booking.Status.AWAITING_PAYMENT, Booking.Status.CREATED):
-                restart = timezone.now() + timedelta(minutes=window)
-                if booking.expires_at is None or booking.expires_at < restart:
-                    booking.expires_at = restart
-                    booking.save(update_fields=['expires_at', 'updated_at'])
+            booking = Booking.objects.get(pk=record.booking_id)
+        # Card hold: a verified proof may complete the approval (charge); a refused one releases the hold.
+        hold_released = not verified and booking.status == Booking.Status.HELD
+        on_insurance_decided(booking.id, verified)
         notify(user=booking.user, event='insurance_verified' if verified else 'insurance_rejected',
-               context={'booking_id': record.booking_id, 'reason': reason, 'window_minutes': window})
+               context={'booking_id': record.booking_id, 'reason': reason, 'hold_released': hold_released})
+        record.refresh_from_db()
         return Response(self.get_serializer(record).data)
 
     @action(detail=True, methods=['post'])
@@ -147,8 +139,18 @@ def submit_renter_proof(booking, user, data) -> tuple[dict, int]:
     """Renter's own insurance for one booking (used by the booking `insurance` action)."""
     if booking.user_id != user.id:
         raise PermissionDenied('Only the renter can add insurance proof.')
-    if booking.status not in ('requested', 'awaiting_payment', 'confirmed'):
+    if booking.status not in ('requested', 'awaiting_payment', 'held', 'confirmed'):
         raise ValidationError('Insurance proof can be added before the trip starts.')
+    if str(data.get('sample', '')).lower() in ('1', 'true', 'yes', 'on'):
+        from bookings.guest import qa_tools_on, sample_insurance
+
+        if not qa_tools_on():
+            raise ValidationError('Sample documents are only for the QA site.')
+        record = sample_insurance(booking, user)
+        from payments.services import capture_held_booking
+
+        transaction.on_commit(lambda: capture_held_booking(booking.id))
+        return BookingInsuranceSerializer(record).data, status.HTTP_201_CREATED
     serializer = BookingInsuranceSerializer(data=data)
     serializer.is_valid(raise_exception=True)
     if not serializer.validated_data.get('proof_document'):
@@ -170,7 +172,7 @@ def submit_renter_proof(booking, user, data) -> tuple[dict, int]:
     alert_admins(
         subject='Insurance proof to review',
         body=f'Booking #{booking.id}: the renter uploaded insurance proof ({record.provider_name}). '
-             'The booking is held until it is verified or rejected in Admin > Approvals.',
+             "The renter's card is held until it is verified or rejected in Admin > Approvals.",
         metadata={'booking_id': booking.id, 'booking_insurance_id': record.id},
     )
     return BookingInsuranceSerializer(record).data, status.HTTP_201_CREATED

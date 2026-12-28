@@ -102,3 +102,21 @@ class CookieAuthEndpointsTests(APITestCase):
         self.assertIn("refresh", logout.cookies)
         self.assertEqual(logout.cookies["access"].value, "")
         self.assertEqual(logout.cookies["refresh"].value, "")
+
+
+class MeEndpointTests(__import__('rest_framework.test', fromlist=['APITestCase']).APITestCase):
+    """Short sign-up: phone and country are filled in later on /api/users/me/."""
+
+    def test_patch_own_phone_and_country_only(self):
+        from vrcrides.testing import make_user
+
+        user = make_user(country='US')
+        self.client.force_authenticate(user)
+        res = self.client.patch('/api/users/me/', {'phone_number': '+12085550123', 'country': 'CA',
+                                                   'role': 'admin', 'email': 'x@example.com'}, format='json')
+        self.assertEqual(res.status_code, 200, res.data)
+        user.refresh_from_db()
+        self.assertEqual((user.phone_number, user.country), ('+12085550123', 'CA'))
+        self.assertNotEqual(user.role, 'admin')
+        self.assertNotEqual(user.email, 'x@example.com')
+        self.assertEqual(self.client.patch('/api/users/me/', {'country': 'IN'}, format='json').status_code, 400)

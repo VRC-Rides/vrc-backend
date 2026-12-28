@@ -136,10 +136,44 @@ class KYCProfileViewSet(_ReviewableViewSet):
 
 
 class DriverLicenseViewSet(_ReviewableViewSet):
-    """Renter driving licence (needed for self-drive cars)."""
+    """Renter driving licence (needed for self-drive cars). Admins see licenses whose renter has a held card
+    first, soonest deadline first (`hold_deadline`)."""
 
     model = DriverLicense
     queryset = DriverLicense.objects.none()
     serializer_class = DriverLicenseSerializer
     kind_label = "driver's license"
     file_fields = ('front_image', 'back_image')
+
+    def get_queryset(self):
+        from django.db.models import F, Min, Q
+
+        from bookings.models import Booking
+
+        queryset = super().get_queryset().annotate(hold_deadline=Min(
+            'user__bookings__expires_at', filter=Q(user__bookings__status=Booking.Status.HELD,
+                                                   user__bookings__vehicle__drive_mode='self_drive')))
+        if is_admin(self.request.user):
+            queryset = queryset.order_by(F('hold_deadline').asc(nulls_last=True), '-id')
+        return queryset
+
+    def after_decision(self, instance, approve: bool):
+        from payments.services import on_license_decided
+
+        user = instance.user
+        transaction.on_commit(lambda: on_license_decided(user, approve))
+
+    @action(detail=False, methods=['post'])
+    def sample(self, request):
+        """QA only: an approved sample license for the caller ("Use sample documents"). 404 on the live site."""
+        from django.http import Http404
+
+        from bookings.guest import qa_tools_on, sample_license
+
+        if not qa_tools_on():
+            raise Http404
+        instance = sample_license(request.user)
+        from payments.services import on_license_decided
+
+        transaction.on_commit(lambda: on_license_decided(request.user, True))
+        return Response(self.get_serializer(instance).data, status=status.HTTP_201_CREATED)

@@ -104,6 +104,38 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         return Response(PaymentSerializer(payment, context=self.get_serializer_context()).data,
                         status=status.HTTP_201_CREATED)
 
+    @action(detail=True, methods=['post'], url_path='test_pay')
+    def test_pay(self, request, pk=None):
+        """QA only: "Test payment, no real money". {"outcome": "success" | "decline"}. 404 on the live site."""
+        from .models import TestPaymentIntent
+        from .services import mark_payment_authorized, test_payments_active
+
+        if not test_payments_active():
+            raise Http404
+        payment = self.get_object()
+        if payment.customer_id != request.user.id:
+            raise PermissionDenied('You can only pay for your own bookings.')
+        intent = TestPaymentIntent.objects.filter(pk=payment.transaction_id).first()
+        if intent is None:
+            raise ValidationError('This is not a test payment.')
+        outcome = request.data.get('outcome')
+        if outcome not in ('success', 'decline'):
+            raise ValidationError({'outcome': 'Choose success or decline.'})
+        if payment.status in (Payment.Status.PENDING, Payment.Status.FAILED):
+            if outcome == 'decline':
+                payment = mark_payment_failed(payment=payment)
+            else:
+                with transaction.atomic():
+                    TestPaymentIntent.objects.filter(pk=intent.pk, status='requires_payment_method').update(
+                        status='requires_capture' if intent.capture_method == 'manual' else 'succeeded')
+                intent.refresh_from_db()
+                if intent.status == 'requires_capture':
+                    payment = mark_payment_authorized(payment=payment)
+                elif intent.status == 'succeeded':
+                    payment = mark_payment_succeeded(payment=payment)
+        payment.refresh_from_db()
+        return Response(PaymentSerializer(payment, context=self.get_serializer_context()).data)
+
     @action(detail=True, methods=['get'], url_path='status')
     def payment_status(self, request, pk=None):
         payment = sync_payment_with_gateway(self.get_object())
@@ -111,6 +143,7 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         return Response({
             'payment_id': payment.id,
             'status': payment.status,
+            'booking_status': Booking.objects.filter(pk=payment.booking_id).values_list('status', flat=True).first(),
             'gateway': payment.gateway,
             'gateway_status': gateway_payload.get('status'),
             'gateway_reference': gateway_payload.get('id'),

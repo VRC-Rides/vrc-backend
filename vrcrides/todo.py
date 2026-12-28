@@ -85,8 +85,9 @@ def build_todo(user) -> list[dict]:
         if item:
             items.append(item)
 
-    # 1. Owner: requests to answer.
-    rows = list(as_owner.filter(status=S.REQUESTED).order_by('expires_at', 'id'))
+    # 1. Owner: requests to answer (card held, waiting for the owner; or an old-style request).
+    rows = list(as_owner.filter(Q(status=S.REQUESTED) | Q(status=S.HELD, owner_approved_at__isnull=True))
+                .order_by('expires_at', 'id'))
     add(_item('booking_request', rows, one=f'1 booking request to answer: {rows[0].vehicle.name}' if rows else '',
               many='{count} booking requests to answer', single_path=_booking_path, list_path='/dashboard/renting?as=owner',
               app_single=_app_booking, app_list='/trips', due=[r.expires_at for r in rows]))
@@ -179,13 +180,13 @@ def build_todo(user) -> list[dict]:
     # 11. Renter: a request waiting but no approved licence for a self-drive car.
     licence = DriverLicense.objects.filter(user=user).first()
     if licence is None or licence.status != DriverLicense.Status.APPROVED:
-        rows = list(as_renter.filter(status__in=[S.REQUESTED, S.AWAITING_PAYMENT, S.CONFIRMED],
+        rows = list(as_renter.filter(status__in=[S.REQUESTED, S.AWAITING_PAYMENT, S.HELD, S.CONFIRMED],
                                      end_at__gt=now, vehicle__drive_mode='self_drive').order_by('start_at'))
         if rows:
             why = 'is waiting for review' if licence and licence.status == DriverLicense.Status.PENDING else 'is needed'
             items.append({
                 'kind': 'license_needed', 'count': 1,
-                'label': f"Your driver's license {why} before you can pay for a self-drive car",
+                'label': f"Your driver's license {why} before your self-drive booking is confirmed",
                 'ids': [r.pk for r in rows], 'web_path': '/dashboard/identity', 'app_path': '/settings/documents',
             })
 

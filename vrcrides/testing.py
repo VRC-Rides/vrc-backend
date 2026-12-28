@@ -128,6 +128,8 @@ class FakeStripe:
         self.cancel_raises_status = None  # e.g. 'succeeded' to simulate the race
         self.settlement_pending = False  # True: charge has no balance_transaction yet (async capture)
         self.fail_refund = False
+        self.capture_error = None  # raised by capture_intent while set
+        self.capture_error_status = None  # intent status to leave behind when capture fails (e.g. 'canceled')
         self.transfers = {}  # idempotency key -> transfer, as Stripe stores them
         self.transfer_lost_response = False  # True: transfer is created but the response never arrives
         # Definite Stripe errors (Stripe answered). Like Stripe, the answer is saved under the
@@ -177,15 +179,17 @@ class FakeStripe:
         self._record('ensure_customer', user=user.id)
         return user.stripe_customer_id or f'cus_{user.id.hex[:8]}'
 
-    def charge_customer(self, amount, currency, metadata, *, idempotency_key=None, customer_id=None):
+    def charge_customer(self, amount, currency, metadata, *, idempotency_key=None, customer_id=None,
+                        capture_method='automatic'):
         self._record('charge_customer', amount=amount, currency=currency, metadata=metadata,
-                     idempotency_key=idempotency_key, customer_id=customer_id)
+                     idempotency_key=idempotency_key, customer_id=customer_id, capture_method=capture_method)
         for intent in self.intents.values():
             if intent.get('idempotency_key') == idempotency_key and idempotency_key:
                 return dict(intent)
         intent_id = f'pi_{next(self._n)}'
         intent = {'id': intent_id, 'status': 'requires_payment_method', 'client_secret': f'{intent_id}_secret',
-                  'amount': amount, 'currency': currency, 'idempotency_key': idempotency_key}
+                  'amount': amount, 'currency': currency, 'idempotency_key': idempotency_key,
+                  'capture_method': capture_method}
         self.intents[intent_id] = intent
         return dict(intent)
 
@@ -205,6 +209,21 @@ class FakeStripe:
             raise RuntimeError('This PaymentIntent cannot be canceled.')
         self.set_status(intent_id, 'canceled')
         return {'id': intent_id, 'status': 'canceled'}
+
+    def capture_intent(self, intent_id, *, idempotency_key):
+        """Charge a held card. capture_error: Stripe refuses (e.g. the hold expired at the bank)."""
+        self._record('capture_intent', intent_id=intent_id, idempotency_key=idempotency_key)
+        intent = self.intents.get(intent_id, {})
+        if intent.get('status') == 'succeeded':
+            return dict(intent)
+        if self.capture_error is not None:
+            if self.capture_error_status:
+                self.set_status(intent_id, self.capture_error_status)
+            raise self.capture_error
+        if intent.get('status') != 'requires_capture':
+            raise RuntimeError(f"This PaymentIntent could not be captured because it has a status of {intent.get('status')}.")
+        self.set_status(intent_id, 'succeeded')
+        return dict(self.intents[intent_id])
 
     def get_charge_settlement(self, intent_id):
         self._record('get_charge_settlement', intent_id=intent_id)
