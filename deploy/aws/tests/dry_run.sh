@@ -137,4 +137,9 @@ echo "Run 8: a failed install on the VM fails the run"
 if NO_PROMPT=1 FAKE_INSTALL_FAILS=1 bash "$AWS_DIR/up.sh" < /dev/null > "$FAKE/run8.log" 2>&1; then rc=0; else rc=$?; fi
 check "stopped with an error" "[ $rc != 0 ] && grep -q 'did not finish' '$FAKE/run8.log'"
 
+echo "Static: the VM may write every setting install-on-vm.sh makes"
+for name in $(grep -o 'put_secret [a-z-]*' "$AWS_DIR/install-on-vm.sh" | awk '{print $2}' | sort -u); do
+  check "VM role allows writing $name" "grep -q 'parameter/vrcrides/staging/$name\$' '$AWS_DIR/staging-stack.yml'"
+done
+
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi
