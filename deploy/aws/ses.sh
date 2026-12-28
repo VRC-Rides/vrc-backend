@@ -1,0 +1,98 @@
+#!/bin/bash
+# Amazon SES for vrcrides.com in the VRC Rides account (us-west-2), the same way BhojanGo does it
+# (infra/modules/server/email.tf): a domain identity with Easy DKIM (RSA 2048), MAIL FROM mail.vrcrides.com,
+# a configuration set that suppresses bounced and complaining addresses, and an SNS topic for bounce and
+# complaint events. GoDaddy holds the DNS, so this prints the records to add by hand; it never changes DNS.
+# Safe to run again: it creates what is missing and prints the current status.
+#
+# Run by .github/workflows/staging.yml, task "ses" (role vrcrides-github-infra). The VM sends through its own
+# instance role (staging-stack.yml); no AWS user or access key is created.
+set -euo pipefail
+export MSYS_NO_PATHCONV=1
+REGION="${REGION:-us-west-2}"
+DOMAIN="${SES_DOMAIN:-vrcrides.com}"
+SET=vrcrides-staging
+TOPIC=vrcrides-staging-ses-events
+# Addresses SES may send to while the account is in the SES sandbox (QA allow list, settings.QA_EMAIL_ALLOW).
+VERIFY_ADDRESSES="${SES_VERIFY_ADDRESSES:-}"
+: "${VRC_ACCOUNT_ID:?set VRC_ACCOUNT_ID}"
+
+account="$(aws sts get-caller-identity --query Account --output text)"
+[ "$account" = "$VRC_ACCOUNT_ID" ] || { echo "Signed in to $account, not $VRC_ACCOUNT_ID. Stopping." >&2; exit 1; }
+ses() { aws sesv2 --region "$REGION" "$@"; }
+
+# 1. Configuration set: bounced and complaining addresses are suppressed; reputation metrics on.
+if ! ses get-configuration-set --configuration-set-name "$SET" >/dev/null 2>&1; then
+  ses create-configuration-set --configuration-set-name "$SET" \
+    --reputation-options ReputationMetricsEnabled=true \
+    --suppression-options SuppressedReasons=BOUNCE,COMPLAINT \
+    --sending-options SendingEnabled=true
+  echo "Created configuration set $SET"
+fi
+ses put-account-suppression-attributes --suppressed-reasons BOUNCE COMPLAINT
+
+# 2. Bounce and complaint events to SNS (the API subscribes to it when SES_EVENTS_URL is set).
+topic_arn="$(aws sns create-topic --region "$REGION" --name "$TOPIC" --query TopicArn --output text)"
+aws sns set-topic-attributes --region "$REGION" --topic-arn "$topic_arn" --attribute-name Policy --attribute-value "{
+  \"Version\": \"2012-10-17\",
+  \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ses.amazonaws.com\"}, \"Action\": \"sns:Publish\",
+    \"Resource\": \"$topic_arn\", \"Condition\": {\"StringEquals\": {\"AWS:SourceAccount\": \"$account\"}}}]}"
+dest='{"Enabled": true, "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "REJECT"], "SnsDestination": {"TopicArn": "'"$topic_arn"'"}}'
+if ses get-configuration-set-event-destinations --configuration-set-name "$SET" \
+     --query 'EventDestinations[?Name==`bounces`]' --output text | grep -q .; then
+  ses update-configuration-set-event-destination --configuration-set-name "$SET" \
+    --event-destination-name bounces --event-destination "$dest"
+else
+  ses create-configuration-set-event-destination --configuration-set-name "$SET" \
+    --event-destination-name bounces --event-destination "$dest"
+fi
+if [ -n "${SES_EVENTS_URL:-}" ]; then
+  if ! aws sns list-subscriptions-by-topic --region "$REGION" --topic-arn "$topic_arn" \
+       --query 'Subscriptions[].Endpoint' --output text | tr '\t' '\n' | grep -qx "$SES_EVENTS_URL"; then
+    aws sns subscribe --region "$REGION" --topic-arn "$topic_arn" --protocol https \
+      --notification-endpoint "$SES_EVENTS_URL" >/dev/null
+    echo "Subscribed the API to bounce and complaint events"
+  fi
+fi
+
+# 3. Domain identity with Easy DKIM (RSA 2048) and MAIL FROM mail.<domain>.
+if ! ses get-email-identity --email-identity "$DOMAIN" >/dev/null 2>&1; then
+  ses create-email-identity --email-identity "$DOMAIN" \
+    --dkim-signing-attributes NextSigningKeyLength=RSA_2048_BIT \
+    --configuration-set-name "$SET" >/dev/null
+  echo "Created SES identity $DOMAIN"
+fi
+ses put-email-identity-configuration-set-attributes --email-identity "$DOMAIN" --configuration-set-name "$SET"
+ses put-email-identity-mail-from-attributes --email-identity "$DOMAIN" \
+  --mail-from-domain "mail.$DOMAIN" --behavior-on-mx-failure USE_DEFAULT_VALUE
+
+# 4. Single addresses (needed only while in the sandbox): SES mails each a link to confirm.
+# The addresses come from a GitHub environment secret and are never printed.
+n=0
+for a in $VERIFY_ADDRESSES; do
+  n=$((n + 1))
+  if ! ses get-email-identity --email-identity "$a" >/dev/null 2>&1; then
+    ses create-email-identity --email-identity "$a" --configuration-set-name "$SET" >/dev/null
+    echo "AWS sent a confirmation link to address #$n"
+  fi
+done
+
+# 5. Status and the records for GoDaddy (names are relative to vrcrides.com, as GoDaddy's form wants them).
+echo
+echo "== SES status ($REGION)"
+ses get-email-identity --email-identity "$DOMAIN" \
+  --query '{verified:VerifiedForSendingStatus,dkim:DkimAttributes.Status,mail_from:MailFromAttributes.MailFromDomainStatus}' --output text
+ses get-account --query '{production_access:ProductionAccessEnabled,sending:SendingEnabled,max_24h:SendQuota.Max24HourSend}' --output text
+i=0
+for a in $VERIFY_ADDRESSES; do
+  i=$((i + 1))
+  echo "address #$i: $(ses get-email-identity --email-identity "$a" --query VerifiedForSendingStatus --output text 2>/dev/null || echo missing)"
+done
+echo
+echo "== GoDaddy records for $DOMAIN (add these; change nothing that exists)"
+for t in $(ses get-email-identity --email-identity "$DOMAIN" --query 'DkimAttributes.Tokens' --output text); do
+  echo "CNAME  ${t}._domainkey  ->  ${t}.dkim.amazonses.com"
+done
+echo "MX     mail  ->  feedback-smtp.$REGION.amazonses.com  (priority 10)"
+echo "TXT    mail  ->  v=spf1 include:amazonses.com ~all"
+echo "(keep the existing _dmarc record as it is)"
