@@ -242,6 +242,16 @@ class LocationTests(Base):
         self.assertRegex(by_id[self.car.id]['distance_text'], r'^\d+ miles from you$')
         self.assertRegex(by_id[toronto.id]['distance_text'], r'^[\d,]+ km from you$')
 
+    def test_remembered_place_only_adds_distances(self):
+        far = make_car(make_org(make_user()), city='Miami', state='FL', approx_latitude=Decimal('25.76'),
+                       approx_longitude=Decimal('-80.19'))
+        r = self.client.get('/api/vehicles/', {'from_near': 'Boise, ID', 'ordering': 'nearest'})
+        rows = r.data['results'] if isinstance(r.data, dict) else r.data
+        ids = [row['id'] for row in rows]
+        self.assertIn(far.id, ids)  # not filtered out
+        self.assertEqual(ids[0], self.car.id)
+        self.assertTrue(rows[0]['distance_text'].endswith('from you'))
+
     def test_postal_area_is_used_when_it_matches_the_town(self):
         from vrcrides.geocoding import _table_with_precision
 

@@ -187,6 +187,11 @@ def person_position(p):
 
     if is_person_position(p):
         lat, lng = p.get('lat'), p.get('lng')
+    elif p.get('from_near'):  # the person's remembered place (ZIP, postal code or town), distances only
+        place = locate_near(' '.join(str(p['from_near']).split()), p.get('country'))
+        if not place or place.get('kind') == 'state':
+            return None
+        lat, lng = place['point']
     else:
         lat, lng = p.get('from_lat'), p.get('from_lng')
     if lat in (None, '') or lng in (None, '') or not valid_coordinates(lat, lng):
