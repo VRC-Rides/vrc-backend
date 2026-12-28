@@ -4,8 +4,9 @@
 #
 #   VRC_ACCOUNT_ID=<12 digits> ALERT_EMAIL=<you> ./up.sh
 #
-# Needs: aws CLI signed in to the VRC Rides account (e.g. AWS_PROFILE=vrcrides), gh signed in
-# with admin on the VRC-Rides repos, ssh-keygen.
+# Usually run by GitHub Actions (.github/workflows/staging.yml, task "up"), signed in through the
+# vrcrides-github-infra role, with NO_PROMPT=1. By hand it needs the aws CLI signed in to the VRC
+# Rides account; the optional test keys are then asked for.
 set -euo pipefail
 # Git Bash on Windows would turn "/vrcrides/..." into a Windows path before aws sees it.
 export MSYS_NO_PATHCONV=1
@@ -14,7 +15,6 @@ REGION="${REGION:-us-west-2}"
 STACK=vrcrides-staging
 WEB_DOMAIN="${WEB_DOMAIN:-staging.vrcrides.com}"
 API_DOMAIN="${API_DOMAIN:-api.staging.vrcrides.com}"
-BRANCH="${BRANCH:-main}"
 : "${VRC_ACCOUNT_ID:?set VRC_ACCOUNT_ID to the VRC Rides member account id}"
 : "${ALERT_EMAIL:?set ALERT_EMAIL for budget and outage alerts}"
 P=/vrcrides/staging
@@ -33,6 +33,7 @@ has_param() { aws ssm get-parameter --region "$REGION" --name "$P/$1" >/dev/null
 get_secret() { aws ssm get-parameter --region "$REGION" --with-decryption --name "$P/$1" --query Parameter.Value --output text 2>/dev/null || true; }
 new_stripe_key=no
 for name in stripe-secret-key stripe-publishable-key mapbox-token; do
+  if [ "${NO_PROMPT:-0}" = 1 ]; then break; fi
   if [ "${CHANGE_KEYS:-0}" = 1 ] || ! has_param "$name"; then
     read -r -s -p "$name (Enter to skip or keep): " value; echo
     case "$name:$value" in
@@ -68,16 +69,15 @@ if [ -n "$stripe_key" ]; then
 fi
 unset stripe_key made
 
-# 3. Read-only deploy keys so the VM can pull the two private repos.
-for repo in vrc-backend vrc-web; do
-  if ! has_param "deploy-key-$repo"; then
-    tmp="$(mktemp -d)"
-    ssh-keygen -q -t ed25519 -N "" -C "vrcrides-staging-$repo" -f "$tmp/key"
-    gh repo deploy-key add "$tmp/key.pub" --repo "VRC-Rides/$repo" --title "vrcrides-staging (read-only)"
-    put_secret "deploy-key-$repo" "$(cat "$tmp/key")"
-    rm -f "$tmp/key" "$tmp/key.pub"; rmdir "$tmp"
-  fi
-done
+# 3. The code: the VM reads both repos as tarballs from the source bucket (bootstrap.yml), so it needs
+#    no GitHub key. This repo is uploaded here; vrc-web by its own staging-source workflow, or here
+#    when WEB_DIR points at a vrc-web checkout.
+SRC="s3://vrcrides-source-$VRC_ACCOUNT_ID"
+git -C ../.. archive --format=tar.gz HEAD | aws s3 cp - "$SRC/vrc-backend.tar.gz" --only-show-errors
+if [ -n "${WEB_DIR:-}" ]; then
+  git -C "$WEB_DIR" archive --format=tar.gz HEAD | aws s3 cp - "$SRC/vrc-web.tar.gz" --only-show-errors
+fi
+echo "Code uploaded: vrc-backend $(git -C ../.. rev-parse --short HEAD)"
 
 # 4. The VM, address, backup bucket, snapshots, alarm and budget.
 aws cloudformation deploy --region "$REGION" --stack-name "$STACK" --template-file staging-stack.yml \
@@ -94,11 +94,18 @@ until [ "$(aws ssm describe-instance-information --region "$REGION" --filters "K
 script="$(base64 -w0 install-on-vm.sh)"
 cmd="$(aws ssm send-command --region "$REGION" --instance-ids "$vm" --document-name AWS-RunShellScript \
   --timeout-seconds 3600 --comment "install VRC staging" \
-  --parameters "commands=[\"echo $script | base64 -d > /root/install-on-vm.sh\",\"REGION=$REGION WEB_DOMAIN=$WEB_DOMAIN API_DOMAIN=$API_DOMAIN BRANCH=$BRANCH bash /root/install-on-vm.sh\"]" \
+  --parameters "commands=[\"echo $script | base64 -d > /root/install-on-vm.sh\",\"REGION=$REGION WEB_DOMAIN=$WEB_DOMAIN API_DOMAIN=$API_DOMAIN SRC=$SRC bash /root/install-on-vm.sh\"]" \
   --query Command.CommandId --output text)"
-aws ssm wait command-executed --region "$REGION" --command-id "$cmd" --instance-id "$vm" || true
+# The built-in waiter gives up after 100 seconds; a first build takes 15 minutes or more.
+status=Pending
+for _ in $(seq 400); do
+  status="$(aws ssm get-command-invocation --region "$REGION" --command-id "$cmd" --instance-id "$vm" \
+    --query Status --output text 2>/dev/null || echo Pending)"
+  case "$status" in Pending|InProgress|Delayed) sleep 10;; *) break;; esac
+done
 aws ssm get-command-invocation --region "$REGION" --command-id "$cmd" --instance-id "$vm" \
-  --query '[Status,StandardOutputContent]' --output text | tail -15
+  --query '[StandardOutputContent,StandardErrorContent]' --output text | tail -25
+if [ "$status" != Success ]; then echo "Install on the VM did not finish: $status" >&2; exit 1; fi
 
 cat <<MSG
 

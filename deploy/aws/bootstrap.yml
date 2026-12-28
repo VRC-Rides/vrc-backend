@@ -1,0 +1,159 @@
+# VRC Rides: one-time AWS bootstrap, the same method as NivasGo and BhojanGo. After it, every AWS change
+# for the test site runs in GitHub Actions (.github/workflows/staging.yml) through OIDC; no AWS key exists
+# on any PC, server or in GitHub.
+#
+#   Account   VRC Rides member account 830406157030 in the DeepTrics AWS Organization.
+#             Srini signs in to the management account as root, and root cannot "Switch role", so this
+#             file goes out as a service-managed CloudFormation StackSet from the management account,
+#             targeted at this one account only. bootstrap-cloudshell.sh does that in one CloudShell run.
+#   Region    US West (Oregon) us-west-2 only (IAM names are global).
+#
+# It creates:
+#   - the account's GitHub OIDC identity provider;
+#   - role `vrcrides-github-infra`, which only .github/workflows/staging.yml on `main` of
+#     VRC-Rides/vrc-backend, in the GitHub environment `staging`, can assume. It is the account's admin
+#     minus: changing itself, the OIDC provider or this stack; assuming other roles; the organization and
+#     account settings; IAM users and access keys.
+#   - bucket `vrcrides-source-<account>` (kept when the stack is deleted): the code of both repos as
+#     tarballs, so the test VM needs no GitHub key (deploy keys are off in the VRC-Rides organization);
+#   - role `vrcrides-github-source`, which only .github/workflows/staging-source.yml on `main` of
+#     VRC-Rides/vrc-web can assume, and which can only upload vrc-web.tar.gz to that bucket.
+#
+# Remove: management account > CloudFormation > StackSets > vrcrides-github-infra > Delete stacks.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: VRC Rides - GitHub Actions OIDC provider and the infra role (staging.yml on main)
+Parameters:
+  GitHubRepository:
+    Type: String
+    Default: VRC-Rides/vrc-backend
+  WebRepository:
+    Type: String
+    Default: VRC-Rides/vrc-web
+Resources:
+  GitHubOidc:
+    Type: AWS::IAM::OIDCProvider
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+      ThumbprintList: [6938fd4d98bab03faadb97b34396831e3780aea1]
+      Tags:
+        - { Key: project, Value: vrcrides }
+
+  InfraRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: vrcrides-github-infra
+      Description: GitHub Actions staging.yml on main (environment staging) - runs deploy/aws
+      MaxSessionDuration: 7200
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubOidc }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                # The repository's OIDC subject includes the workflow file and branch
+                # (gh api repos/VRC-Rides/vrc-backend/actions/oidc/customization/sub).
+                token.actions.githubusercontent.com:sub: !Sub "repo:${GitHubRepository}:environment:staging:job_workflow_ref:${GitHubRepository}/.github/workflows/staging.yml@refs/heads/main"
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+      Policies:
+        - PolicyName: limits
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: NotItself
+                Effect: Deny
+                Action: ["iam:*"]
+                Resource:
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/vrcrides-github-infra"
+                  - !Sub "arn:aws:iam::${AWS::AccountId}:role/vrcrides-github-source"
+              - Sid: ProviderReadOnly
+                Effect: Deny
+                Action:
+                  - iam:DeleteOpenIDConnectProvider
+                  - iam:UpdateOpenIDConnectProviderThumbprint
+                  - iam:AddClientIDToOpenIDConnectProvider
+                  - iam:RemoveClientIDFromOpenIDConnectProvider
+                  - iam:TagOpenIDConnectProvider
+                  - iam:UntagOpenIDConnectProvider
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com"
+              - Sid: NoRoleHopping
+                Effect: Deny
+                Action: ["sts:AssumeRole"]
+                Resource: "*"
+              - Sid: NotTheBootstrapStack
+                Effect: Deny
+                Action: ["cloudformation:*"]
+                Resource: !Sub "arn:aws:cloudformation:*:${AWS::AccountId}:stack/StackSet-vrcrides-github-infra-*"
+              - Sid: NotTheStackSetsRole
+                Effect: Deny
+                Action: ["iam:*"]
+                Resource: !Sub "arn:aws:iam::${AWS::AccountId}:role/stacksets-exec-*"
+              - Sid: NoAccountOrOrganization
+                Effect: Deny
+                Action:
+                  - organizations:*
+                  - account:*
+                  - iam:CreateUser
+                  - iam:CreateAccessKey
+                  - iam:CreateLoginProfile
+                  - iam:UpdateLoginProfile
+                Resource: "*"
+      Tags:
+        - { Key: project, Value: vrcrides }
+
+  SourceBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub vrcrides-source-${AWS::AccountId}
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - { Id: old-versions, Status: Enabled, NoncurrentVersionExpiration: { NoncurrentDays: 14 } }
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        IgnorePublicAcls: true
+        BlockPublicPolicy: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      Tags:
+        - { Key: project, Value: vrcrides }
+
+  SourceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: vrcrides-github-source
+      Description: GitHub Actions staging-source.yml on main of vrc-web - uploads its code tarball only
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Federated: !Ref GitHubOidc }
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Sub "repo:${WebRepository}:environment:staging:job_workflow_ref:${WebRepository}/.github/workflows/staging-source.yml@refs/heads/main"
+      Policies:
+        - PolicyName: upload-web-source
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [s3:PutObject]
+                Resource: !Sub "${SourceBucket.Arn}/vrc-web.tar.gz"
+      Tags:
+        - { Key: project, Value: vrcrides }
+
+Outputs:
+  InfraRoleArn:
+    Value: !GetAtt InfraRole.Arn

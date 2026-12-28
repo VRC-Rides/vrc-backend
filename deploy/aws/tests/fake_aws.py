@@ -39,6 +39,20 @@ elif cmd == 'ssm put-parameter':
     os.makedirs(os.path.join(FAKE, 'ssm'), exist_ok=True)
     with open(ssm_path(opt('--name')), 'w', encoding='utf-8') as f:
         f.write(opt('--value'))
+elif cmd == 's3 cp':
+    src, dst = args[2], args[3]
+    store = os.path.join(FAKE, 's3')
+    os.makedirs(store, exist_ok=True)
+    if src == '-':
+        with open(os.path.join(store, dst.rsplit('/', 1)[1]), 'wb') as f:
+            f.write(sys.stdin.buffer.read())
+    else:
+        path = os.path.join(store, src.rsplit('/', 1)[1])
+        if not os.path.exists(path):
+            print('NoSuchKey', file=sys.stderr)
+            sys.exit(1)
+        with open(path, 'rb') as f, open(dst, 'wb') as out:
+            out.write(f.read())
 elif cmd == 'cloudformation deploy':
     pass
 elif cmd == 'cloudformation describe-stacks':
@@ -53,7 +67,7 @@ elif cmd == 'ssm send-command':
     os.makedirs(vm, exist_ok=True)
     with open(os.path.join(vm, 'install-on-vm.sh'), 'wb') as f:
         f.write(script)
-    env = dict(os.environ, ROOT=os.path.join(vm, 'opt'), SSH_DIR=os.path.join(vm, 'ssh'),
+    env = dict(os.environ, ROOT=os.path.join(vm, 'opt'),
                BOOTSTRAP_FLAG=os.path.join(vm, 'bootstrap-done'))
     for pair in env_line.split():
         k, v = pair.split('=', 1)
@@ -62,15 +76,20 @@ elif cmd == 'ssm send-command':
     with open(os.path.join(vm, 'install.log'), 'w', encoding='utf-8') as out:
         code = subprocess.call([os.environ.get('FAKE_BASH', 'bash'), os.path.join(vm, 'install-on-vm.sh')], env=env, stdout=out,
                                stderr=subprocess.STDOUT)
+    if os.environ.get('FAKE_INSTALL_FAILS'):
+        code = 1
     with open(os.path.join(vm, 'install.status'), 'w') as f:
-        f.write('Success' if code == 0 else f'Failed {code}')
+        f.write('Success' if code == 0 else 'Failed')
     print('cmd-fake-1')
 elif cmd == 'ssm wait':
     pass
 elif cmd == 'ssm get-command-invocation':
     vm = os.path.join(FAKE, 'vm')
-    print(open(os.path.join(vm, 'install.status')).read())
-    print(open(os.path.join(vm, 'install.log'), encoding='utf-8').read())
+    status = open(os.path.join(vm, 'install.status')).read()
+    if opt('--query') == 'Status':
+        print(status)
+    else:
+        print(open(os.path.join(vm, 'install.log'), encoding='utf-8').read())
 else:
     print(f'fake aws: unhandled {args}', file=sys.stderr)
     sys.exit(2)
