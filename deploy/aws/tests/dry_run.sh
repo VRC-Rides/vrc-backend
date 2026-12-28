@@ -147,4 +147,6 @@ check "image makes the upload folders for the app user" "grep -q 'chown -R app:a
 check "install repairs upload folders made before that" "grep -q 'chown -R app:app /data/media /data/private' '$AWS_DIR/install-on-vm.sh'"
 check "seed task stops on the first error" "grep -A4 'name: seed' '$(dirname "$AWS_DIR")/../.github/workflows/staging.yml' | grep -q 'set -e'"
 
+check "restore test finds its bucket without listing all buckets" "! grep -q 'aws s3 ls |' '$(dirname "$AWS_DIR")/../.github/workflows/staging.yml'"
+
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi
