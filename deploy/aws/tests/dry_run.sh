@@ -167,4 +167,9 @@ check "website block takes the mailbox route" "awk '/^\{\\\$WEB_DOMAIN\}/,/^\}/'
 check "mailbox route goes to Mailpit" "grep -q 'handle /mail\*' '$AWS_DIR/mail.caddy' && grep -q 'reverse_proxy mailpit:8025' '$AWS_DIR/mail.caddy' && ! grep -q 'mail\.{' '$AWS_DIR/mail.caddy'"
 check "mailbox file mounted into the website block" "grep -q 'mail.caddy:/etc/caddy/web-extra/mail.caddy' '$AWS_DIR/compose.aws.yml'"
 
+echo "Static: status reports Spot stops and the real cost"
+WF="$(dirname "$AWS_DIR")/../.github/workflows/staging.yml"
+check "status counts Spot interruptions" "grep -A20 'name: status' '$WF' | grep -q 'BidEvictedEvent'"
+check "status shows month-to-date cost" "grep -A20 'name: status' '$WF' | grep -q 'ce get-cost-and-usage'"
+
 if [ "$fails" = 0 ]; then echo "DRY RUN PASSED"; else echo "DRY RUN: $fails check(s) failed"; exit 1; fi
