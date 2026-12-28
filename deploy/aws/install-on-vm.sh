@@ -87,6 +87,8 @@ set_line backend.env STRIPE_ACCOUNTS_WEBHOOK_SECRET "$(param stripe-accounts-web
 
 C="docker compose -f docker-compose.staging.yml -f ../aws/compose.aws.yml"
 $C up -d --build
+# Upload volumes made before the image owned /data were root-owned; the app could not save photos.
+$C run --rm -T --no-deps --user root --entrypoint sh api -c "chown -R app:app /data/media /data/private"
 $C exec -T api python manage.py make_photo_versions >/dev/null || true
 $C ps
 echo "INSTALL DONE"
