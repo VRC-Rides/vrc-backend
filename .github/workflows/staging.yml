@@ -80,7 +80,7 @@ jobs:
         if: inputs.task == 'status'
         run: |
           aws budgets describe-budgets --account-id "$VRC_ACCOUNT_ID" --query 'Budgets[].[BudgetName,BudgetLimit.Amount,CalculatedSpend.ActualSpend.Amount,CalculatedSpend.ForecastedSpend.Amount]' --output text
-          aws budgets describe-notifications-for-budget --account-id "$VRC_ACCOUNT_ID" --budget-name vrcrides-staging-monthly --output text
+          aws budgets describe-notifications-for-budget --account-id "$VRC_ACCOUNT_ID" --budget-name vrcrides-qa-monthly --output text
           aws sns list-subscriptions --region "$REGION" --query 'Subscriptions[].[TopicArn,Protocol,SubscriptionArn]' --output text | sed 's/[^ \t]*@[^ \t]*/<email>/g'
           aws cloudwatch describe-alarms --region "$REGION" --query 'MetricAlarms[].[AlarmName,StateValue]' --output text
           aws ec2 describe-instances --region "$REGION" --filters Name=tag:Name,Values=vrcrides-staging --query 'Reservations[].Instances[].[InstanceId,State.Name,InstanceType,InstanceLifecycle,PublicIpAddress]' --output text

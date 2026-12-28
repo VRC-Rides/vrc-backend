@@ -221,7 +221,9 @@ Resources:
     Type: AWS::Budgets::Budget
     Properties:
       Budget:
-        BudgetName: vrcrides-staging-monthly
+        # A new subscriber email makes CloudFormation replace the budget, and a replacement needs a new
+        # name (it is made before the old one is removed). Change the name with the email.
+        BudgetName: vrcrides-qa-monthly
         BudgetType: COST
         TimeUnit: MONTHLY
         BudgetLimit: { Amount: !Ref MonthlyBudgetUsd, Unit: USD }
