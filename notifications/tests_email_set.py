@@ -91,6 +91,17 @@ class SampleCommandTests(TestCase):
         call_command('send_email_samples', *args, stdout=out)
         return out.getvalue()
 
+    def test_photo_from_the_database_comes_with_that_cars_own_name(self):
+        from assets.models import VehicleImage
+        _owner, _org, car = owner_with_car()
+        car.name = '1957 Chevrolet Bel Air'
+        car.save(update_fields=['name'])
+        VehicleImage.objects.create(vehicle=car, image='vehicles/1/a.jpg')
+        samples = build_samples()
+        confirmed = next(s for s in samples if s['event'] == 'payment_succeeded')
+        self.assertIn('alt="1957 Chevrolet Bel Air"', confirmed['html'])
+        self.assertNotIn('Corvette', ' '.join(s['subject'] + s['text'] + s['html'] for s in samples))
+
     def test_sends_numbered_samples_to_an_allowed_address(self):
         self.run_command('--to', 'QA@example.com', '--only', '3')
         self.assertEqual(len(mail.outbox), 1)

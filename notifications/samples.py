@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
 
-from .catalog import ACCOUNT_EVENTS, ADDRESS, BASE, CATALOG, sample_context
+from .catalog import ACCOUNT_EVENTS, ADDRESS, BASE, CAR, CATALOG, sample_context
 from .compose import compose
 from .html_email import FOOTER_ACCOUNT, build_html
 
@@ -19,17 +19,33 @@ BOOKING_KEYS = ('pickup_text', 'return_text', 'facts_total', 'vehicle_name', 'bo
                 'total_amount', 'amount')
 
 
-def _sample_image() -> str:
-    """The first photo of a car already in this database (QA cars are made up), else none."""
+def _sample_car() -> tuple[str, str]:
+    """Photo URL and name of the first car with a photo in this database (QA cars are made up), else ('', '').
+
+    The name goes with the photo so a sample never shows one car's picture under another car's name.
+    """
     try:
         from assets.models import Vehicle
 
         from .facts import vehicle_image_url
 
         vehicle = Vehicle.objects.filter(images__isnull=False).order_by('id').first()
-        return vehicle_image_url(vehicle) if vehicle else ''
+        if vehicle is None:
+            return '', ''
+        image = vehicle_image_url(vehicle)
+        return (image, vehicle.name) if image else ('', '')
     except Exception:  # noqa: BLE001 - a missing photo never stops the samples
-        return ''
+        return '', ''
+
+
+def _rename_car(value, name: str):
+    if isinstance(value, str):
+        return value.replace(CAR, name)
+    if isinstance(value, dict):
+        return {k: _rename_car(v, name) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_rename_car(v, name) for v in value)
+    return value
 
 
 def _account_sample(event: str) -> tuple[str, str, str]:
@@ -48,7 +64,7 @@ def _account_sample(event: str) -> tuple[str, str, str]:
 
 
 def build_samples(image_url: str | None = None) -> list[dict]:
-    image = _sample_image() if image_url is None else image_url
+    image, car_name = _sample_car() if image_url is None else (image_url, '')
     out = []
     total = len(CATALOG)
     for number, (audience, event, status, _trigger, extra) in enumerate(CATALOG, start=1):
@@ -56,6 +72,8 @@ def build_samples(image_url: str | None = None) -> list[dict]:
             subject, text, html = _account_sample(event)
         else:
             ctx = sample_context(extra)
+            if car_name:
+                ctx = _rename_car(ctx, car_name)
             if event in NO_BOOKING:
                 for key in BOOKING_KEYS:
                     if key not in extra:
