@@ -1,12 +1,9 @@
-# Private staging: HTTPS for both hosts, a password on the web app, noindex everywhere.
-# The API itself rejects requests without X-Staging-Key (the web and the staging app send it).
+# QA site: HTTPS for both hosts, open to everyone (like the other DeepTrics QA sites), noindex everywhere.
+# Admin pages need an admin login; private documents are served by the API to their owners only.
 
 {$WEB_DOMAIN} {
-	basic_auth {
-		{$STAGING_BASIC_USER} {$STAGING_BASIC_HASH}
-	}
 	header X-Robots-Tag "noindex, nofollow"
-	# Extra routes behind the same password on some hosts (the test mailbox on AWS: deploy/aws/mail.caddy).
+	# Extra routes on some hosts (the test mailbox on AWS: deploy/aws/mail.caddy).
 	import /etc/caddy/web-extra/*.caddy
 	# No trusted_proxies here: Caddy replaces any X-Forwarded-For a visitor sends with the address it
 	# sees, so the web server (TRUSTED_PROXY_HOPS=1) passes the real visitor address to the API.

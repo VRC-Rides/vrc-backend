@@ -38,15 +38,18 @@ SECRET_KEY = os.getenv('SECRET_KEY', 'replace-this-with-a-secure-secret')
 # DEBUG defaults to False, production-safe by default. Set DEBUG=True in .env for dev.
 DEBUG = os.getenv('DEBUG', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 
-# development | staging | production. Staging is private (STAGING_ACCESS_KEY header), hidden from
-# search engines and refuses Stripe live keys (vrcrides/environment.py, vrcrides/middleware.py).
+# development | staging | production. Staging is the QA site: open to everyone, hidden from search
+# engines, Stripe test keys only (vrcrides/environment.py, vrcrides/middleware.py). STAGING_ACCESS_KEY
+# is optional: when set, the API asks for it in X-Staging-Key.
 ENVIRONMENT = os.getenv('ENVIRONMENT', 'production' if not DEBUG else 'development').strip().lower()
 STAGING_ACCESS_KEY = os.getenv('STAGING_ACCESS_KEY', '')
+# QA site only (it sends no real emails): new accounts are confirmed at sign-up. Refused in production.
+QA_AUTO_VERIFY_EMAIL = os.getenv('QA_AUTO_VERIFY_EMAIL', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 from vrcrides.environment import check_environment  # noqa: E402
 
 check_environment(environment=ENVIRONMENT, stripe_secret_key=os.getenv('STRIPE_SECRET_KEY', ''),
                   stripe_publishable_key=os.getenv('STRIPE_PUBLISHABLE_KEY', ''),
-                  staging_access_key=STAGING_ACCESS_KEY, debug=DEBUG)
+                  debug=DEBUG, auto_verify_email=QA_AUTO_VERIFY_EMAIL)
 ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if host.strip()]
 
 # Fail fast in production if SECRET_KEY was not changed from the insecure default.

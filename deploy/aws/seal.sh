@@ -1,6 +1,6 @@
 #!/bin/bash
-# Encrypts the QA test site's logins for one person: the website password, the access key the app build
-# needs and the demo accounts' password, to the certificate in SEAL_CERT (PEM; its private key never
+# Encrypts the QA test site's logins for one person: the test mailbox password and the demo accounts'
+# password, to the certificate in SEAL_CERT (PEM; its private key never
 # leaves that person's computer). Writes sealed.pem; nothing is printed.
 #   Open it:  openssl cms -decrypt -inform PEM -in sealed.pem -inkey seal-key.pem
 set -euo pipefail
@@ -12,10 +12,10 @@ cert="$(mktemp)"; printf '%s\n' "$SEAL_CERT" > "$cert"
 {
   echo "# VRC Rides QA test site"
   echo "website=https://qa.vrcrides.com"
-  echo "test_mailbox=https://qa.vrcrides.com/mail/  (same user and password)"
-  echo "website_user=vrc"
-  echo "website_password=$(get web-password)"
-  echo "staging_access_key=$(get staging-access-key)"
+  echo "website: open to everyone, no password"
+  echo "test_mailbox=https://qa.vrcrides.com/mail/"
+  echo "mailbox_user=vrc"
+  echo "mailbox_password=$(get web-password)"
   echo "demo_password=$(get demo-password)"
 } | openssl cms -encrypt -aes256 -outform PEM -out sealed.pem "$cert"
 rm -f "$cert"

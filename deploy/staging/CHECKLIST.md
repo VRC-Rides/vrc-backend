@@ -1,4 +1,4 @@
-# Private staging: one-page checklist
+# QA site (staging environment): one-page checklist
 
 One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything here uses
 **test keys only**. Nothing in this folder creates accounts, buys anything or deploys by itself.
@@ -15,8 +15,9 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
 2. `cd vrc-backend/deploy/staging`
 3. `cp stack.env.example .env` and `cp backend.env.example backend.env`; fill in both
    (never commit them; they are gitignored).
-   - `DB_PASSWORD`, `SECRET_KEY`, `STAGING_ACCESS_KEY`: long random values (`openssl rand -base64 32`).
-   - `STAGING_BASIC_HASH`: `docker run --rm caddy:2-alpine caddy hash-password` (web password prompt).
+   - `DB_PASSWORD`, `SECRET_KEY`: long random values (`openssl rand -base64 32`). `STAGING_ACCESS_KEY`
+     stays empty: QA sites are open to everyone.
+   - `STAGING_BASIC_HASH`: `docker run --rm caddy:2-alpine caddy hash-password` (test mailbox password, if Mailpit is added).
      The hash contains `$` signs: write it in single quotes, `STAGING_BASIC_HASH='$2a$14$...'`, or Docker
      Compose reads the `$` parts as variables and the password never matches.
    - Use the same `STAGING_ACCESS_KEY` in both files.
@@ -34,10 +35,10 @@ One Linux VM (2 vCPU, 4 GB RAM, 40 GB disk is enough) with Docker. Everything he
    `https://api.qa.example.com/api/webhooks/stripe/`, Accounts v2 thin events to `.../stripe/accounts/`.
    On AWS, `deploy/aws/up.sh` makes all three with the test key and stores their secrets.
 
-## Check it is private and safe
-- [ ] `https://qa.example.com` asks for the password and shows the **QA** banner.
-- [ ] `curl -I https://api.qa.example.com/api/vehicles/` returns **404** (no access key).
-- [ ] `curl -I https://qa.example.com/robots.txt` (with the password) shows `Disallow: /`;
+## Check it is open and safe
+- [ ] `https://qa.example.com` opens without a password and shows the **QA** banner.
+- [ ] `curl -I https://api.qa.example.com/api/vehicles/` returns **200**; `/api/auth/me/` returns **401**.
+- [ ] `curl -I https://qa.example.com/robots.txt` shows `Disallow: /`;
       every response has `X-Robots-Tag: noindex, nofollow`.
 - [ ] The API refuses to start with a live Stripe key, without `STAGING_ACCESS_KEY` or with
       `DEBUG=True` (`docker compose logs api` shows why).
@@ -67,7 +68,7 @@ and note the commits running now (`git -C ../.. rev-parse --short HEAD`, same fo
   3. `git checkout <previous commit>` in both repos, then `docker compose -f docker-compose.staging.yml up -d --build`.
   4. If step 2 fails (a migration that cannot be undone), restore the backup taken before the update (below)
      instead; anything saved since the update is lost.
-  Then check the site as in "Check it is private and safe".
+  Then check the site as in "Check it is open and safe".
 
 ## Restoring the live database (after data loss)
 1. `docker compose -f docker-compose.staging.yml stop api worker beat web`

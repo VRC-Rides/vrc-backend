@@ -1,11 +1,15 @@
-# Private QA test site on AWS (qa.vrcrides.com)
+# QA test site on AWS (qa.vrcrides.com)
 
 Website **https://qa.vrcrides.com**, API **https://api.qa.vrcrides.com**, test mailbox
-**https://qa.vrcrides.com/mail/** (same password). DeepTrics test sites are always `qa.<domain>` and
+**https://qa.vrcrides.com/mail/** (its own password, user `vrc`). DeepTrics test sites are always `qa.<domain>` and
 `api.qa.<domain>`. Internal names (stack `vrcrides-staging`, SSM `/vrcrides/staging/*`, roles, the
 `staging` GitHub environment and workflow) keep "staging": the CloudShell bootstrap depends on them.
 
-A password-protected copy of VRC Rides for testing with test keys only, in the VRC Rides AWS member
+An open copy of VRC Rides for testing, like the other DeepTrics QA sites: anyone can browse and sign up,
+admin pages need an admin login, private documents stay private, search engines are blocked and only
+Stripe test keys are allowed. It sends no real emails: they land in the test mailbox, and new accounts
+are confirmed at sign-up (`QA_AUTO_VERIFY_EMAIL`). Alerts and budget emails go to vrcrides@gmail.com.
+It runs in the VRC Rides AWS member
 account **830406157030**, region us-west-2 (Oregon). It follows the DeepTrics setup: own member account,
 access through a GitHub OIDC role made by a one-time StackSet from the management account (the NivasGo
 and BhojanGo method), DNS by hand in GoDaddy. No AWS key exists on any PC, server or in GitHub.
@@ -26,7 +30,7 @@ and BhojanGo method), DNS by hand in GoDaddy. No AWS key exists on any PC, serve
 
 Deploy keys are disabled in the VRC-Rides org, so the VM gets the code from the bucket
 `vrcrides-source-830406157030` (`up.sh` uploads vrc-backend; vrc-web's `staging-source` workflow uploads
-vrc-web). Test emails stay on the VM (Mailpit at `https://qa.vrcrides.com/mail/`, same password); none
+vrc-web). Test emails stay on the VM (Mailpit at `https://qa.vrcrides.com/mail/`, its own password); none
 reach real people.
 
 ## Monthly cost (estimate)
@@ -73,7 +77,7 @@ starts again by itself, data kept. `UseSpot=false` in the stack makes it on-dema
 | `vm` | Runs the given shell commands on the VM (`vm.sh`) |
 
 Passwords and keys live only in SSM Parameter Store under `/vrcrides/staging/` in account 830406157030:
-`web-password` (website and Mailpit, user `vrc`), `staging-access-key`, `demo-password`, deploy keys and the
+`web-password` (the test mailbox, user `vrc`), `demo-password`, deploy keys and the
 optional test keys.
 
 ## Keys (optional, later)

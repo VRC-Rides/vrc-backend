@@ -1,5 +1,8 @@
-# Test mailbox at https://<WEB_DOMAIN>/mail/ on the AWS QA site. Imported inside the website block,
-# so the website password covers it and no extra DNS record is needed.
+# Test mailbox at https://<WEB_DOMAIN>/mail/ on the AWS QA site. It holds password reset links, so it
+# has its own password (SSM web-password, user "vrc") even though the website is open.
 handle /mail* {
+	basic_auth {
+		{$STAGING_BASIC_USER} {$STAGING_BASIC_HASH}
+	}
 	reverse_proxy mailpit:8025
 }

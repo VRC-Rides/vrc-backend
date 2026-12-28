@@ -5,6 +5,7 @@ from datetime import timedelta
 from unittest.mock import patch
 
 from django.core import mail
+from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient, APITestCase
@@ -22,6 +23,21 @@ def _verify_token(message):
     match = re.search(r'/verify-email\?token=([\w:.\-]+)', message.body)
     assert match, message.body
     return match.group(1)
+
+
+@override_settings(QA_AUTO_VERIFY_EMAIL=True)
+class QaAutoVerifyTests(ImmediateEmailMixin, APITestCase):
+    """The QA site sends no real emails: new accounts there are confirmed at sign-up."""
+
+    def test_signup_is_confirmed_and_no_link_is_sent(self):
+        response = self.client.post('/api/auth/register/', {
+            'email': 'qa-new@test.com', 'password': 'Collector@1977', 'country': 'US', 'first_name': 'New',
+            'last_name': 'Member', 'accept_terms': True,
+        }, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(response.data['user']['email_verified'])
+        self.assertTrue(User.objects.get(email='qa-new@test.com').email_verified)
+        self.assertEqual(len(mail.outbox), 0)
 
 
 class SignupVerificationTests(ImmediateEmailMixin, APITestCase):

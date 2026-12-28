@@ -4,14 +4,21 @@ from django.core.exceptions import ImproperlyConfigured
 
 
 def check_environment(*, environment: str, stripe_secret_key: str, stripe_publishable_key: str,
-                      staging_access_key: str, debug: bool) -> None:
-    """Staging must be private, run with DEBUG off and use Stripe TEST keys only. Refuse to start otherwise."""
-    if (environment or '').lower() != 'staging':
+                      debug: bool, auto_verify_email: bool = False) -> None:
+    """Refuse to start with an unsafe mix of settings.
+
+    - Production never confirms new accounts automatically (QA_AUTO_VERIFY_EMAIL is for the QA site,
+      which sends no real emails).
+    - Staging (the QA site, open to everyone like the other DeepTrics QA sites) runs with DEBUG off
+      and Stripe TEST keys only. An access key (STAGING_ACCESS_KEY) is optional.
+    """
+    env = (environment or '').lower()
+    if env == 'production' and auto_verify_email:
+        raise ImproperlyConfigured('QA_AUTO_VERIFY_EMAIL is for test sites only, never production.')
+    if env != 'staging':
         return
     if (stripe_secret_key or '').startswith(('sk_live_', 'rk_live_')) or (stripe_publishable_key or '').startswith(
             'pk_live_'):
         raise ImproperlyConfigured('Staging must use Stripe test keys (sk_test_/pk_test_), never live keys.')
-    if not staging_access_key:
-        raise ImproperlyConfigured('Staging is private: set STAGING_ACCESS_KEY.')
     if debug:
         raise ImproperlyConfigured('Staging runs with DEBUG=False.')
