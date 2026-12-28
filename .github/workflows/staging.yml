@@ -9,7 +9,7 @@ on:
       task:
         description: What to do
         type: choice
-        options: [check, up, seed, restore-test, status, logins, stop, start, down, vm]
+        options: [check, up, ses, seed, restore-test, status, logins, stop, start, down, vm]
         default: check
       command:
         description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
@@ -60,6 +60,13 @@ jobs:
           STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
           STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
         run: bash up.sh
+      - name: ses
+        if: inputs.task == 'ses'
+        env:
+          # Space-separated addresses allowed to get real email from QA (environment secret, never in git).
+          SES_VERIFY_ADDRESSES: ${{ secrets.QA_EMAIL_ALLOW }}
+          SES_EVENTS_URL: ${{ vars.SES_EVENTS_URL }}
+        run: bash ses.sh
       - name: seed
         if: inputs.task == 'seed'
         run: |
