@@ -87,6 +87,9 @@ set_line backend.env QA_AUTO_VERIFY_EMAIL True
 # QA helpers: "Use sample documents" (approved automatically), the "Test payment, no real money" step while
 # there are no Stripe test keys, and the guest's trip link on screen. Refused by the API on the live site.
 set_line backend.env QA_TOOLS True
+# QA testers share a few addresses: allow more guest bookings per address per hour than live (6); the
+# per-email limit (3 an hour) and the short card-step hold stay as on the live site.
+set_line backend.env THROTTLE_GUEST_BOOKING 30/hour
 # VRC Rides' own address for the contact form and admin notices.
 set_line backend.env SUPPORT_EMAIL vrcrides@gmail.com
 set_line backend.env ADMIN_ALERT_EMAILS vrcrides@gmail.com
