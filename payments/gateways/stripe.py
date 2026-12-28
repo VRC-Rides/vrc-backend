@@ -66,13 +66,16 @@ class StripeGateway(PaymentGateway):
 
     # ---- rental charge ---------------------------------------------------
     def charge_customer(self, amount: Decimal, currency: str, metadata: dict, *, idempotency_key: str | None = None,
-                        customer_id: str | None = None) -> dict:
+                        customer_id: str | None = None, capture_method: str = 'automatic') -> dict:
         params = {
             'amount': to_minor(amount),
             'currency': currency.lower(),
             'metadata': metadata,
             'automatic_payment_methods': {'enabled': True},
         }
+        if capture_method == 'manual':
+            # Card hold: the bank authorizes now; capture_intent charges once the booking is approved.
+            params['capture_method'] = 'manual'
         if customer_id:
             params['customer'] = customer_id
             # Save the card so the separate deposit hold can be placed before pickup.
@@ -85,6 +88,11 @@ class StripeGateway(PaymentGateway):
 
     def cancel_intent(self, intent_id: str, *, idempotency_key: str) -> dict:
         intent = self._stripe.PaymentIntent.cancel(intent_id, idempotency_key=idempotency_key)
+        return self._intent_dict(intent)
+
+    def capture_intent(self, intent_id: str, *, idempotency_key: str) -> dict:
+        """Charge a held card (the whole authorized amount)."""
+        intent = self._stripe.PaymentIntent.capture(intent_id, idempotency_key=idempotency_key)
         return self._intent_dict(intent)
 
     def _intent_dict(self, intent) -> dict:

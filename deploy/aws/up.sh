@@ -34,6 +34,23 @@ put_secret() { aws ssm put-parameter --region "$REGION" --type SecureString --ov
 has_param() { aws ssm get-parameter --region "$REGION" --name "$P/$1" >/dev/null 2>&1; }
 get_secret() { aws ssm get-parameter --region "$REGION" --with-decryption --name "$P/$1" --query Parameter.Value --output text 2>/dev/null || true; }
 new_stripe_key=no
+# 2a. From GitHub (CI): environment secrets STRIPE_TEST_SECRET_KEY / STRIPE_TEST_PUBLISHABLE_KEY, test keys only.
+#     Stored when new or changed; an unset secret keeps what SSM has.
+for pair in "stripe-secret-key:${STRIPE_TEST_SECRET_KEY:-}" "stripe-publishable-key:${STRIPE_TEST_PUBLISHABLE_KEY:-}"; do
+  name="${pair%%:*}"; value="${pair#*:}"
+  [ -n "$value" ] || continue
+  case "$name:$value" in
+    *:sk_live*|*:rk_live*|*:pk_live*) echo "Live key refused. Test keys only." >&2; exit 1;;
+    stripe-secret-key:sk_test_*|stripe-secret-key:rk_test_*|stripe-publishable-key:pk_test_*) ;;
+    *) echo "$name from GitHub is not a Stripe test key." >&2; exit 1;;
+  esac
+  if [ "$(get_secret "$name")" != "$value" ]; then
+    put_secret "$name" "$value"
+    if [ "$name" = stripe-secret-key ]; then new_stripe_key=yes; fi
+    echo "$name updated from GitHub"
+  fi
+done
+unset pair value
 for name in stripe-secret-key stripe-publishable-key mapbox-token; do
   if [ "${NO_PROMPT:-0}" = 1 ]; then break; fi
   if [ "${CHANGE_KEYS:-0}" = 1 ] || ! has_param "$name"; then

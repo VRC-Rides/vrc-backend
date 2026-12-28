@@ -45,6 +45,8 @@ class ConversationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
         require_verified_email(request.user)
         data = ConversationStartSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        if request.user.is_guest and not data.validated_data.get('booking'):
+            raise PermissionDenied('Create an account to message sellers.')
         try:
             if data.validated_data.get('booking'):
                 booking = get_object_or_404(Booking.objects.select_related('vehicle__organization'),

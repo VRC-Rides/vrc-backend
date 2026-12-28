@@ -6,6 +6,8 @@ class Payment(models.Model):
 
     class Status(models.TextChoices):
         PENDING = 'pending', 'Pending'
+        # Card held (authorized, manual capture): not charged until the booking is approved.
+        AUTHORIZED = 'authorized', 'Card held'
         SUCCEEDED = 'succeeded', 'Succeeded'
         SUCCESS = 'success', 'Success (Legacy)'
         FAILED = 'failed', 'Failed'
@@ -47,6 +49,9 @@ class Payment(models.Model):
     commission_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     host_payout_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
     refunded_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    # Card hold: authorized at checkout, captured only when the booking is approved.
+    authorized_at = models.DateTimeField(null=True, blank=True)
+    captured_at = models.DateTimeField(null=True, blank=True)
 
     # Stripe charge + settlement (a CAD charge may settle in USD on the platform balance).
     charge_id = models.CharField(max_length=120, blank=True)
@@ -264,3 +269,22 @@ class PaymentWebhookEvent(models.Model):
 
     def __str__(self) -> str:
         return f'Webhook<{self.provider}:{self.event_id}>'
+
+
+class TestPaymentIntent(models.Model):
+    """QA only (payments/gateways/test_payments.py): a stand-in for a Stripe PaymentIntent while the QA
+    site has no Stripe test keys. No money moves. Refused outside staging/development."""
+
+    id = models.CharField(primary_key=True, max_length=60)
+    amount = models.DecimalField(max_digits=12, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    status = models.CharField(max_length=40, default='requires_payment_method')
+    capture_method = models.CharField(max_length=20, default='automatic')
+    captured_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    refunded_amount = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    metadata = models.JSONField(default=dict, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f'TestPaymentIntent<{self.id}:{self.status}>'

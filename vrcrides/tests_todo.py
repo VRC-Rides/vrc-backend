@@ -28,9 +28,14 @@ class TodoTests(APITestCase):
         self.renter = make_user(first_name='Riley')
 
     def book(self, **kw):
+        """A request-to-book whose card is held: it waits for the owner (card hold, 2026-12-28)."""
         start = kw.pop('start', days_from_now(10))
-        return create_booking(user=self.renter, vehicle=self.car, start_at=start,
-                              end_at=start + timedelta(days=kw.pop('days', 2)))
+        booking = create_booking(user=self.renter, vehicle=self.car, start_at=start,
+                                 end_at=start + timedelta(days=kw.pop('days', 2)))
+        if not self.car.instant_book:
+            Booking.objects.filter(pk=booking.pk).update(status='held', expires_at=timezone.now() + timedelta(hours=24))
+            booking.refresh_from_db()
+        return booking
 
     def get(self, user):
         self.client.force_authenticate(user)
@@ -47,7 +52,7 @@ class TodoTests(APITestCase):
 
     def test_owner_sees_request_renter_does_not(self):
         booking = self.book()
-        self.assertEqual(booking.status, 'requested')
+        self.assertEqual(booking.status, 'held')
         owner_res = self.get(self.owner)
         row = item(owner_res, 'booking_request')
         self.assertEqual(row['count'], 1)

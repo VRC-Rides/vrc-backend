@@ -1,11 +1,11 @@
 """
-Checks a renter must pass before paying (filled in by the trust phase):
-identity/licence for self-drive cars and insurance proof. Returns a list of
-human-readable blockers; empty means the renter may pay.
+Checks before the renter's card is held (trips/eligibility.py has the rules): license and insurance proof given,
+age and license expiry fine on the dates. Approval of those documents is checked before the card is charged.
+Returns human-readable blockers; empty means the card may be held.
 """
 
 
 def payment_blockers(booking) -> list[str]:
-    from trips.eligibility import renter_blockers
+    from trips.eligibility import hold_blockers
 
-    return renter_blockers(booking)
+    return hold_blockers(booking)

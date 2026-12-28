@@ -69,6 +69,11 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Only for accounts that existed before email verification: full access until then.
     email_verification_deadline = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # Guest checkout: one hidden account per guest booking (no password, cannot log in). It is reached
+    # only through the booking's private trip link; `guest_email` is where its emails go. The
+    # account's own `email` is a placeholder, so a guest never touches an existing account.
+    is_guest = models.BooleanField(default=False)
+    guest_email = models.EmailField(blank=True)
 
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -79,6 +84,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.email
+
+    @property
+    def contact_email(self) -> str:
+        """Where this account's emails go (a guest's real address, else the login email)."""
+        return self.guest_email if self.is_guest else self.email
 
     @property
     def is_platform_admin(self) -> bool:
@@ -94,6 +104,8 @@ class User(AbstractBaseUser, PermissionsMixin):
         from django.utils import timezone
 
         if self.email_verified or self.is_platform_admin:
+            return True
+        if self.is_guest:  # reached only through one trip's private link, limited to that trip
             return True
         return bool(self.email_verification_deadline and timezone.now() < self.email_verification_deadline)
 

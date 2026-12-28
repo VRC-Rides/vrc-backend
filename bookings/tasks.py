@@ -10,30 +10,27 @@ from .services import BookingError, mark_completed, transition
 logger = logging.getLogger(__name__)
 
 
-def _waiting_for_insurance_review(booking, now) -> bool:
-    """The payment window is paused while the renter's insurance proof is under
-    review (the renter cannot pay until it is verified), but never past pickup."""
-    from insurance.models import BookingInsurance
-    from trips.eligibility import insurance_satisfied
-
-    if booking.start_at <= now:
-        return False
-    under_review = BookingInsurance.objects.filter(
-        booking=booking, source=BookingInsurance.Source.RENTER_PROOF, status=BookingInsurance.Status.SUBMITTED,
-    ).exists()
-    return under_review and not insurance_satisfied(booking)
-
-
 @shared_task
 def expire_bookings() -> dict:
-    """Expire requests the owner did not answer (24h) and accepted bookings left
-    unpaid (60 min). For unpaid ones, the PaymentIntent is cancelled at Stripe
-    FIRST; if it turns out the payment already succeeded, the booking is confirmed
-    instead of expired (race handled)."""
-    from payments.services import cancel_pending_payments, mark_payment_succeeded
+    """Free the dates of bookings that were not finished in time.
+
+    * Card step not done within BOOKING_PAYMENT_WINDOW_MINUTES: the PaymentIntent is cancelled at Stripe FIRST; if the
+      card turns out to be held (or charged) already, that is recorded instead of expiring (race handled).
+    * Held card not approved by the deadline (owner, license, insurance): the hold is released, nothing is charged.
+    * Old `requested` bookings (made before the card hold) the owner did not answer.
+    Held bookings that are fully approved but not yet charged (a missed hook) are charged here."""
+    from payments.models import Payment
+    from payments.services import (
+        _resume,
+        cancel_pending_payments,
+        capture_held_booking,
+        mark_payment_succeeded,
+        release_booking_hold,
+    )
 
     now = timezone.now()
-    stats = {'requests_expired': 0, 'unpaid_expired': 0, 'confirmed_by_race': 0, 'held_for_review': 0}
+    stats = {'requests_expired': 0, 'unpaid_expired': 0, 'confirmed_by_race': 0, 'held_by_race': 0,
+             'holds_expired': 0, 'captured': 0}
 
     for booking_id in list(
         Booking.objects.filter(status=Booking.Status.REQUESTED, expires_at__lte=now).values_list('id', flat=True)
@@ -51,10 +48,14 @@ def expire_bookings() -> dict:
         ).values_list('id', flat=True)
     ):
         booking = Booking.objects.get(pk=booking_id)
-        if _waiting_for_insurance_review(booking, now):
-            stats['held_for_review'] += 1
-            continue
         try:
+            # A card held at the bank whose webhook has not arrived yet is recorded, not dropped.
+            for payment in Payment.objects.filter(booking=booking, status=Payment.Status.PENDING):
+                _resume(payment)
+            booking.refresh_from_db()
+            if booking.status not in (Booking.Status.AWAITING_PAYMENT, Booking.Status.CREATED):
+                stats['held_by_race'] += 1
+                continue
             raced = cancel_pending_payments(booking)
         except Exception:  # noqa: BLE001 - e.g. intent still processing; try next sweep
             logger.exception('Could not cancel pending payment for booking %s', booking_id)
@@ -71,7 +72,28 @@ def expire_bookings() -> dict:
             transition(booking_id, Booking.Status.EXPIRED, actor_role='system', reason='not paid in time')
         stats['unpaid_expired'] += 1
         _notify(booking, 'booking_expired')
+
+    for booking_id in list(Booking.objects.filter(status=Booking.Status.HELD).values_list('id', flat=True)):
+        try:
+            if capture_held_booking(booking_id):
+                stats['captured'] += 1
+                continue
+            booking = Booking.objects.get(pk=booking_id)
+            if booking.status == Booking.Status.HELD and booking.expires_at and booking.expires_at <= now:
+                if release_booking_hold(booking_id, to_status=Booking.Status.EXPIRED, reason='not approved in time',
+                                        event='booking_hold_expired'):
+                    stats['holds_expired'] += 1
+                    for owner in _owners(booking):
+                        _notify_user(owner, booking, 'owner_booking_expired')
+        except Exception:  # noqa: BLE001 - one bad booking never stops the sweep
+            logger.exception('Could not process held booking %s', booking_id)
     return stats
+
+
+def _owners(booking):
+    from .services import _owner_users
+
+    return _owner_users(booking)
 
 
 @shared_task
@@ -130,12 +152,16 @@ expire_abandoned_bookings = expire_bookings
 
 
 def _notify(booking, event):
+    _notify_user(booking.user, booking, event)
+
+
+def _notify_user(user, booking, event):
     try:
         from notifications.services import notify
 
         from .services import local_day
 
-        notify(user=booking.user, event=event, context={
+        notify(user=user, event=event, context={
             'booking_id': booking.id, 'vehicle_name': booking.vehicle.name,
             'start_date': local_day(booking.vehicle, booking.start_at), 'end_date': local_day(booking.vehicle, booking.end_at)})
     except Exception:  # noqa: BLE001

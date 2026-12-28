@@ -18,6 +18,15 @@ from trips.views import DamageClaimViewSet, ReviewViewSet, TripPhotoView
 from organizations.views import OrganizationViewSet
 from assets.views import MapMetaView, PackageViewSet, RegionsView, VehicleViewSet
 from assets.search_views import PlaceSuggestionsView, SearchSummaryView
+from bookings.guest_views import (
+    CheckoutView,
+    GuestBookingView,
+    GuestClaimView,
+    GuestKeepView,
+    GuestTripLostView,
+    GuestTripReplaceView,
+    GuestTripView,
+)
 from bookings.views import BookingViewSet
 from payments.connect_views import OrganizationPayoutViewSet
 from payments.views import AdminDisputeViewSet, AdminRefundViewSet, DepositViewSet, PaymentViewSet, RazorpayWebhookView, StripeAccountEventsWebhookView, StripeWebhookView
@@ -27,7 +36,9 @@ from marketplace.views import FavoriteViewSet, OfferViewSet, SaleListingViewSet,
 from messaging.views import ConversationViewSet, ReportViewSet
 from adminops.views import AnalyticsSnapshotViewSet, AuditLogViewSet, ContactView
 
+# No API root listing outside development (it is a developer page).
 router = DefaultRouter()
+router.include_root_view = settings.DEBUG
 router.register('users', UserViewSet)
 router.register('kyc', KYCProfileViewSet, basename='kycprofile')
 router.register('licenses', DriverLicenseViewSet, basename='license')
@@ -78,6 +89,13 @@ urlpatterns = [
     path('api/search/', SearchSummaryView.as_view(), name='search_summary'),
     path('api/places/', PlaceSuggestionsView.as_view(), name='place_suggestions'),
     path('api/trip-photos/<str:kind>/<int:pk>/', TripPhotoView.as_view(), name='trip_photo'),
+    path('api/checkout/', CheckoutView.as_view(), name='checkout'),
+    path('api/guest/bookings/', GuestBookingView.as_view(), name='guest_bookings'),
+    path('api/guest/trip/', GuestTripView.as_view(), name='guest_trip'),
+    path('api/guest/trip/replace/', GuestTripReplaceView.as_view(), name='guest_trip_replace'),
+    path('api/guest/trip/lost/', GuestTripLostView.as_view(), name='guest_trip_lost'),
+    path('api/guest/trip/keep/', GuestKeepView.as_view(), name='guest_trip_keep'),
+    path('api/guest/trip/claim/', GuestClaimView.as_view(), name='guest_trip_claim'),
     path('api/', include(router.urls)),
 ]
 if settings.RAZORPAY_ENABLED:  # legacy India gateway; off for the US/Canada launch

@@ -11,7 +11,8 @@ class RegisterSerializer(serializers.Serializer):
 
     email = serializers.EmailField(required=True, max_length=254)
     password = serializers.CharField(required=True, write_only=True, min_length=8, max_length=128)
-    country = serializers.ChoiceField(required=True, choices=[User.Country.US, User.Country.CA])
+    # Asked later, when a booking or a listing needs it (short sign-up, 2026-12-28).
+    country = serializers.ChoiceField(required=False, default=User.Country.US, choices=[User.Country.US, User.Country.CA])
     first_name = serializers.CharField(required=False, allow_blank=True, max_length=120)
     last_name = serializers.CharField(required=False, allow_blank=True, max_length=120)
     phone_number = serializers.CharField(required=False, allow_blank=True, max_length=20)

@@ -45,11 +45,14 @@ ENVIRONMENT = os.getenv('ENVIRONMENT', 'production' if not DEBUG else 'developme
 STAGING_ACCESS_KEY = os.getenv('STAGING_ACCESS_KEY', '')
 # QA site only (it sends no real emails): new accounts are confirmed at sign-up. Refused in production.
 QA_AUTO_VERIFY_EMAIL = os.getenv('QA_AUTO_VERIFY_EMAIL', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
+# QA site only: sample documents approved automatically, a "Test payment, no real money" step while there are no
+# Stripe test keys, and the guest's private trip link shown on screen. Refused outside staging/development.
+QA_TOOLS = os.getenv('QA_TOOLS', 'False').strip().lower() in {'1', 'true', 'yes', 'on'}
 from vrcrides.environment import check_environment  # noqa: E402
 
 check_environment(environment=ENVIRONMENT, stripe_secret_key=os.getenv('STRIPE_SECRET_KEY', ''),
                   stripe_publishable_key=os.getenv('STRIPE_PUBLISHABLE_KEY', ''),
-                  debug=DEBUG, auto_verify_email=QA_AUTO_VERIFY_EMAIL)
+                  debug=DEBUG, auto_verify_email=QA_AUTO_VERIFY_EMAIL, qa_tools=QA_TOOLS)
 ALLOWED_HOSTS = [host.strip() for host in os.getenv('ALLOWED_HOSTS', '127.0.0.1,localhost').split(',') if host.strip()]
 
 # Fail fast in production if SECRET_KEY was not changed from the insecure default.
@@ -195,9 +198,16 @@ REST_FRAMEWORK = {
     # Unset = DRF trusts the header as sent; set it in staging/production so rate limits use the real IP.
     'NUM_PROXIES': int(os.environ['NUM_PROXIES']) if os.getenv('NUM_PROXIES', '').strip() else None,
     'DEFAULT_FILTER_BACKENDS': ['django_filters.rest_framework.DjangoFilterBackend'],
+    # The browsable API (developer HTML pages) only while developing; QA and live answer JSON only.
+    'DEFAULT_RENDERER_CLASSES': (
+        ('rest_framework.renderers.JSONRenderer', 'rest_framework.renderers.BrowsableAPIRenderer')
+        if DEBUG else ('rest_framework.renderers.JSONRenderer',)
+    ),
     'DEFAULT_AUTHENTICATION_CLASSES': (
         'vrcrides.authentication.CookieJWTAuthentication',
         'vrcrides.authentication.VersionedJWTAuthentication',
+        # A guest's private trip link (Authorization: Trip <token>), only on that trip's endpoints.
+        'bookings.guest_auth.TripLinkAuthentication',
     ),
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
@@ -228,6 +238,9 @@ REST_FRAMEWORK = {
         'reports': os.getenv('THROTTLE_REPORTS', '10/hour'),
         'uploads': os.getenv('THROTTLE_UPLOADS', '60/hour'),
         'contact': os.getenv('THROTTLE_CONTACT', '5/hour'),
+        'guest_booking': os.getenv('THROTTLE_GUEST_BOOKING', '6/hour'),
+        'guest_booking_email': os.getenv('THROTTLE_GUEST_BOOKING_EMAIL', '3/hour'),
+        'guest_link': os.getenv('THROTTLE_GUEST_LINK', '10/hour'),
     },
 }
 
@@ -343,7 +356,14 @@ RAZORPAY_ENABLED = _flag('RAZORPAY_ENABLED', 'false')  # India is out of scope f
 BOOKINGS_REQUIRE_INSURANCE = _flag('BOOKINGS_REQUIRE_INSURANCE', 'true')
 BOOKING_REQUEST_EXPIRY_HOURS = int(os.getenv('BOOKING_REQUEST_EXPIRY_HOURS', '24'))
 ADMIN_LOGIN_ATTEMPTS = os.getenv('ADMIN_LOGIN_ATTEMPTS', '5/15m')
-BOOKING_PAYMENT_WINDOW_MINUTES = int(os.getenv('BOOKING_PAYMENT_WINDOW_MINUTES', '60'))
+# The card step: the dates are held only this long until the card is held (guards against fake bookings).
+BOOKING_PAYMENT_WINDOW_MINUTES = int(os.getenv('BOOKING_PAYMENT_WINDOW_MINUTES', '20'))
+# After the card is held: how long the owner and the license/insurance review have to approve (never past pickup).
+BOOKING_APPROVAL_HOURS = int(os.getenv('BOOKING_APPROVAL_HOURS', '24'))
+# A card hold is valid at the bank for about 7 days; never wait longer than this.
+BOOKING_HOLD_MAX_HOURS = int(os.getenv('BOOKING_HOLD_MAX_HOURS', '144'))
+# Private trip links for guests stay valid this long after the return date.
+GUEST_LINK_DAYS_AFTER_TRIP = int(os.getenv('GUEST_LINK_DAYS_AFTER_TRIP', '30'))
 PAYOUT_DELAY_HOURS = int(os.getenv('PAYOUT_DELAY_HOURS', '24'))
 # After Stripe refuses owner account creation for a platform reason, owners see
 # "temporarily unavailable" for this long, then may try again.

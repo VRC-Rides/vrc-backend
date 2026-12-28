@@ -56,6 +56,9 @@ jobs:
         env:
           NO_PROMPT: "1"
           ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          # Optional Stripe TEST keys (environment secrets); up.sh refuses live keys.
+          STRIPE_TEST_SECRET_KEY: ${{ secrets.STRIPE_TEST_SECRET_KEY }}
+          STRIPE_TEST_PUBLISHABLE_KEY: ${{ secrets.STRIPE_TEST_PUBLISHABLE_KEY }}
         run: bash up.sh
       - name: seed
         if: inputs.task == 'seed'

@@ -11,7 +11,7 @@ from .models import Package, Vehicle, VehicleImage
 
 PUBLIC_FIELDS = [
     'id', 'name', 'year', 'make', 'model', 'trim', 'era', 'category', 'description', 'mileage', 'distance_unit',
-    'transmission', 'fuel', 'condition', 'capacity', 'seats', 'country', 'state', 'city', 'timezone',
+    'transmission', 'fuel', 'condition', 'capacity', 'seats', 'country', 'state', 'city', 'timezone', 'timezone_label',
     'min_renter_age', 'daily_distance_limit', 'drive_mode', 'currency', 'daily_rate', 'weekend_rate', 'min_days',
     'security_deposit', 'cancellation_policy', 'instant_book', 'is_active', 'created_at', 'images', 'owner',
     'addons', 'for_sale_listing_id', 'approx_latitude', 'approx_longitude',
@@ -80,11 +80,17 @@ class VehiclePublicSerializer(serializers.ModelSerializer):
     owner = serializers.SerializerMethodField()
     addons = serializers.SerializerMethodField()
     for_sale_listing_id = serializers.SerializerMethodField()
+    timezone_label = serializers.SerializerMethodField()
 
     class Meta:
         model = Vehicle
         fields = PUBLIC_FIELDS
         read_only_fields = PUBLIC_FIELDS
+
+    def get_timezone_label(self, obj):
+        from vrcrides.timezones import timezone_label
+
+        return timezone_label(obj.timezone)
 
     def get_images(self, obj):
         return VehicleImageSerializer(obj.images.all(), many=True, context=self.context).data

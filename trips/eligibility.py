@@ -1,5 +1,9 @@
 """
-Checks a renter must pass before paying.
+Checks a renter must pass before the card is charged.
+
+Card hold (2026-12-28): the renter gives details, documents and card in one visit. `hold_blockers` are what must be
+in place before the card can be HELD (license and insurance proof submitted, age and expiry fine on the dates given);
+`renter_blockers` are what must be APPROVED before the held card is charged. A refusal releases the hold.
 
 Self-drive cars: the renter's driving licence must be approved, the renter must
 be at least the car's minimum age on the pickup day (car's local time zone), and
@@ -9,9 +13,8 @@ licence checks.
 Insurance (when BOOKINGS_REQUIRE_INSURANCE is on, the default): the booking must
 be covered by the owner's verified policy for the car on those dates, or the
 renter's own insurance proof for this booking must be VERIFIED by an admin.
-Proof waiting for review does not count, but while it is under review the
-booking's payment window is paused (bookings.tasks.expire_bookings) and it
-restarts when the admin decides. VRC Rides itself provides no coverage.
+Proof waiting for review does not count for the charge, but it is enough to
+hold the card. VRC Rides itself provides no coverage.
 """
 
 from zoneinfo import ZoneInfo
@@ -84,10 +87,7 @@ def renter_blockers(booking) -> list[str]:
     if settings.BOOKINGS_REQUIRE_INSURANCE and not insurance_satisfied(booking):
         status = insurance_status(booking)
         if status == 'submitted':
-            blockers.append(
-                'Your insurance proof is waiting for review. We will email you when it is checked; '
-                'your booking is held until then.'
-            )
+            blockers.append('Your insurance proof is waiting for review.')
         elif status == 'rejected':
             blockers.append('Your insurance proof was not accepted. Upload a valid proof on the booking page.')
         else:
@@ -105,7 +105,8 @@ def insurance_status(booking) -> str | None:
 
 
 def requirements(booking) -> dict:
-    """What the renter still needs to do before paying (for the checkout screen)."""
+    """What the renter still needs to do (checkout screen): `blockers` stop the card hold; `approval_blockers`
+    are what must be approved before the held card is charged."""
     from users.models import DriverLicense
 
     licence = DriverLicense.objects.filter(user=booking.user).first()
@@ -115,5 +116,57 @@ def requirements(booking) -> dict:
         'insurance_required': bool(settings.BOOKINGS_REQUIRE_INSURANCE),
         'insurance_ok': insurance_satisfied(booking) if settings.BOOKINGS_REQUIRE_INSURANCE else True,
         'insurance_status': insurance_status(booking),
-        'blockers': renter_blockers(booking),
+        'blockers': hold_blockers(booking),
+        'approval_blockers': renter_blockers(booking),
+        'awaiting': awaiting(booking) if booking.status == 'held' else [],
     }
+
+
+def _licence_dates_blockers(booking, licence) -> list[str]:
+    vehicle = booking.vehicle
+    tz = ZoneInfo(vehicle.timezone or 'UTC')
+    blockers = []
+    if licence.age_on(booking.start_at.astimezone(tz).date()) < vehicle.min_renter_age:
+        blockers.append(f'You must be at least {vehicle.min_renter_age} on the pickup day to drive this car.')
+    if licence.expiry_date < booking.end_at.astimezone(tz).date():
+        blockers.append("Your driver's license must be valid through the return date.")
+    return blockers
+
+
+def hold_blockers(booking) -> list[str]:
+    """What stops the card from being held now. Everything here can be done in the same visit."""
+    from insurance.models import BookingInsurance
+    from users.models import DriverLicense
+
+    blockers = []
+    if booking.vehicle.drive_mode == 'self_drive':
+        licence = DriverLicense.objects.filter(user=booking.user).first()
+        if licence is None:
+            blockers.append("Add your driver's license to book this self-drive car.")
+        elif licence.status == DriverLicense.Status.REJECTED:
+            blockers.append("Your driver's license was not approved. Upload a new one to book.")
+        else:
+            blockers.extend(_licence_dates_blockers(booking, licence))
+    if settings.BOOKINGS_REQUIRE_INSURANCE and not insurance_satisfied(booking):
+        status = insurance_status(booking)
+        if status == BookingInsurance.Status.REJECTED:
+            blockers.append('Your insurance proof was not accepted. Upload a valid proof to book.')
+        elif status != BookingInsurance.Status.SUBMITTED:
+            blockers.append("The owner's insurance does not cover these dates: add proof of your own insurance.")
+    return blockers
+
+
+def awaiting(booking) -> list[str]:
+    """What a held booking still waits for before the card is charged: owner, license, insurance."""
+    from users.models import DriverLicense
+
+    waits = []
+    if booking.owner_approved_at is None:
+        waits.append('owner')
+    if booking.vehicle.drive_mode == 'self_drive':
+        licence = DriverLicense.objects.filter(user=booking.user).first()
+        if licence is None or licence.status != DriverLicense.Status.APPROVED:
+            waits.append('license')
+    if settings.BOOKINGS_REQUIRE_INSURANCE and not insurance_satisfied(booking):
+        waits.append('insurance')
+    return waits

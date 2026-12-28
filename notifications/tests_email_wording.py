@@ -23,7 +23,7 @@ class EmailWordingTests(SimpleTestCase):
         self.assertIn('Riley wrote:\n\n"Hi Sam, 10 works."', body)
 
     def test_declined_and_expired_subjects_name_the_car(self):
-        self.assertEqual(render('booking_declined', TRIP)[0], 'Request declined: 1977 Chevrolet Corvette')
+        self.assertEqual(render('booking_declined', TRIP)[0], 'Booking not approved: 1977 Chevrolet Corvette')
         self.assertEqual(render('booking_expired', TRIP)[0], 'Booking expired: 1977 Chevrolet Corvette')
 
     @override_settings(BOOKING_PAYMENT_WINDOW_MINUTES=45, BOOKING_REQUEST_EXPIRY_HOURS=12)
@@ -34,7 +34,8 @@ class EmailWordingTests(SimpleTestCase):
         self.assertEqual(render('booking_accepted', TRIP)[0], 'Request accepted: pay within 45 minutes')
         self.assertIn('within 45 minutes', render('booking_accepted', TRIP)[1])
         self.assertIn('They have 12 hours to answer', render('booking_requested', TRIP)[1])
-        self.assertIn('within 12 hours', render('owner_booking_request', TRIP)[1])
+        self.assertIn('by Jan 9, 2027, 10:00 AM, Mountain time',
+                      render('owner_booking_request', dict(TRIP, deadline='Jan 9, 2027, 10:00 AM, Mountain time'))[1])
 
     @override_settings(PAYOUT_DELAY_HOURS=48)
     def test_owner_confirmation_says_when_the_payout_will_be_sent(self):

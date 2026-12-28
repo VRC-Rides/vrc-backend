@@ -12,6 +12,26 @@ from .models import NotificationTask
 logger = logging.getLogger(__name__)
 
 
+def _guest_links(task, ctx: dict, body: str) -> str:
+    """A guest has no account pages: every link in their email opens their private trip link instead. The link
+    is made now, at sending, and never stored in the notification row."""
+    user = task.user
+    if not (user and user.is_guest and ctx.get("booking_id")):
+        return body
+    import re
+
+    from bookings.guest import issue_link
+    from bookings.models import Booking
+
+    booking = Booking.objects.filter(pk=ctx["booking_id"], user=user).first()
+    if booking is None:
+        return body
+    token = issue_link(booking, proven=True)
+    base = getattr(settings, "FRONTEND_BASE_URL", "http://localhost:3000").rstrip("/")
+    trip_url = f"{base}/trip/{token}"
+    return re.sub(re.escape(base) + r"/(dashboard|booking)[^\s]*", trip_url, body)
+
+
 @shared_task(
     bind=True,
     autoretry_for=(Exception,),
@@ -40,6 +60,7 @@ def deliver_notification(self, task_id: int) -> None:
 
     try:
         subject, body = render(event, ctx)
+        body = _guest_links(task, ctx, body)
         send_mail(
             subject=subject,
             message=body,
