@@ -139,6 +139,7 @@ class SeedQaAccountsTests(TestCase):
         from notifications.models import NotificationTask
 
         out = StringIO()
+        self.enterContext(mock.patch.dict(os.environ, {'STRIPE_SECRET_KEY': ''}))  # QA test payments (no key)
         with mock.patch.dict(os.environ, {'ALLOW_DEMO_SEED': 'yes'}):
             call_command('seed_demo_data', stdout=StringIO())
         with mock.patch.dict(os.environ, self.ENV):
