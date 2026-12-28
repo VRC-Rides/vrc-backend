@@ -315,6 +315,20 @@ class TripDetailsTests(Base):
         data = self.get()
         self.assertEqual((data['deposit_state'], data['deposit_text']), ('none', 'No deposit is held.'))
 
+    def test_deposit_text_speaks_to_the_viewer(self):
+        """The renter reads 'your card'; the owner reads 'the renter's card', never 'your card'."""
+        from payments.models import Deposit
+
+        self.assertIn('on your card', self.get()['deposit_text'])
+        self.client.force_authenticate(self.owner)
+        self.assertIn("on the renter's card", self.get()['deposit_text'])
+        self.assertNotIn('your card', self.get()['deposit_text'])
+        dep = Deposit.objects.create(user=self.renter, booking=self.booking, amount=Decimal('500'),
+                                     status=Deposit.Status.AUTHORIZED)
+        self.assertIn("held on the renter's card", self.get()['deposit_text'])
+        Deposit.objects.filter(pk=dep.pk).update(status=Deposit.Status.RELEASED)
+        self.assertNotIn('Your bank', self.get()['deposit_text'])
+
     def test_times_are_shown(self):
         data = self.get()
         self.assertEqual((data['start_time_text'], data['end_time_text']), ('10:00 AM', '4:00 PM'))

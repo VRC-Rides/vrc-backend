@@ -177,24 +177,28 @@ class BookingSerializer(serializers.ModelSerializer):
         text = money_text(obj.currency, amount)
         lead = settings.DEPOSIT_AUTH_LEAD_HOURS
         deposit = self._deposit(obj)
+        # The renter reads "your card"; the owner and admins read about the renter's.
+        mine = self.get_viewer_role(obj) in (None, 'renter')
+        card = 'your card' if mine else "the renter's card"
+        bank = 'Your bank' if mine else "The renter's bank"
         if deposit is None:
             if obj.status in ended:
                 return 'none', 'No deposit is held.'
-            return 'will_hold', (f'We hold the {text} deposit on your card {lead} hours before pickup and release '
+            return 'will_hold', (f'We hold the {text} deposit on {card} {lead} hours before pickup and release '
                                  f'it after the car is returned. It is not charged unless there is damage.')
         status = deposit.status
         if status == Deposit.Status.AUTHORIZED:
-            return 'held', f'The {text} deposit is held on your card. We release it after the car is returned.'
+            return 'held', f'The {text} deposit is held on {card}. We release it after the car is returned.'
         if status == Deposit.Status.CAPTURED:
             return 'captured', (f'{money_text(obj.currency, deposit.captured_amount)} of the {text} deposit was charged '
                                 f'after a damage claim. The rest was released.')
         if status == Deposit.Status.RELEASED:
-            return 'released', f'The {text} deposit was released. Your bank may take a few days to show it.'
+            return 'released', f'The {text} deposit was released. {bank} may take a few days to show it.'
         if obj.status in ended or status == Deposit.Status.CANCELED:
             return 'none', 'No deposit is held.'
         if status == Deposit.Status.FAILED:
-            return 'failed', f'We could not hold the {text} deposit on your card. Please contact the owner or support.'
-        return 'will_hold', (f'We hold the {text} deposit on your card {lead} hours before pickup and release it '
+            return 'failed', f'We could not hold the {text} deposit on {card}. Please contact the owner or support.'
+        return 'will_hold', (f'We hold the {text} deposit on {card} {lead} hours before pickup and release it '
                              f'after the car is returned. It is not charged unless there is damage.')
 
     def _clock(self, obj, moment):
