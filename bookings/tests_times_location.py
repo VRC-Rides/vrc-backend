@@ -9,7 +9,7 @@ from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from bookings.availability import day_states, nearest_windows
+from bookings.availability import day_states, free_alternatives, nearest_windows
 from bookings.models import Booking
 from bookings.pricing import compute_quote, rental_days
 from vrcrides.testing import make_car, make_org, make_user
@@ -205,11 +205,44 @@ class SuggestionTests(Base):
         self.assertTrue(first['distance_text'].endswith('away'))
         self.assertNotIn('address_line', first)
 
+    def test_a_fully_booked_car_costs_a_few_queries_not_hundreds(self):
+        # Booked every other two days for four months: the search walks far but reads the database once.
+        for n in range(3, 120, 2):
+            held(self.car, local(self.day + timedelta(days=n), 9), local(self.day + timedelta(days=n + 1), 17))
+        start, end = local(self.day, 10), local(self.day + timedelta(days=2), 10)
+        with self.assertNumQueries(2):
+            nearest_windows(self.car, start, end)
+
+    def test_other_cars_are_checked_with_a_fixed_number_of_queries(self):
+        for n in range(12):
+            make_car(self.org, timezone='America/Boise', city='Boise', daily_rate='90.00',
+                     approx_latitude=Decimal('43.6'), approx_longitude=Decimal('-116.2'))
+        start, end = local(self.day, 10), local(self.day + timedelta(days=2), 10)
+        free_alternatives(self.car, start, end)  # warm any one-time lookups
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            free_alternatives(self.car, start, end)
+        self.assertLessEqual(len(ctx.captured_queries), 12, f"{len(ctx.captured_queries)} queries for 12 cars")
+
     def test_free_time_has_no_suggestions(self):
         r = self.checkout(start_date=(self.day + timedelta(days=10)).isoformat(),
                           end_date=(self.day + timedelta(days=12)).isoformat())
         self.assertTrue(r.data['available'])
         self.assertEqual((r.data['nearest'], r.data['alternatives']), ([], []))
+
+
+class OldAppSlotsTests(Base):
+    """available_slots (used by older apps) only suggests ranges that really can be booked, gap included."""
+
+    def test_every_suggested_range_can_be_booked(self):
+        held(self.car, local(self.day + timedelta(days=3), 10), local(self.day + timedelta(days=5), 10))
+        slots = self.client.get(f'/api/vehicles/{self.car.id}/available_slots/',
+                                {'after': self.day.isoformat(), 'slot_days': 3, 'limit': 4}).data
+        self.assertTrue(slots)
+        for slot in slots:
+            r = self.checkout(start_date=slot['start_date'], end_date=slot['end_date'])
+            self.assertTrue(r.data['available'], (slot, r.data.get('problems')))
 
 
 class LocationTests(Base):

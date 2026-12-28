@@ -389,32 +389,25 @@ class VehicleViewSet(ModelViewSet):
         limit = max(1, min(20, _int(request.query_params.get('limit')) or 5))
         after_date = parse_date(request.query_params.get('after', '').strip()) or timezone.now().date()
         after_date = max(after_date, timezone.now().date() + timedelta(days=1))
-        start_dt = timezone.make_aware(datetime.combine(after_date, time.min))
-        end_search = start_dt + timedelta(days=120)
-        busy = [
-            (s, e) for s, e in Booking.objects.filter(
-                vehicle=vehicle, status__in=Booking.HOLDING_STATUSES, start_at__lt=end_search, end_at__gt=start_dt,
-            ).values_list('start_at', 'end_at')
-        ]
-        for block in vehicle.blocked_dates.filter(end_date__gte=after_date):
-            busy.append((
-                timezone.make_aware(datetime.combine(block.start_date, time.min)),
-                timezone.make_aware(datetime.combine(block.end_date + timedelta(days=1), time.min)),
-            ))
-        busy.sort()
+        # Same rules as a date-only booking: the default pickup time, the owner's hours and the gap between trips.
+        from bookings import availability as av
+
+        at = av.default_time(vehicle)
+        last_date = after_date + timedelta(days=120)
+        busy = av.busy_intervals(vehicle, av.local_dt(vehicle, after_date, time.min),
+                                 av.local_dt(vehicle, last_date + timedelta(days=slot_days + 1), time.min))
+        now = timezone.now()
         slots = []
-        cursor = start_dt
-        while len(slots) < limit and cursor < end_search:
-            slot_end = cursor + timedelta(days=slot_days)
-            clash = next(((s, e) for s, e in busy if cursor < e and slot_end > s), None)
-            if clash is None:
-                slots.append({
-                    'start_date': cursor.date().isoformat(),
-                    'end_date': slot_end.date().isoformat(),
-                })
-                cursor = slot_end
+        day = after_date
+        while len(slots) < limit and day < last_date:
+            s_at = av.local_dt(vehicle, day, at)
+            e_at = av.local_dt(vehicle, day + timedelta(days=slot_days), at)
+            if av.free_given(vehicle, busy, s_at, e_at, now):
+                slots.append({'start_date': day.isoformat(),
+                              'end_date': (day + timedelta(days=slot_days)).isoformat()})
+                day += timedelta(days=slot_days)
             else:
-                cursor = timezone.make_aware(datetime.combine((clash[1] + timedelta(hours=23)).date(), time.min))
+                day += timedelta(days=1)
         return Response(slots)
 
 

@@ -82,18 +82,47 @@ def check_times(vehicle, start_at: datetime, end_at: datetime) -> None:
 
 def busy_intervals(vehicle, start: datetime, end: datetime, *, exclude_id=None) -> list[tuple[datetime, datetime]]:
     """Taken time between start and end: trips widened by the turnaround gap, and owner blocks (whole days)."""
-    gap = timedelta(hours=vehicle.turnaround_hours or 0)
-    rows = Booking.objects.filter(vehicle=vehicle, status__in=Booking.HOLDING_STATUSES,
-                                  start_at__lt=end + gap, end_at__gt=start - gap)
+    return busy_for_many([vehicle], start, end, exclude_id=exclude_id)[vehicle.pk]
+
+
+def busy_for_many(vehicles, start: datetime, end: datetime, *, exclude_id=None) -> dict:
+    """busy_intervals for several cars with two queries in all: {vehicle id: [(start, end), ...]}."""
+    from .models import BlockedDate
+
+    cars = {v.pk: v for v in vehicles}
+    widest = timedelta(hours=max([v.turnaround_hours or 0 for v in cars.values()] or [0]))
+    rows = Booking.objects.filter(vehicle_id__in=cars, status__in=Booking.HOLDING_STATUSES,
+                                  start_at__lt=end + widest, end_at__gt=start - widest)
     if exclude_id:
         rows = rows.exclude(pk=exclude_id)
-    busy = [(s - gap, e + gap) for s, e in rows.values_list('start_at', 'end_at')]
-    tz = tz_of(vehicle)
-    first, last = start.astimezone(tz).date(), end.astimezone(tz).date()
-    for b in vehicle.blocked_dates.filter(start_date__lte=last, end_date__gte=first):
-        busy.append((datetime.combine(b.start_date, time.min, tzinfo=tz),
-                     datetime.combine(b.end_date + timedelta(days=1), time.min, tzinfo=tz)))
-    return _merge(busy)
+    busy = {pk: [] for pk in cars}
+    for vid, s, e in rows.values_list('vehicle_id', 'start_at', 'end_at'):
+        gap = timedelta(hours=cars[vid].turnaround_hours or 0)
+        busy[vid].append((s - gap, e + gap))
+    # Blocks are local dates; a day either side covers every time zone.
+    first, last = (start - timedelta(days=1)).date(), (end + timedelta(days=1)).date()
+    for vid, d1, d2 in BlockedDate.objects.filter(vehicle_id__in=cars, start_date__lte=last,
+                                                  end_date__gte=first).values_list('vehicle_id', 'start_date',
+                                                                                    'end_date'):
+        tz = tz_of(cars[vid])
+        busy[vid].append((datetime.combine(d1, time.min, tzinfo=tz),
+                          datetime.combine(d2 + timedelta(days=1), time.min, tzinfo=tz)))
+    return {pk: _merge(items) for pk, items in busy.items()}
+
+
+def _overlaps(busy, start_at, end_at) -> bool:
+    return any(s < end_at and e > start_at for s, e in busy)
+
+
+def free_given(vehicle, busy, start_at, end_at, now) -> bool:
+    """is_free with the car's busy time already loaded."""
+    if start_at <= now:
+        return False
+    try:
+        check_times(vehicle, start_at, end_at)
+    except TimeError:
+        return False
+    return not _overlaps(busy, start_at, end_at)
 
 
 def _merge(intervals):
@@ -108,19 +137,14 @@ def _merge(intervals):
 
 def conflicts(vehicle, start_at: datetime, end_at: datetime, *, exclude_id=None) -> bool:
     """True when [start_at, end_at] touches another trip's time plus its turnaround gap, or an owner block."""
-    return any(s < end_at and e > start_at
-               for s, e in busy_intervals(vehicle, start_at, end_at, exclude_id=exclude_id))
+    return _overlaps(busy_intervals(vehicle, start_at, end_at, exclude_id=exclude_id), start_at, end_at)
 
 
 def is_free(vehicle, start_at, end_at, *, now=None) -> bool:
     now = now or timezone.now()
     if start_at <= now:
         return False
-    try:
-        check_times(vehicle, start_at, end_at)
-    except TimeError:
-        return False
-    return not conflicts(vehicle, start_at, end_at)
+    return free_given(vehicle, busy_intervals(vehicle, start_at, end_at), start_at, end_at, now)
 
 
 def day_states(vehicle, first: date, last: date) -> tuple[list, dict]:
@@ -160,13 +184,15 @@ def nearest_windows(vehicle, start_at, end_at) -> list[dict]:
     from .services import local_day
 
     now = timezone.now()
+    reach = timedelta(days=SEARCH_DAYS + 1)
+    busy = busy_intervals(vehicle, max(now, start_at - reach), end_at + reach)  # read once, tested in memory
     found = []
     for when, step in (('before', -1), ('after', 1)):
         for n in range(1, SEARCH_DAYS + 1):
             s, e = _shifted(vehicle, start_at, end_at, step * n)
             if when == 'before' and s <= now:
                 break
-            if is_free(vehicle, s, e, now=now):
+            if free_given(vehicle, busy, s, e, now):
                 tz = tz_of(vehicle)
                 ls, le = s.astimezone(tz), e.astimezone(tz)
                 found.append({
@@ -182,7 +208,6 @@ def nearest_windows(vehicle, start_at, end_at) -> list[dict]:
 def free_alternatives(vehicle, start_at, end_at, *, limit=6, candidates=60) -> list:
     """Other public cars free for exactly these times, nearest to this car first (each gets `distance_km` and
     `quote_total`)."""
-    from assets.listing import listing_issues
     from assets.models import Vehicle
     from assets.listing import publicly_listed
     from vrcrides.geocoding import haversine_km
@@ -203,8 +228,11 @@ def free_alternatives(vehicle, start_at, end_at, *, limit=6, candidates=60) -> l
     scored = sorted(((km(c), c) for c in rows), key=lambda x: (x[0] is None, x[0] or 0, -x[1].id))
     out = []
     now = timezone.now()
+    nearest = [car for _, car in scored[:candidates]]
+    busy = busy_for_many(nearest, start_at, end_at) if nearest else {}
     for distance, car in scored[:candidates]:
-        if listing_issues(car) or not is_free(car, start_at, end_at, now=now):
+        # publicly_listed already applies every listing check (assets.listing.listing_checklist).
+        if not free_given(car, busy[car.pk], start_at, end_at, now):
             continue
         try:
             quote = compute_quote(vehicle=car, start_at=start_at, end_at=end_at)
