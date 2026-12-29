@@ -264,6 +264,48 @@ class RealRecordTests(TestCase):
                                      expires_at=timezone.now() + timedelta(days=2))
         self.assertEqual(Records().offer, offer)
 
+    def test_counter_offer_samples_use_the_sellers_counter_offer(self):
+        """Emails about the seller's counter-offer show that counter-offer, not the buyer's first offer."""
+        from marketplace.models import Offer
+
+        from .samples import Records, _context_for
+
+        listing = self._listing()
+        first = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('16000'), currency='USD',
+                                     status=Offer.Status.COUNTERED, expires_at=timezone.now() + timedelta(days=2))
+        counter = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('17500'), currency='USD',
+                                       made_by=Offer.Party.SELLER, parent=first,
+                                       expires_at=timezone.now() + timedelta(days=2))
+        rec = Records()
+        for audience, event in (('Buyer', 'offer_countered'), ('Seller', 'offer_declined'), ('Seller', 'offer_expired')):
+            user, ctx, _ = _context_for(audience, event, {}, rec)
+            self.assertEqual(ctx['offer_id'], counter.id, (audience, event))
+            self.assertEqual(ctx['amount'], '17500.00')
+        user, ctx, _ = _context_for('Seller', 'offer_received', {}, rec)
+        self.assertEqual(ctx['offer_id'], first.id)
+        parts = compose_parts('offer_expired', _context_for('Seller', 'offer_expired', {}, rec)[1], user=self.seller)
+        self.assertIn('$17,500, your counter-offer', parts['text'])
+
+    def test_admin_email_names_the_renter_and_the_deadline(self):
+        from types import SimpleNamespace
+
+        from bookings.models import Booking
+        from vrcrides.testing import days_from_now, owner_with_car
+
+        _owner, _org, car = owner_with_car()
+        start = days_from_now(10)
+        booking = Booking.objects.create(user=self.buyer, vehicle=car, start_at=start, end_at=start + timedelta(days=2),
+                                         status=Booking.Status.HELD, total_amount=Decimal('400'), currency='USD',
+                                         expires_at=timezone.now() + timedelta(hours=20))
+        parts = compose_parts('admin_alert', {'subject': 'Documents to review before a card hold expires',
+                                              'body': 'The renter\'s driver\'s license waits for review.',
+                                              'booking_id': booking.id,
+                                              'admin_path': f'/admin/approvals?tab=licenses&booking={booking.id}'},
+                              user=SimpleNamespace(pk=None, role='admin'))
+        self.assertIn('Renter: Jordan', parts['text'])
+        self.assertIn('Decide by: ', parts['text'])
+        self.assertIn(f'{SITE}/admin/approvals?tab=licenses&amp;booking={booking.id}', parts['html'])
+
     def test_saved_search_lists_cars_opens_the_search_and_can_be_stopped_without_login(self):
         from marketplace.models import SavedSearch
 
