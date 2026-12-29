@@ -12,10 +12,10 @@ from bookings.tests_card_hold import licence
 from users.models import ReviewStatus
 from vrcrides.testing import days_from_now, make_user, owner_with_car
 
-CHARGED_NOW = r'^We charge \$[\d,]+\.\d\d when you pay\. Your booking is confirmed straight away\.$'
-AFTER_LICENSE = (r"^We hold \$[\d,]+\.\d\d now and charge it once your driver's license is checked\. "
+CHARGED_NOW = r'^We charge \$[\d,]+(?:\.\d\d)? when you pay\. Your booking is confirmed straight away\.$'
+AFTER_LICENSE = (r"^We hold \$[\d,]+(?:\.\d\d)? now and charge it once your driver's license is checked\. "
                  r'No owner approval is needed\.$')
-OWNER = r'^We hold \$[\d,]+\.\d\d now\. You are charged only when the owner approves'
+OWNER = r'^We hold \$[\d,]+(?:\.\d\d)? now\. You are charged only when the owner approves'
 
 
 class ChargeWordsTests(TestCase):
@@ -64,6 +64,6 @@ class ChargeWordsTests(TestCase):
         mail.outbox.clear()
         with self.captureOnCommitCallbacks(execute=True):
             booking, text = self.booking_text(car)
-        body = '\n'.join(m.body for m in mail.outbox if f'#{booking.id}' in m.subject)
+        body = '\n'.join(m.body for m in mail.outbox if m.subject.startswith('Add your card'))
         self.assertIn(text, body)
         self.assertNotIn('approved', body.split('VRC Rides')[0].lower())

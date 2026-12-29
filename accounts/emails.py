@@ -49,7 +49,8 @@ def password_changed_message(user) -> tuple[str, str]:
     body = (
         f"Hi {user.first_name or 'there'},\n\n"
         "The password for your VRC Rides account was just changed, and other devices were signed out.\n\n"
-        "If this was not you, reset your password now from the login page and contact support.\n\nVRC Rides"
+        "If this was not you, reset your password now and write to vrcrides@gmail.com so we can help.\n\n"
+        f"{_frontend('/forgot-password')}\n\nVRC Rides"
     )
     return 'Your VRC Rides password was changed', body
 

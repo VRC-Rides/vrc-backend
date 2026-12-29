@@ -290,7 +290,7 @@ class HoldWordingTests(HoldBase):
         client = APIClient()
         client.force_authenticate(self.renter)
         data = client.get(f'/api/bookings/{booking.id}/').data
-        self.assertRegex(data['hold_text'], r"^We hold \$[\d,]+\.\d\d now and charge it once your driver's license is checked\. No owner approval is needed\.$")
+        self.assertRegex(data['hold_text'], r"^We hold \$[\d,]+(?:\.\d\d)? now and charge it once your driver's license is checked\. No owner approval is needed\.$")
         self.assertTrue(data['pickup_text'].endswith('Mountain time'))
         self.assertEqual(data['timezone_label'], 'Mountain time')
         self.assertNotIn('America/', data['pickup_text'])

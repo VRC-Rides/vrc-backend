@@ -2,10 +2,10 @@ import logging
 
 from celery import shared_task
 from django.conf import settings
-from django.core.mail import send_mail
+from django.core.mail import EmailMultiAlternatives
 from django.utils import timezone
 
-from .compose import compose
+from .compose import compose_parts
 from .models import NotificationTask
 
 logger = logging.getLogger(__name__)
@@ -58,15 +58,12 @@ def deliver_notification(self, task_id: int) -> None:
         return
 
     try:
-        subject, body, html = compose(event, ctx, user=task.user, link_fix=lambda text: _guest_links(task, ctx, text))
-        send_mail(
-            subject=subject,
-            message=body,
-            from_email=settings.DEFAULT_FROM_EMAIL,
-            recipient_list=[to_email],
-            fail_silently=False,
-            html_message=html,
-        )
+        parts = compose_parts(event, ctx, user=task.user, link_fix=lambda text: _guest_links(task, ctx, text))
+        subject = parts['subject']
+        message = EmailMultiAlternatives(subject, parts['text'], settings.DEFAULT_FROM_EMAIL, [to_email],
+                                         headers=parts['headers'])
+        message.attach_alternative(parts['html'], 'text/html')
+        message.send(fail_silently=False)
     except Exception:
         task.status = NotificationTask.Status.FAILED
         task.save(update_fields=["status"])

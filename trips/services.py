@@ -94,7 +94,8 @@ def open_damage_claim(*, booking: Booking, user, description: str, amount: Decim
     from notifications.emails import money_text
     from payments.services import alert_admins
 
-    alert_admins('Damage claim opened', f'Booking {booking.id}: {booking.vehicle.name}. Amount {money_text(booking.currency, amount)}.',
+    alert_admins('Damage claim opened', f'The owner opened a damage claim of {money_text(booking.currency, amount)}. '
+                 'The deposit release is paused until you decide.',
                  booking_id=booking.id, claim_id=claim.id)
     return claim
 

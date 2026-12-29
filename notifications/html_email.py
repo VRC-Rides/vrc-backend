@@ -2,9 +2,10 @@
 
 The plain-text body stays the source of truth (and is still sent as the text part).
 This module turns it into one shared, table-based, inline-styled layout
-(``emails/base.html``, in the site's colours): an oxblood rule and the name as text, paragraphs, one clear button for the main
-link, and a short footer that says why the email was sent. The only image is the car's photo in the facts block
-(with its name as alt text); the email reads fully without it. Light and dark colour schemes.
+(``emails/base.html``, in the site's colors): the VRC Rides badge with the name as text beside it, paragraphs, an
+optional details box (car or listing photo, title, rows), an optional list of cars, one clear button for the main
+link, and a short footer that says why the email was sent. Every image has alt text and the email reads fully
+without images. Light and dark color schemes.
 """
 
 import re
@@ -33,9 +34,15 @@ _LABELS = (
     ("/trip/", "Open your trip"),
     ("/login", "Log in"),
     ("/dashboard/settings", "Open settings"),
+    ("/forgot-password", "Reset password"),
     ("/vehicles", "Browse cars"),
-    ("/admin", "Open admin"),
+    ("/buy", "View similar cars"),
+    ("/admin", "Open in admin"),
 )
+
+# The long "copy this link" line is only for links people must be able to open by hand: confirming the address,
+# resetting the password and a guest's private trip link.
+_COPY_LINK = ("/verify-email", "/reset-password", "/trip/")
 
 FOOTER_ACCOUNT = "You are receiving this email because this address was used for a VRC Rides account."
 FOOTER_ACTIVITY = ("You are receiving this email because of activity on your VRC Rides account, "
@@ -78,8 +85,18 @@ def _paragraph_html(text: str):
     return mark_safe("".join(str(x) for x in out).replace("\n", "<br>"))
 
 
+def logo_url() -> str:
+    """The badge (PNG, served by the website), or '' when no site address is set."""
+    explicit = getattr(settings, "EMAIL_LOGO_URL", "")
+    if explicit:
+        return explicit
+    base = (getattr(settings, "FRONTEND_BASE_URL", "") or "").rstrip("/")
+    return f"{base}/images/brand/email-badge.png" if base.startswith("http") else ""
+
+
 def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
-               button_label: str | None = None, facts: dict | None = None) -> str:
+               button_label: str | None = None, facts: dict | None = None, cars: list | None = None,
+               unsubscribe_url: str = "") -> str:
     paragraphs = [p.strip() for p in body.strip().split("\n\n") if p.strip()]
     if paragraphs and paragraphs[-1] in _SIGNOFF:
         paragraphs.pop()
@@ -98,7 +115,7 @@ def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
                 button_url, button_at = u, i
 
     rendered = []
-    facts_item = {"facts": True} if facts else None
+    facts_item = {"facts": True} if (facts or cars) else None
     for i, p in enumerate(paragraphs):
         if i == button_at:
             if facts_item:
@@ -119,6 +136,10 @@ def build_html(subject: str, body: str, *, footer_reason: str = FOOTER_ACTIVITY,
         "paragraphs": rendered,
         "button_url": button_url,
         "button_label": button_label or (_label_for(button_url) if button_url else ""),
+        "copy_link": bool(button_url) and any(p in urlparse(button_url).path for p in _COPY_LINK),
         "footer_reason": footer_reason,
+        "cars": cars or [],
+        "logo_url": logo_url(),
+        "unsubscribe_url": unsubscribe_url,
     }
     return render_to_string("emails/base.html", context)

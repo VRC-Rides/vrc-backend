@@ -42,7 +42,7 @@ def _needs_insurance(vehicle, start_at, end_at) -> bool:
     return owner_policy_for(SimpleNamespace(vehicle=vehicle, start_at=start_at, end_at=end_at)) is None
 
 
-def _problems(vehicle, start_at, end_at, quote) -> list[str]:
+def _problems(vehicle, start_at, end_at, quote, exclude_id=None) -> list[str]:
     problems = []
     if start_at <= timezone.now():
         problems.append('Pickup must be in the future.')
@@ -55,7 +55,7 @@ def _problems(vehicle, start_at, end_at, quote) -> list[str]:
         problems.append("The owner's payout account is not ready, so this car can't be booked yet.")
     if quote is not None and quote.days < vehicle.min_days:
         problems.append(f'This car has a minimum of {vehicle.min_days} day(s).')
-    if is_taken(vehicle, start_at, end_at):
+    if is_taken(vehicle, start_at, end_at, exclude_id=exclude_id):
         problems.append(TAKEN_TEXT)
     return problems
 
@@ -63,10 +63,10 @@ def _problems(vehicle, start_at, end_at, quote) -> list[str]:
 TAKEN_TEXT = 'This car is already booked for some of these dates and times.'
 
 
-def is_taken(vehicle, start_at, end_at) -> bool:
+def is_taken(vehicle, start_at, end_at, exclude_id=None) -> bool:
     from .availability import conflicts
 
-    return conflicts(vehicle, start_at, end_at)
+    return conflicts(vehicle, start_at, end_at, exclude_id=exclude_id)
 
 
 def suggestions(request, vehicle, start_at, end_at) -> dict:
@@ -118,8 +118,13 @@ class CheckoutView(APIView):
             quote = compute_quote(vehicle=vehicle, start_at=start_at, end_at=end_at, package=package)
         except PricingError as exc:
             raise ValidationError(str(exc)) from exc
-        problems = _problems(vehicle, start_at, end_at, quote)
         user = request.user if request.user.is_authenticated else None
+        # The person's own unpaid booking for exactly this car and time (Back from the card, another tab): it does
+        # not make the dates "taken" for them. Anyone else still sees them taken, and never whose booking it is.
+        from .services import own_unpaid
+
+        own = own_unpaid(user, vehicle).filter(start_at=start_at, end_at=end_at).first()
+        problems = _problems(vehicle, start_at, end_at, quote, exclude_id=own.id if own else None)
         licence = DriverLicense.objects.filter(user=user).first() if user else None
         self_drive = vehicle.drive_mode == 'self_drive'
         have = {
@@ -162,6 +167,7 @@ class CheckoutView(APIView):
                               + (' Confirmed once your documents are approved.' if doc_waits else '')),
             'payment_window_minutes': settings.BOOKING_PAYMENT_WINDOW_MINUTES,
             'qa_tools': guest.qa_tools_on(),
+            'own_booking': {'id': own.id, 'expires_at': own.expires_at.isoformat()} if own else None,
         })
 
 

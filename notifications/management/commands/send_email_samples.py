@@ -1,8 +1,12 @@
 """Send (or write to files) one sample of every email, numbered "[QA 01/NN] ...", to a QA address.
 
-QA site and development only; the address must be on the QA_EMAIL_ALLOW list. Sample data is made up."""
+QA site and development only; the address must be on the QA_EMAIL_ALLOW list. Samples are filled from QA test
+records (notifications.samples). Before anything is sent, every photo and link in every sample is opened over HTTP;
+one that does not open stops the run (--no-check skips this, for tests and offline previews)."""
 
+import re
 import time
+import urllib.request
 from pathlib import Path
 
 from django.conf import settings
@@ -15,7 +19,7 @@ class Command(BaseCommand):
     help = 'Send a numbered sample of every email to an allowed QA address.'
 
     def add_arguments(self, parser):
-        who = parser.add_mutually_exclusive_group(required=True)
+        who = parser.add_mutually_exclusive_group(required=False)
         who.add_argument('--to', help='Recipient; must be in QA_EMAIL_ALLOW.')
         who.add_argument('--to-allowed', type=int, metavar='N',
                          help='Send to address number N of QA_EMAIL_ALLOW, so no address shows in a public log.')
@@ -24,7 +28,10 @@ class Command(BaseCommand):
         parser.add_argument('--pause', type=float, default=4.0,
                             help='Seconds to wait between emails, so they go out slowly (default 4).')
         parser.add_argument('--out', help='Folder to write each email as HTML (and text) for preview.')
-        parser.add_argument('--image-url', help='Car photo to show in the samples (default: a QA car in this database).')
+        parser.add_argument('--prefix', default='QA2', help='Subject prefix, e.g. QA2 gives "[QA2 01/NN] ...".')
+        parser.add_argument('--no-check', action='store_true', help='Do not open the photos and links first.')
+        parser.add_argument('--mailbox', action='store_true',
+                            help='Send to the QA test mailbox (an example.com address), not to a real inbox.')
 
     def handle(self, *args, **opts):
         if settings.ENVIRONMENT not in ('staging', 'development'):
@@ -36,13 +43,24 @@ class Command(BaseCommand):
                 raise CommandError(f'There is no address #{n} on the QA email allow list.')
             to = settings.QA_EMAIL_ALLOW[n - 1]
             self.stdout.write(f"Sending to address #{n} ({to.rsplit('@', 1)[-1]})")
-        if not opts['dry_run'] and to not in settings.QA_EMAIL_ALLOW:
+        if opts.get('mailbox'):
+            to = 'samples@example.com'  # never on the allow list: the routing backend keeps it in the test mailbox
+        elif not to and not opts['dry_run']:
+            raise CommandError('Give --to, --to-allowed N or --mailbox.')
+        elif not opts['dry_run'] and to not in settings.QA_EMAIL_ALLOW:
             raise CommandError(f'{to} is not on the QA email allow list (QA_EMAIL_ALLOW).')
-        samples = build_samples(opts.get('image_url'))
+        samples = build_samples(opts['prefix'])
         if opts['only'] is not None:
             samples = [s for s in samples if s['number'] == opts['only']]
             if not samples:
                 raise CommandError(f"There is no sample number {opts['only']}.")
+        if not opts['no_check']:
+            broken = check_samples(samples)
+            if broken:
+                for line in broken:
+                    self.stderr.write(line)
+                raise CommandError(f'{len(broken)} photo(s) or link(s) do not open; nothing was sent.')
+            self.stdout.write('Every photo and link opened.')
         out_dir = Path(opts['out']) if opts.get('out') else None
         if out_dir:
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -59,3 +77,37 @@ class Command(BaseCommand):
                 sent += 1
             self.stdout.write(f"{s['subject']}  ({s['audience']}, {s['status']})")
         self.stdout.write(f"{sent} sent, {len(samples)} rendered.")
+
+
+_SRC = re.compile(r'<img[^>]+src="([^"]+)"')
+_HREF = re.compile(r'<a[^>]+href="([^"]+)"')
+
+
+def _opens(url: str, image: bool) -> str:
+    """'' when the address answers 200 (an image must be JPEG or PNG), else what went wrong."""
+    try:
+        request = urllib.request.Request(url.replace('&amp;', '&'), headers={'User-Agent': 'VRC Rides sample check'})
+        with urllib.request.urlopen(request, timeout=20) as response:  # noqa: S310 - our own QA addresses
+            kind = response.headers.get('Content-Type', '')
+            if response.status != 200:
+                return f'HTTP {response.status}'
+            if image and kind.split(';')[0] not in ('image/jpeg', 'image/png'):
+                return f'not a JPEG or PNG ({kind})'
+            return ''
+    except Exception as exc:  # noqa: BLE001
+        return str(exc)[:120]
+
+
+def check_samples(samples) -> list[str]:
+    """Open every photo and link once; returns a line per one that does not open."""
+    seen, broken = {}, []
+    for s in samples:
+        for image, pattern in ((True, _SRC), (False, _HREF)):
+            for url in pattern.findall(s['html']):
+                if url.startswith('mailto:'):
+                    continue
+                if url not in seen:
+                    seen[url] = _opens(url, image)
+                if seen[url]:
+                    broken.append(f"{s['number']:02d} {s['event']}: {url.split('?')[0]} -> {seen[url]}")
+    return broken

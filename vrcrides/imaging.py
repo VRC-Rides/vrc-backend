@@ -56,10 +56,48 @@ def build_versions(image_field, *, widths=WIDTHS) -> dict[str, str]:
 
 def delete_versions(image_field) -> None:
     storage = image_field.storage
-    for width in WIDTHS:
-        derived = version_name(image_field.name, width)
-        if image_field.name and storage.exists(derived):
+    names = [version_name(image_field.name, width) for width in WIDTHS] if image_field.name else []
+    names += [email_name(image_field.name, size) for size in EMAIL_SIZES] if image_field.name else []
+    for derived in names:
+        if storage.exists(derived):
             storage.delete(derived)
+
+
+# Email copies: JPEG (older mail apps do not show WebP) in one fixed 3:2 shape. The whole photo is fitted inside
+# (never cropped), so a car is never cut off; any spare edge is filled with a quiet neutral color.
+EMAIL_SIZES = {'large': (1120, 746), 'thumb': (240, 160)}
+EMAIL_FILL = (239, 234, 228)
+
+
+def email_name(original_name: str, size: str) -> str:
+    stem, _ = os.path.splitext(original_name)
+    return f'{stem}_email_{size}.jpg'
+
+
+def email_jpeg(image_field, size: str = 'large') -> str:
+    """The stored name of the email copy of an image, made on first use. '' when the file cannot be read."""
+    from PIL import Image, ImageOps
+
+    storage, name = image_field.storage, image_field.name
+    if not name:
+        return ''
+    derived = email_name(name, size)
+    if storage.exists(derived):
+        return derived
+    try:
+        with storage.open(name, 'rb') as handle, Image.open(handle) as source:
+            image = ImageOps.exif_transpose(source)
+            image.load()
+    except (OSError, SyntaxError, ValueError):
+        return ''
+    box = EMAIL_SIZES[size]
+    image = image.convert('RGB')
+    image.thumbnail(box, Image.Resampling.LANCZOS)
+    canvas = Image.new('RGB', box, EMAIL_FILL)
+    canvas.paste(image, ((box[0] - image.width) // 2, (box[1] - image.height) // 2))
+    buffer = io.BytesIO()
+    canvas.save(buffer, 'JPEG', quality=82, optimize=True, progressive=True)
+    return storage.save(derived, ContentFile(buffer.getvalue()))
 
 
 def image_urls(image_field, versions, build_url) -> dict:

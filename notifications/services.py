@@ -79,6 +79,27 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     return task
 
 
+def admin_path(subject: str, metadata: dict) -> str:
+    """The page where an admin acts on the alert: the item itself, not the admin home page."""
+    booking_id = metadata.get("booking_id")
+    lowered = subject.lower()
+    if booking_id and "insurance" in lowered:
+        return f"/admin/approvals?tab=insurance&booking={booking_id}"
+    if booking_id and "document" in lowered:
+        return f"/admin/approvals?tab=licenses&booking={booking_id}"
+    if booking_id and "damage claim" in lowered:
+        return f"/admin/claims?booking={booking_id}"
+    if "dispute" in lowered:
+        return "/admin/disputes"
+    if "refund" in lowered:
+        return "/admin/refunds"
+    if "report" in lowered:
+        return "/admin/reports"
+    if booking_id:
+        return f"/admin/bookings?booking={booking_id}"
+    return "/admin"
+
+
 def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> None:
     """Email every admin (and ADMIN_ALERT_EMAILS) and keep an audit record."""
     if _muted.get():
@@ -93,8 +114,11 @@ def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> No
         AuditLog.objects.create(actor=None, action=f"alert: {subject}"[:200], metadata={"body": body, **(metadata or {})})
     except Exception:  # noqa: BLE001
         logger.exception("Failed to write admin alert audit log")
+    context = {"subject": subject, "body": body, "admin_path": admin_path(subject, metadata or {})}
+    if (metadata or {}).get("booking_id"):
+        context["booking_id"] = metadata["booking_id"]
     for admin in User.objects.filter(role=User.Role.ADMIN, is_active=True):
-        notify(user=admin, event="admin_alert", context={"subject": subject, "body": body})
+        notify(user=admin, event="admin_alert", context=context)
     extra = getattr(settings, "ADMIN_ALERT_EMAILS", [])
     if extra:
         def _send():

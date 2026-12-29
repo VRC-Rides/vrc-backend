@@ -42,7 +42,8 @@ def send_saved_search_alerts() -> int:
         if count:
             path = '/vehicles' if saved.kind == SavedSearch.Kind.RENT else '/buy'
             notify(user=saved.user, event='saved_search_match',
-                   context={'count': count, 'name': saved.name or 'your saved search', 'path': path})
+                   context={'count': count, 'name': saved.name or 'your saved search', 'path': path,
+                            'saved_search_id': saved.pk})
             sent += 1
         SavedSearch.objects.filter(pk=saved.pk).update(last_alerted_at=now)
     return sent

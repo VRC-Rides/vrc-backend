@@ -32,9 +32,9 @@ ADDRESS_LINE = '77 Secret Lane'
 
 
 @override_settings(FRONTEND_BASE_URL='https://vrcrides.example')
-class EverySampleRendersTests(SimpleTestCase):
+class EverySampleRendersTests(TestCase):
     def setUp(self):
-        self.samples = build_samples(image_url='')
+        self.samples = build_samples()
 
     def test_every_event_in_the_code_is_in_the_catalog(self):
         in_catalog = {event for _a, event, *_ in CATALOG}
@@ -46,7 +46,7 @@ class EverySampleRendersTests(SimpleTestCase):
         total = len(CATALOG)
         self.assertGreaterEqual(total, 60)
         for sample in self.samples:
-            self.assertTrue(sample['subject'].startswith(f"[QA {sample['number']:02d}/{total}] "), sample['subject'])
+            self.assertTrue(sample['subject'].startswith(f"[QA2 {sample['number']:02d}/{total}] "), sample['subject'])
             for part in ('text', 'html'):
                 self.assertTrue(sample[part].strip(), sample['event'])
                 self.assertNotRegex(sample[part], r'\{\{|\}\}|\{[a-z_]+\}|\bNone\b|America/|Europe/', sample['event'])
@@ -60,14 +60,18 @@ class EverySampleRendersTests(SimpleTestCase):
         self.assertIn('prefers-color-scheme: dark', html)
         self.assertIn('width=device-width', html)
         self.assertIn('max-width:600px', html)
-        self.assertNotIn('<img', html)  # no image when the email has no car
+        # The only image of an account email is the badge, beside the name as text.
+        self.assertEqual(re.findall(r'<img[^>]+src="([^"]+)"', html), ['https://vrcrides.example/images/brand/email-badge.png'])
+        self.assertIn('>VRC Rides</td>', html)
 
     def test_car_photo_has_alt_text_and_the_car_name_is_text(self):
-        samples = build_samples(image_url='https://img.example/car_960.webp')
-        confirmed = next(s for s in samples if s['event'] == 'payment_succeeded')
-        self.assertIn('<img src="https://img.example/car_960.webp" alt="1977 Chevrolet Corvette"', confirmed['html'])
-        self.assertIn('Mar 12, 2027, 10:00 AM, Mountain time', confirmed['html'])
-        self.assertIn('Mar 12, 2027, 10:00 AM, Mountain time', confirmed['text'])
+        from notifications.catalog import sample_context
+
+        subject, text, html = compose('payment_succeeded', sample_context(
+            {'amount': '612.40', 'vehicle_image': 'https://img.example/car_email_large.jpg'}), enrich_facts=False)
+        self.assertIn('<img src="https://img.example/car_email_large.jpg" alt="1977 Chevrolet Corvette" width="560" height="373"', html)
+        self.assertIn('Mar 12, 2027, 10:00 AM', html)
+        self.assertIn('Mar 12, 2027, 10:00 AM', text)
 
     def test_facts_block_has_the_address_only_where_the_catalog_allows(self):
         for sample in self.samples:
@@ -97,33 +101,52 @@ class SampleCommandTests(TestCase):
         from django.core import mail
 
         with mock.patch('time.sleep') as slept:
-            out = self.run_command('--to-allowed', '2', '--only', '1', '--pause', '2')
+            out = self.run_command('--to-allowed', '2', '--only', '1', '--pause', '2', '--no-check')
         self.assertEqual([m.to for m in mail.outbox], [['second@example.org']])
         self.assertNotIn('second@example.org', out)
         self.assertIn('address #2 (example.org)', out)
         slept.assert_not_called()  # one email: no pause before the first
 
-    def test_photo_from_the_database_comes_with_that_cars_own_name(self):
+    def test_samples_come_from_a_real_test_booking_and_greet_sam(self):
         from assets.models import VehicleImage
-        _owner, _org, car = owner_with_car()
+        owner, _org, car = owner_with_car()
+        owner.email = 'owner-sample@example.com'
+        owner.save(update_fields=['email'])
         car.name = '1957 Chevrolet Bel Air'
         car.save(update_fields=['name'])
         VehicleImage.objects.create(vehicle=car, image='vehicles/1/a.jpg')
+        renter = make_user('renter-sample@example.com', first_name='Robin')
+        booking = create_booking(user=renter, vehicle=car, start_at=days_from_now(4), end_at=days_from_now(6))
         samples = build_samples()
         confirmed = next(s for s in samples if s['event'] == 'payment_succeeded')
-        self.assertIn('alt="1957 Chevrolet Bel Air"', confirmed['html'])
-        self.assertNotIn('Corvette', ' '.join(s['subject'] + s['text'] + s['html'] for s in samples))
+        self.assertIn('1957 Chevrolet Bel Air', confirmed['subject'])
+        self.assertIn(f'/dashboard/bookings/{booking.id}', confirmed['html'])
+        self.assertIn('Hi Sam,', confirmed['text'])
+        self.assertNotIn('Hi Robin', ' '.join(s['text'] for s in samples))
 
     def test_sends_numbered_samples_to_an_allowed_address(self):
-        self.run_command('--to', 'QA@example.com', '--only', '3')
+        self.run_command('--to', 'QA@example.com', '--only', '3', '--no-check')
         self.assertEqual(len(mail.outbox), 1)
-        self.assertTrue(mail.outbox[0].subject.startswith(f'[QA 03/{len(CATALOG)}] '))
+        self.assertTrue(mail.outbox[0].subject.startswith(f'[QA2 03/{len(CATALOG)}] '))
         self.assertEqual(mail.outbox[0].to, ['qa@example.com'])
         self.assertEqual(mail.outbox[0].alternatives[0][1], 'text/html')
 
     def test_sends_all(self):
-        self.run_command('--to', 'qa@example.com')
+        self.run_command('--to', 'qa@example.com', '--no-check')
         self.assertEqual(len(mail.outbox), len(CATALOG))
+
+    def test_a_photo_or_link_that_does_not_open_stops_everything(self):
+        with mock.patch('notifications.management.commands.send_email_samples._opens', return_value='HTTP 404'):
+            with self.assertRaises(CommandError):
+                self.run_command('--to', 'qa@example.com')
+        self.assertEqual(mail.outbox, [])
+        with mock.patch('notifications.management.commands.send_email_samples._opens', return_value=''):
+            self.run_command('--to', 'qa@example.com', '--only', '1')
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_mailbox_option_sends_to_the_test_mailbox_address(self):
+        self.run_command('--mailbox', '--only', '2', '--no-check')
+        self.assertEqual(mail.outbox[0].to, ['samples@example.com'])
 
     def test_refuses_an_address_that_is_not_allowed(self):
         with self.assertRaises(CommandError):
@@ -138,7 +161,7 @@ class SampleCommandTests(TestCase):
 
     def test_dry_run_sends_nothing_and_out_writes_html(self):
         with tempfile.TemporaryDirectory() as folder:
-            self.run_command('--to', 'qa@example.com', '--dry-run', '--out', folder)
+            self.run_command('--to', 'qa@example.com', '--dry-run', '--out', folder, '--no-check')
             files = list(Path(folder).glob('*.html'))
             self.assertEqual(len(files), len(CATALOG))
         self.assertEqual(mail.outbox, [])
@@ -205,7 +228,7 @@ class AddressPrivacyTests(StripeMixin, APITestCase):
         for event in ('booking_cancelled', 'booking_declined', 'booking_expired', 'booking_hold_expired',
                       'refund_issued', 'payment_failed', 'new_message', 'deposit_released'):
             self.assertNotIn('facts_total', enrich(self.renter, event, {'booking_id': self.booking.id}), event)
-        for sample in build_samples(image_url=''):
+        for sample in build_samples():
             if sample['event'] in ('booking_cancelled', 'refund_issued', 'booking_declined'):
                 self.assertNotIn('>Total<', sample['html'], sample['event'])
 
