@@ -2,9 +2,10 @@
 
 The plain-text body stays the source of truth (and is still sent as the text part).
 This module turns it into one shared, table-based, inline-styled layout
-(``emails/base.html``, in the site's colours): an oxblood rule and the name as text, paragraphs, one clear button for the main
-link, and a short footer that says why the email was sent. The only image is the car's photo in the facts block
-(with its name as alt text); the email reads fully without it. Light and dark colour schemes.
+(``emails/base.html``, in the site's colors): the VRC Rides badge with the name as text beside it, paragraphs, an
+optional details box (car or listing photo, title, rows), an optional list of cars, one clear button for the main
+link, and a short footer that says why the email was sent. Every image has alt text and the email reads fully
+without images. Light and dark color schemes.
 """
 
 import re

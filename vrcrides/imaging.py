@@ -64,7 +64,7 @@ def delete_versions(image_field) -> None:
 
 
 # Email copies: JPEG (older mail apps do not show WebP) in one fixed 3:2 shape. The whole photo is fitted inside
-# (never cropped), so a car is never cut off; any spare edge is filled with a quiet neutral colour.
+# (never cropped), so a car is never cut off; any spare edge is filled with a quiet neutral color.
 EMAIL_SIZES = {'large': (1120, 746), 'thumb': (240, 160)}
 EMAIL_FILL = (239, 234, 228)
 
