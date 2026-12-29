@@ -5,11 +5,10 @@ is written to the history (adminops.audit.record) with who, what, when, before, 
 """
 
 from datetime import timedelta
-from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -162,11 +161,11 @@ class OverviewView(APIView):
         starting = Booking.objects.filter(status='confirmed', start_at__gte=now - timedelta(hours=6),
                                           start_at__lt=day_end).select_related('vehicle', 'user')
         returning = Booking.objects.filter(status='in_progress', end_at__lt=day_end).select_related('vehicle', 'user')
-        paid = Payment.objects.filter(status__in=('succeeded', 'refunded'), captured_at__gte=since)
-        sums = paid.aggregate(taken=Sum('amount'), refunded=Sum('refunded_amount'), commission=Sum('commission_amount'))
-        payouts = Payment.objects.filter(payout_status='paid', updated_at__gte=since).aggregate(
-            total=Sum('transfer_amount'))
-        zero = Decimal('0')
+        from payments.money import totals_by_currency
+
+        # Commission counts only on money kept after refunds, and currencies are never added together.
+        paid = Payment.objects.filter(status__in=('succeeded', 'success', 'refunded'), captured_at__gte=since)
+        paid_out = Payment.objects.filter(payout_status='paid', updated_at__gte=since)
         return Response({
             'counts': menu_counts(),
             'urgent': urgent[:40],
@@ -181,9 +180,7 @@ class OverviewView(APIView):
                 'days': days,
                 'bookings': Booking.objects.filter(created_at__gte=since).exclude(
                     status__in=('expired', 'awaiting_payment')).count(),
-                'money_taken': str((sums['taken'] or zero) - (sums['refunded'] or zero)),
-                'commission': str(sums['commission'] or zero),
-                'payouts': str(payouts['total'] or zero),
+                'currencies': totals_by_currency(paid, payouts_paid=paid_out),
             },
         })
 

@@ -364,8 +364,8 @@ class BookingSerializer(serializers.ModelSerializer):
 
         if self.get_viewer_role(obj) != 'owner' or obj.status != Booking.Status.COMPLETED:
             return False
-        if DamageClaim.objects.filter(booking=obj, status=DamageClaim.Status.OPEN).exists():
-            return False
+        if DamageClaim.objects.filter(booking=obj).exists():
+            return False  # one claim per trip; only VRC Rides can reopen a decided one
         return timezone.now() <= claim_window_ends(obj)
 
     def get_deposit_missing_at_pickup(self, obj):
@@ -396,9 +396,18 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if self.get_viewer_role(instance) == 'renter':
+        role = self.get_viewer_role(instance)
+        if role == 'renter':
             for key in RENTER_HIDDEN:
                 data.pop(key, None)
+        elif role in ('owner', 'admin'):
+            from payments.money import as_text, booking_split
+
+            # Commission and payout after refunds: the same numbers the Overview, emails and payout use.
+            split = booking_split(instance)
+            data['commission_amount'] = str(split['commission'])
+            data['owner_payout_amount'] = str(split['owner_share'])
+            data['money'] = as_text(split)
         return data
 
 

@@ -257,6 +257,10 @@ def open_damage_claim(*, booking: Booking, user, description: str, amount: Decim
         Booking.objects.select_for_update().get(pk=booking.pk)  # one open claim per booking, even when sent twice
         if DamageClaim.objects.filter(booking=booking, status=DamageClaim.Status.OPEN).exists():
             raise BookingError('A damage claim is already open for this booking.')
+        if DamageClaim.objects.filter(booking=booking).exists():
+            # One claim per trip: after a decision only VRC Rides can reopen it (with a reason, in History).
+            raise BookingError('The damage claim for this trip was already decided. Write to us if something '
+                               'new came up.')
         claim = DamageClaim.objects.create(
             booking=booking, opened_by=user, description=description.strip()[:4000], amount_requested=amount,
             answer_due_at=timezone.now() + timedelta(hours=settings.CLAIM_ANSWER_HOURS))
@@ -325,6 +329,9 @@ def claim_outcome(claim: DamageClaim, outcome: str, amount: Decimal | None = Non
         raise BookingError('Choose approve in full, approve in part or reject.')
     takeable = deposit_takeable(claim.booking)
     ceiling = min(claim.amount_requested, takeable)
+    if outcome != 'reject' and ceiling <= 0:
+        raise BookingError('No deposit is held on the card, so nothing can be taken through VRC Rides. Reject the '
+                           'claim with a reason that points the owner to other options.')
     if outcome == 'reject':
         take = Decimal('0')
     elif outcome == 'full':
@@ -377,16 +384,12 @@ def decide_damage_claim(*, claim: DamageClaim, admin, outcome: str, amount: Deci
             payout_hold=False, payout_hold_reason='', updated_at=timezone.now())
         _audit(admin, 'damage_claim.decide', claim, before=before, after=claim.status, reason=claim.decision_note,
                extra={'amount_requested': str(claim.amount_requested), 'taken': str(take)})
-    booking = claim.booking
-    if claim.capture_amount > 0:
-        # The captured deposit is not sent to the owner automatically yet: it goes on the admin alert list (no email:
-        # the admin who decided is on the page and sees the same note there).
-        from adminops.models import AuditLog
+        if take > 0:
+            # The money taken from the deposit goes to the owner automatically, once only (claim_transfers.py).
+            from payments.claim_transfers import start_claim_transfer
 
-        AuditLog.objects.create(actor=None, action='alert: Send the damage claim money to the owner', metadata={
-            'body': f'{claim.capture_amount} {booking.currency} was taken from the deposit for booking {booking.id} '
-                    f'(claim {claim.id}). Send it to the owner\'s Stripe account as a transfer; it is not sent '
-                    'automatically.', 'booking_id': booking.id, 'claim_id': claim.id})
+            start_claim_transfer(claim)
+    booking = claim.booking
     ctx = dict(booking_id=booking.id, claim_amount=str(claim.amount_requested), currency=booking.currency,
                decision=claim.status, capture_amount=str(claim.capture_amount), note=claim.decision_note)
     _notify(claim.opened_by, 'damage_claim_decided_owner', **ctx)
@@ -397,6 +400,28 @@ def decide_damage_claim(*, claim: DamageClaim, admin, outcome: str, amount: Deci
     deposit = Deposit.objects.filter(booking=booking, status=Deposit.Status.AUTHORIZED).first()
     if deposit and deposit.release_after and deposit.release_after <= timezone.now():
         release_deposit(deposit)
+    return claim
+
+
+def reopen_damage_claim(*, claim: DamageClaim, admin, reason: str) -> DamageClaim:
+    """Admin only: open a decided claim again for a new decision. Recorded in History with the reason."""
+    if not (reason or '').strip():
+        raise BookingError('Give the reason for reopening. It is kept in the history.')
+    with transaction.atomic():
+        claim = DamageClaim.objects.select_for_update().get(pk=claim.pk)
+        if claim.status == DamageClaim.Status.OPEN:
+            raise BookingError('This claim is already open.')
+        if claim.capture_amount > 0:
+            raise BookingError('Money was already taken from the deposit for this claim, and a deposit can be '
+                               'taken only once. Reopening cannot change that.')
+        before = claim.status
+        claim.status = DamageClaim.Status.OPEN
+        claim.decided_by, claim.decided_at = None, None
+        claim.save(update_fields=['status', 'decided_by', 'decided_at'])
+        Payment.objects.filter(booking=claim.booking, payout_hold=False, payout_status__in=[
+            Payment.PayoutStatus.PENDING, Payment.PayoutStatus.FAILED]).update(
+            payout_hold=True, payout_hold_reason='Damage claim open', updated_at=timezone.now())
+        _audit(admin, 'damage_claim.reopen', claim, before=before, after=claim.status, reason=reason.strip())
     return claim
 
 

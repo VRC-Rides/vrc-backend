@@ -83,7 +83,7 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
 
     def list(self, request, *args, **kwargs):
         """Owners may filter by payout state (?payout=upcoming|on_hold|paid|none); totals ride along."""
-        from .payout_view import payout_totals, payout_view
+        from .payout_view import payout_totals, payout_totals_by_currency, payout_view
 
         wanted = request.query_params.get('payout')
         if not wanted and request.query_params.get('totals') != '1':
@@ -97,6 +97,7 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         data = self.get_serializer(page if page is not None else rows, many=True).data
         response = self.get_paginated_response(data) if page is not None else Response({'results': data})
         response.data['totals'] = payout_totals(owned)
+        response.data['totals_by_currency'] = payout_totals_by_currency(owned)
         return response
 
     def get_serializer_context(self):

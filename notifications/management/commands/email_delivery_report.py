@@ -25,6 +25,14 @@ def report(subject: str, since_minutes: int):
     return list(rows.order_by('subject', '-created_at'))
 
 
+def _span(start, end) -> str:
+    if not start or not end:
+        return 'not known'
+    seconds = max(0, int((end - start).total_seconds()))
+    minutes, sec = divmod(seconds, 60)
+    return f'{minutes}m{sec:02d}s' if minutes else f'{sec}s'
+
+
 class Command(BaseCommand):
     help = 'Delivery status of real emails, from SES events.'
 
@@ -32,8 +40,10 @@ class Command(BaseCommand):
         parser.add_argument('--subject', default='', help='Only subjects starting with this, e.g. "[QA3".')
         parser.add_argument('--since-minutes', type=int, default=24 * 60)
         parser.add_argument('--wait', type=int, default=0, help='Seconds to wait for final answers.')
+        parser.add_argument('--times', action='store_true',
+                            help='One line per email: handed to SES, accepted, delivered to the receiving server.')
 
-    def handle(self, *args, subject, since_minutes, wait, **opts):
+    def handle(self, *args, subject, since_minutes, wait, times=False, **opts):
         deadline = time.monotonic() + max(0, wait)
         while True:
             rows = report(subject, since_minutes)
@@ -47,5 +57,13 @@ class Command(BaseCommand):
         for r in rows:
             if r.status != 'delivered':
                 self.stdout.write(f'  {r.status}: {r.subject}')
+        if times:
+            self.stdout.write('Times in UTC. "Ours" is our server to SES; "SES to receiver" is SES until the receiving '
+                              'mail server accepted it. Anything later happened inside the receiving mailbox.')
+            for r in sorted(rows, key=lambda x: x.created_at):
+                self.stdout.write(f'  {r.subject[:60]} | handed {r.created_at:%m-%d %H:%M:%S} | ours '
+                                  f'{_span(r.created_at, r.accepted_at)} | SES to receiver '
+                                  f'{_span(r.accepted_at, r.delivered_at)}'
+                                  + (f' | delayed: {r.delay_type or "yes"}' if r.first_delay_at else ''))
         delivered = counts.get('delivered', 0)
         self.stdout.write(f'Delivered: {delivered} of {len(rows)}')

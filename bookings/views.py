@@ -257,8 +257,11 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             'status': booking.status,
         }
         if role in ('owner', 'admin'):
-            data['commission'] = str(booking.commission_amount)
-            data['owner_payout'] = str(booking.owner_payout_amount)
+            from payments.money import booking_split
+
+            split = booking_split(booking)  # after refunds, the same numbers the payout uses
+            data['commission'] = str(split['commission'])
+            data['owner_payout'] = str(split['owner_share'])
         return Response(data)
 
     @action(detail=True, methods=['get'])

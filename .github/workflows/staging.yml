@@ -9,7 +9,7 @@ on:
       task:
         description: What to do
         type: choice
-        options: [check, up, ses, seed, restore-test, status, stop, start, down, vm]
+        options: [check, up, ses, ses-request, seed, restore-test, status, stop, start, down, vm]
         default: check
       command:
         description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
@@ -83,12 +83,13 @@ jobs:
           QA_RENTER_PASSWORD: ${{ secrets.QA_RENTER_PASSWORD }}
         run: bash up.sh
       - name: ses
-        if: inputs.task == 'ses'
+        if: inputs.task == 'ses' || inputs.task == 'ses-request'
         env:
           # Space-separated addresses allowed to get real email from QA (environment secret, never in git).
           SES_VERIFY_ADDRESSES: ${{ secrets.QA_EMAIL_ALLOW }}
           SES_EVENTS_URL: ${{ vars.SES_EVENTS_URL }}
           SES_RESEND: ${{ inputs.resend }}
+          SES_REQUEST: ${{ inputs.task == 'ses-request' && '1' || '' }}
         run: bash ses.sh
       - name: seed
         if: inputs.task == 'seed'

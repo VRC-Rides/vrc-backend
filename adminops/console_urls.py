@@ -1,6 +1,7 @@
 from django.urls import path
 
 from . import console as c
+from . import money as m
 
 urlpatterns = [
     path('counts/', c.CountsView.as_view(), name='admin_counts'),
@@ -16,6 +17,9 @@ urlpatterns = [
     path('suspended-trips/', c.SuspendedTripsView.as_view(), name='admin_suspended_trips'),
     path('bookings/<int:pk>/decide/', c.TripDecisionView.as_view(), name='admin_trip_decision'),
     path('payments/<int:pk>/release-payout/', c.ReleasePayoutView.as_view(), name='admin_release_payout'),
+    path('money/', m.MoneyListView.as_view(), name='admin_money'),
+    path('money/<str:kind>/<int:pk>/<str:verb>/', m.MoneyActionView.as_view(), name='admin_money_action'),
+    path('claims/<int:pk>/reopen/', m.ClaimReopenView.as_view(), name='admin_claim_reopen'),
     path('history/', c.HistoryView.as_view(), name='admin_history'),
     path('team/', c.TeamView.as_view(), name='admin_team'),
     path('team/<uuid:pk>/<str:verb>/', c.TeamMemberView.as_view(), name='admin_team_member'),

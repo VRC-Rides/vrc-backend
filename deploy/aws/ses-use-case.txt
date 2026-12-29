@@ -1,0 +1,9 @@
+VRC Rides is a marketplace in the United States and Canada where people rent, buy and sell vintage, classic and retro cars. The site is vrcrides.com; the working product can be seen on our test site, qa.vrcrides.com.
+
+We send only transactional email, and only to people who created an account or made a booking with us: email confirmation and password reset, booking and payment updates (card held, booking confirmed, canceled, refunded), document review results, trip reminders with pickup times, damage claim and payout notices for car owners, and messages and offers between members. Every email is triggered by the recipient's own action or by their booking. We send no marketing or bulk email and never buy, rent or share address lists. Volume at launch is under 1,000 emails a day.
+
+Sending is from no-reply@vrcrides.com with Easy DKIM (2048-bit), a custom MAIL FROM domain (mail.vrcrides.com) with SPF, and DMARC on vrcrides.com. Every message has Reply-To vrcrides@gmail.com, our support address, which we read daily.
+
+Bounces and complaints: all mail goes through an SES configuration set with suppression for BOUNCE and COMPLAINT, and the account-level suppression list is on for both. Bounce, complaint, delivery and delay events are also sent through SNS to our API, which verifies the SNS signature and marks the address as suppressed after a permanent bounce or any complaint; our application then sends nothing more to that address until the person updates it. Every send and its delivery result is recorded, so we can see and fix problems.
+
+Unsubscribes: the only optional emails are saved-search alerts. Each one has a visible unsubscribe link and the List-Unsubscribe and List-Unsubscribe-Post headers (RFC 8058 one-click), and the alert is turned off at once. Account, booking, payment and security emails are needed to use the service and are sent only for the recipient's own account or booking.

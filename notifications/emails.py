@@ -234,9 +234,10 @@ SIMPLE = {
     "owner_booking_cancelled": ("Canceled: {car_when}", "{cancelled_by_text}.{reason_line} The dates are free again.", _BOOKING),
     "owner_trip_reminder": ("Trip starts soon: {car_when}", "This trip starts soon. Get the car ready for check-in.", _BOOKING),
     "owner_deposit_declined": ("Do not hand over the car yet: {car_when}", "The renter's security deposit hold was declined or could not be renewed. Do not hand over the car until the booking page shows the deposit as held. We asked the renter for another card. If it is still missing at the pickup time, you can cancel without penalty.", _BOOKING),
-    "damage_claim_decided_owner": ("Damage claim decided: {car_when}", "Our team {decision_text} your damage claim of {claim_amount}.{capture_line}{note_line}", _BOOKING),
+    "damage_claim_decided_owner": ("Damage claim decided: {car_when}", "Our team {decision_text} your damage claim of {claim_amount}.{owner_capture_line}{note_line}", _BOOKING),
     "damage_claim_answered": ("The renter answered your damage claim: {car_when}", "The renter answered your damage claim of {claim_amount}. You can read the answer on the booking page. Our team decides next; your payout waits until then.", _BOOKING),
     "payout_sent": ("Payout sent: {amount}", "We sent {amount} for this trip to your Stripe account.", "/dashboard/payouts"),
+    "claim_money_sent": ("Damage claim money sent: {amount}", "We sent {amount} taken from the renter's deposit for your damage claim to your Stripe account. It comes on top of the trip payout.", "/dashboard/payouts"),
     "owner_transfer_reversed": ("Payout reversed: {car_when}", "The renter's bank ruled against this booking in a card dispute, so {amount} was taken back from your payout. Write to " + SUPPORT + " if you have questions.", _BOOKING),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank.{reason_line} Update your bank details in Stripe.", "/dashboard/payouts"),
     # Account and documents
@@ -327,8 +328,11 @@ def _with_lines(ctx: dict) -> dict:
                             'rejected': 'rejected'}.get(decision, 'decided')
     capture = ctx.get('capture_amount')
     taken = decision in ('approved', 'partly_approved') and capture and _positive(capture)
-    out['capture_line'] = (f" {capture} will be taken from the deposit and the rest is released." if taken else
-                           ' Nothing is taken from the deposit.' if decision else '')
+    out['capture_line'] = (f" {capture} is taken from your deposit and the rest is released." if taken else
+                           ' Nothing is taken from your deposit.' if decision else '')
+    out['owner_capture_line'] = (f" {capture} is taken from the renter's deposit and sent to your Stripe account, on "
+                                 "top of the trip payout." if taken else
+                                 ' Nothing is taken from the deposit.' if decision else '')
     out['reminder_line'] = ({'renter': 'The renter recorded the pickup and is waiting for you to confirm it.',
                              'owner': 'The owner recorded the pickup and is waiting for you to confirm it.'}
                             .get(ctx.get('by') or '', 'The pickup time has passed and the pickup is not recorded yet.'))

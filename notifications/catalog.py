@@ -76,6 +76,7 @@ CATALOG = [
     ('Owner', 'damage_claim_answered', NEW, 'The renter answered the owner\'s damage claim.', {'claim_amount': '450.00'}),
     ('Owner', 'damage_claim_decided_owner', EXISTS, 'An admin decided the owner\'s damage claim.', {'claim_amount': '450.00', 'decision': 'approved', 'capture_amount': '200.00'}),
     ('Owner', 'owner_transfer_reversed', EXISTS, 'A lost card dispute took money back from a payout.', {'amount': '575.66'}),
+    ('Owner', 'claim_money_sent', NEW, 'Damage claim money taken from the deposit was sent to the owner.', {'amount': '200.00'}),
     ('Owner', 'payout_sent', EXISTS, 'A payout was sent to the owner\'s Stripe account.', {'amount': '575.66'}),
     ('Owner', 'owner_payout_failed', EXISTS, 'The bank payout failed.', {'reason': 'The bank account was closed'}),
     ('Owner', 'verification_approved', EXISTS, 'Owner identity verification approved.', {'kind': 'owner verification'}),
