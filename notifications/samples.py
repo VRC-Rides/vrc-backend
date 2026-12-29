@@ -129,11 +129,41 @@ def _context_for(audience: str, event: str, extra: dict, rec: Records):
             ctx.pop('facts_total', None)
         return None, ctx, None
     ctx.update(booking_id=booking.id, vehicle_name=booking.vehicle.name, currency=booking.currency)
+    _real_amounts(ctx, audience, event, booking)
     if audience == 'Admin':
         return SimpleNamespace(pk=None, role='admin'), dict(ctx, admin_path=_admin_path(ctx, booking.id)), None
     owner = booking.vehicle.organization.owner if booking.vehicle.organization else None
     user = owner if audience == 'Owner' else booking.user
     return user, ctx, (_guest_link_fix(booking) if audience == 'Guest' else None)
+
+
+def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
+    """Every amount in a sample comes from the booking it shows, so the email agrees with its own facts box and
+    with the booking page (never the catalog's made-up figures next to a real total)."""
+    from payments.services import hold_text
+    from payments.models import Payment
+
+    payment = Payment.objects.filter(booking=booking).order_by('-id').first()
+    total = str(booking.total_amount)
+    if event == 'booking_created':
+        ctx['charge_note'] = hold_text(booking)
+        ctx.pop('charge_note_text', None)
+    if event.startswith(('deposit_', 'owner_deposit')) and 'amount' in ctx:
+        ctx['amount'] = str(booking.deposit_amount or ctx['amount'])
+    elif audience == 'Owner' and 'amount' in ctx:
+        payout = payment.host_payout_amount if payment and payment.host_payout_amount else None
+        if payout is None:
+            from decimal import Decimal
+
+            from django.conf import settings
+
+            rate = Decimal(str(getattr(settings, 'PLATFORM_COMMISSION_PERCENT', 15))) / 100
+            payout = (booking.total_amount * (1 - rate)).quantize(Decimal('0.01'))
+        ctx['amount'] = str(payout)
+    elif 'amount' in ctx:
+        ctx['amount'] = total
+    if 'refund_amount' in ctx:
+        ctx['refund_amount'] = total
 
 
 def _admin_path(ctx: dict, booking_id: int) -> str:

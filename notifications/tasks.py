@@ -63,11 +63,18 @@ def deliver_notification(self, task_id: int) -> None:
         message = EmailMultiAlternatives(subject, parts['text'], settings.DEFAULT_FROM_EMAIL, [to_email],
                                          headers=parts['headers'])
         message.attach_alternative(parts['html'], 'text/html')
+        message.notification_id = task.id  # links the SES delivery record to this notification
         message.send(fail_silently=False)
-    except Exception:
+    except Exception as exc:
         task.status = NotificationTask.Status.FAILED
         task.save(update_fields=["status"])
         logger.exception("Failed to deliver notification id=%s event=%s", task_id, event)
+        if self.request.retries >= (self.max_retries or 0):
+            from .services import alert_admins
+
+            alert_admins(subject='An email could not be sent',
+                         body=f'Email "{event}" (notification {task_id}) failed after {self.request.retries + 1} '
+                              f'tries: {str(exc)[:300]}', metadata={'notification_id': task_id, 'event': event})
         raise  # let Celery autoretry
 
     task.status = NotificationTask.Status.SENT

@@ -83,8 +83,36 @@ def suppress(addresses) -> int:
     return count
 
 
+_STATUS = {'Delivery': 'delivered', 'DeliveryDelay': 'delayed', 'Bounce': 'bounced', 'Complaint': 'complained',
+           'Reject': 'rejected', 'Rendering Failure': 'failed'}
+
+
+def record_delivery(event: dict, kind: str) -> None:
+    """Update the delivery record of this message; a real email that did not arrive alerts the admins."""
+    from .models import EmailDelivery
+
+    status = _STATUS.get(kind)
+    message_id = (event.get('mail') or {}).get('messageId') or ''
+    if not status or not message_id:
+        return
+    detail = event.get('bounce') or event.get('reject') or event.get('deliveryDelay') or event.get('delivery') or {}
+    rows = EmailDelivery.objects.filter(message_id=message_id)
+    if status == 'delayed':
+        rows = rows.exclude(status__in=('delivered', 'bounced', 'complained', 'rejected'))
+    changed = rows.update(status=status, detail=json.dumps(detail)[:2000])
+    row = EmailDelivery.objects.filter(message_id=message_id).first()
+    # Never alert about an alert that did not arrive (no loop).
+    if changed and status in ('bounced', 'rejected', 'failed') and not row.subject.startswith('[Admin]'):
+        from .services import alert_admins
+
+        alert_admins(subject='An email did not arrive',
+                     body=f'"{row.subject}" was {row.get_status_display().lower()} by the receiving side or SES.',
+                     metadata={'email_delivery_id': row.id, 'notification_id': row.notification_id})
+
+
 def handle_event(event: dict) -> int:
     kind = event.get('eventType') or event.get('notificationType')
+    record_delivery(event, kind)
     if kind == 'Bounce' and (event.get('bounce') or {}).get('bounceType') == 'Permanent':
         return suppress(r.get('emailAddress') for r in event['bounce'].get('bouncedRecipients', []))
     if kind == 'Complaint':

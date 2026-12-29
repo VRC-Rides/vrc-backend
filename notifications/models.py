@@ -56,3 +56,33 @@ class NotificationPreference(models.Model):
 
     def as_dict(self) -> dict:
         return {name: getattr(self, name) for name in self.FIELDS}
+
+
+class EmailDelivery(models.Model):
+    """One real email handed to SES, and what SES later reported for it (delivery, delay, bounce, complaint,
+    reject). Sending is never reported as done until SES says "delivered" (notifications/ses_events.py)."""
+
+    class Status(models.TextChoices):
+        SENT = 'sent', 'Handed to SES'
+        DELIVERED = 'delivered', 'Delivered'
+        DELAYED = 'delayed', 'Delayed'
+        BOUNCED = 'bounced', 'Bounced'
+        COMPLAINED = 'complained', 'Marked as spam'
+        REJECTED = 'rejected', 'Rejected by SES'
+        FAILED = 'failed', 'Could not be handed to SES'
+
+    message_id = models.CharField(max_length=200, blank=True, db_index=True)
+    recipient = models.EmailField()
+    subject = models.CharField(max_length=300, blank=True)
+    notification = models.ForeignKey(NotificationTask, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='deliveries')
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.SENT)
+    detail = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def __str__(self) -> str:
+        return f'EmailDelivery<{self.id}:{self.status}>'

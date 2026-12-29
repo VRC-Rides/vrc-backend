@@ -27,6 +27,8 @@ class Command(BaseCommand):
         parser.add_argument('--dry-run', action='store_true', help='Render and list; send nothing.')
         parser.add_argument('--pause', type=float, default=4.0,
                             help='Seconds to wait between emails, so they go out slowly (default 4).')
+        parser.add_argument('--wait', type=int, default=0,
+                            help='After sending, wait up to this many seconds for SES to report each delivery.')
         parser.add_argument('--out', help='Folder to write each email as HTML (and text) for preview.')
         parser.add_argument('--prefix', default='QA2', help='Subject prefix, e.g. QA2 gives "[QA2 01/NN] ...".')
         parser.add_argument('--no-check', action='store_true', help='Do not open the photos and links first.')
@@ -76,7 +78,12 @@ class Command(BaseCommand):
                 send_sample(s, to)
                 sent += 1
             self.stdout.write(f"{s['subject']}  ({s['audience']}, {s['status']})")
-        self.stdout.write(f"{sent} sent, {len(samples)} rendered.")
+        self.stdout.write(f"{sent} handed to SES or the test mailbox, {len(samples)} rendered.")
+        if sent and opts.get('wait') and not opts.get('mailbox'):
+            from django.core.management import call_command
+
+            call_command('email_delivery_report', subject=f"[{opts['prefix']} ", since_minutes=180,
+                         wait=opts['wait'], stdout=self.stdout)
 
 
 _SRC = re.compile(r'<img[^>]+src="([^"]+)"')

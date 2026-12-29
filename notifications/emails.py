@@ -396,6 +396,30 @@ def button_label(event: str, ctx: dict) -> str | None:
     return LABELS.get(event)
 
 
+# A required value that is missing never leaves a gap: some have a plain fallback, and any other sentence that
+# needs a missing value is left out ("*_line", "*_text" and "*_sentence" values are built to be empty-safe).
+FALLBACKS = {'deadline': 'the time shown on the booking page', 'payment_minutes': 'a few'}
+_FIELD = re.compile(r'\{([a-z_]+)\}')
+_SENTENCE = re.compile(r'(?<=[.!?])\s+(?=[A-Z{])')
+
+
+def _optional(key: str) -> bool:
+    return key.endswith(('_line', '_text', '_sentence', '_note'))
+
+
+def fill(template: str, ctx: dict) -> str:
+    values = {k: v for k, v in ctx.items() if v not in (None, '')}
+    for key, text in FALLBACKS.items():
+        values.setdefault(key, text)
+    kept = []
+    for paragraph in template.split('\n\n'):
+        sentences = [x for x in _SENTENCE.split(paragraph)
+                     if all(_optional(k) or k in values for k in _FIELD.findall(x))]
+        if sentences:
+            kept.append(' '.join(sentences).format_map(_SafeDict(values)))
+    return '\n\n'.join(p for p in kept if p.strip())
+
+
 def render(event: str, ctx: dict) -> tuple[str, str]:
     ctx = _with_lines(prepare(ctx))
     builder = BUILDERS.get(event)
@@ -406,7 +430,7 @@ def render(event: str, ctx: dict) -> tuple[str, str]:
         safe = _SafeDict({k: v for k, v in ctx.items()})
         target = link_path(event, ctx)
         link = "" if not target else (target if target.startswith('http') else _frontend(target))
-        text = f"{_greeting(ctx)}\n\n{body.format_map(safe)}\n\n" + (f"{link}\n\n" if link else "") + "VRC Rides"
+        text = f"{_greeting(ctx)}\n\n{fill(body, ctx)}\n\n" + (f"{link}\n\n" if link else "") + "VRC Rides"
         return subject.format_map(safe), text
     raise ValueError(f"Unknown notification event: {event}")
 

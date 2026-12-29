@@ -22,6 +22,11 @@ ALLOWED = [
     ({'GET'}, r'^/api/bookings/{b}/$'),
     ({'GET'}, r'^/api/bookings/{b}/(cancel_preview|requirements|receipt|events|checks|reviews)/$'),
     ({'POST'}, r'^/api/bookings/{b}/(cancel|insurance|checks|reviews)/$'),
+    ({'POST'}, r'^/api/bookings/{b}/(accept_difference|deposit_card)/$'),
+    ({'POST'}, r'^/api/bookings/{b}/checks/\d+/correct/$'),
+    # Claims are limited to the guest's own bookings by the view's queryset.
+    ({'GET'}, r'^/api/damage-claims/\d+/$'),
+    ({'POST'}, r'^/api/damage-claims/\d+/answer/$'),
     ({'GET'}, r'^/api/bookings/{b}/insurance/$'),
     ({'POST'}, r'^/api/payments/$'),
     ({'GET'}, r'^/api/payments/\d+/(status/)?$'),

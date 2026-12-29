@@ -34,6 +34,7 @@ class BookingSerializer(serializers.ModelSerializer):
     approved_by = serializers.SerializerMethodField()
     deposit_state = serializers.SerializerMethodField()
     deposit_text = serializers.SerializerMethodField()
+    test_payments = serializers.SerializerMethodField()
     start_time_text = serializers.SerializerMethodField()
     end_time_text = serializers.SerializerMethodField()
     is_guest = serializers.BooleanField(source='user.is_guest', read_only=True)
@@ -54,7 +55,7 @@ class BookingSerializer(serializers.ModelSerializer):
             'completed_at', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'refund_amount',
             'renter_message', 'created_at', 'viewer_role', 'pickup', 'can_pay',
             'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
-            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'start_time_text',
+            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'test_payments', 'start_time_text',
             'end_time_text', 'trip_steps', 'claim', 'can_open_claim', 'deposit_missing_at_pickup',
         ]
         read_only_fields = fields
@@ -240,6 +241,12 @@ class BookingSerializer(serializers.ModelSerializer):
                 'confirms_other': check.confirms_other, 'original_odometer': check.original_odometer,
                 'correction_note': check.correction_note, 'difference_accepted': bool(check.difference_accepted_at),
                 'created_at': check.created_at, 'photos': [{'id': p.id, 'kind': p.kind} for p in check.photos.all()]}
+
+    def get_test_payments(self, obj):
+        """QA without Stripe keys: cards are test buttons (approve or decline), never real."""
+        from payments.services import test_payments_active
+
+        return test_payments_active()
 
     def get_trip_steps(self, obj):
         """Pickup and return: who recorded what, whether the readings differ and what is still missing."""

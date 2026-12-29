@@ -69,6 +69,8 @@ class RoutingEmailBackend(BaseEmailBackend):
         self._ses = None
 
     def _send_ses(self, message) -> None:
+        from .models import EmailDelivery
+
         if self._ses is None:
             self._ses = _ses_client()
         kwargs = {
@@ -78,7 +80,18 @@ class RoutingEmailBackend(BaseEmailBackend):
         }
         if settings.SES_CONFIGURATION_SET:
             kwargs['ConfigurationSetName'] = settings.SES_CONFIGURATION_SET
-        self._ses.send_email(**kwargs)
+        recipient = message.to[0] if message.to else ''
+        task_id = getattr(message, 'notification_id', None)
+        try:
+            response = self._ses.send_email(**kwargs)
+        except Exception as exc:
+            EmailDelivery.objects.create(recipient=recipient, subject=(message.subject or '')[:300],
+                                         notification_id=task_id, status=EmailDelivery.Status.FAILED,
+                                         detail=str(exc)[:2000])
+            raise
+        message_id = response.get('MessageId', '') if isinstance(response, dict) else ''
+        EmailDelivery.objects.create(message_id=message_id, recipient=recipient,
+                                     subject=(message.subject or '')[:300], notification_id=task_id)
 
     def send_messages(self, email_messages):
         sent = 0
