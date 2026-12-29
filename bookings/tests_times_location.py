@@ -375,7 +375,7 @@ class TripDetailsTests(Base):
 
         data = self.get()
         self.assertEqual(data['deposit_state'], 'will_hold')
-        self.assertIn('$500.00 deposit', data['deposit_text'])
+        self.assertIn('$500 deposit', data['deposit_text'])
         dep = Deposit.objects.create(user=self.renter, booking=self.booking, amount=Decimal('500'),
                                      status=Deposit.Status.AUTHORIZED)
         self.assertEqual(self.get()['deposit_state'], 'held')

@@ -31,6 +31,13 @@ D = Decimal
 SITE = 'https://vrcrides.example'
 
 
+def usd(amount, currency='USD'):
+    """Amounts as the emails and the website show them: whole amounts without cents."""
+    from notifications.emails import money_text
+
+    return money_text(currency, amount)
+
+
 def sent_to(user):
     return [m for m in mail.outbox if m.to == [user.email]]
 
@@ -67,7 +74,7 @@ class BookingEmailTests(TrustBase):
         held = one(self, self.renter, 'Card held')
         self.assertIn("You are charged only after the owner's approval", held.body)
         self.assertIn("the owner's approval", held.body)
-        asked = one(self, self.owner, 'New booking request')
+        asked = one(self, self.owner, 'Request to accept')
         self.assertIn("card is held", asked.body)
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', asked.body)
         self.assertEqual(len(mail.outbox), 2)  # nobody else, and no admin
@@ -78,12 +85,12 @@ class BookingEmailTests(TrustBase):
         booking.refresh_from_db()
         with self.run_commit():
             accept_request(booking, actor=self.owner)
-        paid = one(self, self.renter, 'is confirmed')
-        self.assertIn(f'${booking.total_amount}', paid.body)
+        paid = one(self, self.renter, 'Confirmed:')
+        self.assertIn(usd(booking.total_amount), paid.body)
         self.assertNotIn('USD', paid.body)
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', paid.body)
         confirmed = one(self, self.owner, 'confirmed')
-        self.assertIn(self.request_car.name, confirmed.body)
+        self.assertIn(self.request_car.name, confirmed.subject)
         self.assertRegex(confirmed.body, r'payout of \$\d')
 
     def test_dates_are_words_in_the_cars_time_zone_not_utc(self):
@@ -95,7 +102,8 @@ class BookingEmailTests(TrustBase):
         with self.run_commit():
             create_booking(user=self.renter, vehicle=car, start_at=pickup, end_at=pickup + timedelta(days=2))
         body = one(self, self.renter, 'add your card').body
-        self.assertIn(f'{pickup.strftime("%b")} {pickup.day}, {pickup.year} to ', body)
+        # Pickup in the details box, on the Toronto day.
+        self.assertIn(f'Pickup: {pickup.strftime("%b")} {pickup.day}, {pickup.year}, 8:00 PM', body)
         self.assertNotRegex(body, r'\d{4}-\d{2}-\d{2}')
 
     def test_decline_tells_the_renter_the_reason_and_nobody_else(self):
@@ -112,7 +120,7 @@ class BookingEmailTests(TrustBase):
         declined = one(self, self.renter, 'not approved')
         self.assertIn('hold on your card is released', declined.body)
         self.assertIn('You were not charged', declined.body)
-        self.assertIn('Car is in the shop', declined.body)
+        self.assertIn('Reason: car is in the shop.', declined.body)
         self.assertEqual(sent_to(self.owner), [])
 
     def test_cancel_by_renter_and_by_owner_say_who_and_the_refund(self):
@@ -124,7 +132,7 @@ class BookingEmailTests(TrustBase):
             actor = self.owner if actor_is_owner else self.renter
             with self.run_commit():
                 booking = cancel_booking(booking, user=actor, reason='Plans changed')
-            refund = f'${booking.refund_amount}'
+            refund = usd(booking.refund_amount)
             self.assertEqual(booking.refund_amount, booking.total_amount)  # 100% more than 24 h out
             renter_mail = one(self, self.renter, 'canceled')
             owner_mail = one(self, self.owner, 'canceled')
@@ -136,7 +144,7 @@ class BookingEmailTests(TrustBase):
                 self.assertIn('The renter canceled', owner_mail.body)
             self.assertIn(f'Refund: {refund}', renter_mail.body)
             self.assertNotIn('Refund', owner_mail.body)
-            self.assertIn('Plans changed', owner_mail.body if not actor_is_owner else renter_mail.body)
+            self.assertIn('Reason: plans changed.', owner_mail.body if not actor_is_owner else renter_mail.body)
 
     def test_half_refund_email_matches_the_policy(self):
         booking = self.book(car=self.car, start_days=30)
@@ -147,7 +155,7 @@ class BookingEmailTests(TrustBase):
             booking = cancel_booking(booking, user=self.renter)
         half = (booking.total_amount / 2).quantize(D('0.01'))
         self.assertEqual(booking.refund_amount, half)
-        self.assertIn(f'Refund: ${half}', one(self, self.renter, 'canceled').body)
+        self.assertIn(f'Refund: {usd(half)}', one(self, self.renter, 'canceled').body)
 
     def test_cancel_with_no_refund_says_so_instead_of_staying_silent(self):
         strict = make_car(self.org, daily_rate='100.00', policy='strict')
@@ -182,9 +190,10 @@ class BookingEmailTests(TrustBase):
         with self.run_commit():
             self.assertEqual(send_trip_reminders(), 1)
         renter_mail = one(self, self.renter, 'starts soon')
-        self.assertRegex(renter_mail.body, r'starts [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} (AM|PM), Mountain time')
+        self.assertRegex(renter_mail.body, r'Pickup: [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{1,2}:\d{2} (AM|PM)\n')
+        self.assertIn('Time zone: Mountain time', renter_mail.body)
         self.assertIn(self.car.name, renter_mail.body)
-        owner_mail = one(self, self.owner, 'Trip tomorrow')
+        owner_mail = one(self, self.owner, 'starts soon')
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', owner_mail.body)
 
     def test_canadian_car_shows_ca_dollars_everywhere(self):
@@ -193,15 +202,15 @@ class BookingEmailTests(TrustBase):
         mail.outbox.clear()
         with self.run_commit():
             self.pay(booking)
-        paid = one(self, self.renter, 'is confirmed')
-        self.assertIn(f'CA${booking.total_amount}', paid.body)
+        paid = one(self, self.renter, 'Confirmed:')
+        self.assertIn(usd(booking.total_amount, 'CAD'), paid.body)
         self.assertNotIn('CAD', paid.body)
         self.assertIn('CA$', one(self, owner, 'confirmed').body)
         mail.outbox.clear()
         self.move_pickup(booking, 100)
         with self.run_commit():
             cancel_booking(booking, user=owner)
-        self.assertIn(f'Refund: CA${booking.total_amount}', one(self, self.renter, 'canceled').body)
+        self.assertIn(f'Refund: {usd(booking.total_amount, "CAD")}', one(self, self.renter, 'canceled').body)
 
     def test_message_email_goes_to_the_other_side_with_the_thread_link(self):
         booking = self.book(car=self.car, start_days=20)
@@ -233,13 +242,13 @@ class DamageClaimEmailTests(TrustBase):
             res = self.client.post(reverse('booking-damage-claim', args=[booking.id]), {
                 'description': 'Scratched door', 'amount_requested': '150.00', 'photos': [png()]}, format='multipart')
         self.assertEqual(res.status_code, 201, res.data)
-        opened = one(self, self.renter, 'Damage claim opened')
-        self.assertIn('$150.00', opened.body)
-        self.assertIn('Scratched door', opened.body)
+        opened = one(self, self.renter, 'Damage claim:')
+        self.assertIn('$150', opened.body)
+        self.assertIn('scratched door', opened.body)
         self.assertIn(f'{SITE}/dashboard/bookings/{booking.id}', opened.body)
         self.assertEqual(sent_to(self.owner), [])
         self.assertEqual(len(sent_to(self.admin)), 1)  # the admin queue is told
-        self.assertIn('$150.00', sent_to(self.admin)[0].body)
+        self.assertIn('$150', sent_to(self.admin)[0].body)
 
         claim = DamageClaim.objects.get(booking=booking)
         mail.outbox.clear()
@@ -252,7 +261,7 @@ class DamageClaimEmailTests(TrustBase):
         to_renter = one(self, self.renter, 'Damage claim decided')
         for msg in (to_owner, to_renter):
             self.assertIn('approved', msg.body)
-            self.assertIn('$120.00 will be taken from the deposit', msg.body)
+            self.assertIn('$120 will be taken from the deposit', msg.body)
             self.assertIn('Agreed', msg.body)
         self.assertEqual(sent_to(self.admin), [])  # the admin who decided is not emailed
 
@@ -283,7 +292,7 @@ class OfferEmailTests(MarketBase):
         with self.captureOnCommitCallbacks(execute=True):
             offer = make_offer(listing, self.buyer, '33000', 'Cash')
         got = one(self, self.seller, 'New offer')
-        self.assertIn('$33,000.00', got.body)
+        self.assertIn('$33,000', got.body)
         self.assertIn('Cash', got.body)
         self.assertIn(f'{SITE}/dashboard/selling/{listing.id}', got.body)
         self.assertEqual(sent_to(self.buyer), [])
@@ -292,7 +301,7 @@ class OfferEmailTests(MarketBase):
         with self.captureOnCommitCallbacks(execute=True):
             counter = counter_offer(offer, self.seller, '36000')
         buyer_mail = one(self, self.buyer, 'Counter-offer')
-        self.assertIn('$36,000.00', buyer_mail.body)
+        self.assertIn('$36,000', buyer_mail.body)
         self.assertIn(f'{SITE}/dashboard/buying', buyer_mail.body)
         self.assertEqual(sent_to(self.seller), [])
 
@@ -300,7 +309,7 @@ class OfferEmailTests(MarketBase):
         with self.captureOnCommitCallbacks(execute=True):
             counter2 = counter_offer(counter, self.buyer, '34500')
         seller_mail = one(self, self.seller, 'Counter-offer')
-        self.assertIn('$34,500.00', seller_mail.body)
+        self.assertIn('$34,500', seller_mail.body)
         self.assertIn(f'{SITE}/dashboard/selling/{listing.id}', seller_mail.body)  # not the buyer's page
         self.assertNotIn('/dashboard/buying', seller_mail.body)
 
@@ -316,8 +325,8 @@ class OfferEmailTests(MarketBase):
         mail.outbox.clear()
         with self.captureOnCommitCallbacks(execute=True):
             decline_offer(counter3, self.buyer)
-        told = one(self, self.seller, 'Offer declined')
-        self.assertIn('The buyer declined your counter-offer', told.body)
+        told = one(self, self.seller, 'Counter-offer declined')
+        self.assertIn('declined your counter-offer', told.body)
         self.assertNotIn('Your offer was declined', told.body)
         self.assertIn(f'{SITE}/dashboard/selling/{listing.id}', told.body)
 
@@ -329,8 +338,8 @@ class OfferEmailTests(MarketBase):
             accept_offer(offer, self.seller)
         buyer_mail = one(self, self.buyer, 'Offer accepted')
         seller_mail = one(self, self.seller, 'You accepted an offer')
-        self.assertIn('$37,000.00', buyer_mail.body)
-        self.assertIn('$37,000.00', seller_mail.body)
+        self.assertIn('$37,000', buyer_mail.body)
+        self.assertIn('$37,000', seller_mail.body)
         for msg in (buyer_mail, seller_mail):
             self.assertIn('does not handle payment', msg.body)
         self.assertEqual(SaleListing.objects.get(pk=listing.pk).status, SaleListing.Status.UNDER_OFFER)
@@ -339,7 +348,7 @@ class OfferEmailTests(MarketBase):
         listing = self.listing(price='45000', country='CA')
         with self.captureOnCommitCallbacks(execute=True):
             make_offer(listing, self.buyer, '41000')
-        self.assertIn('CA$41,000.00', one(self, self.seller, 'New offer').body)
+        self.assertIn('CA$41,000', one(self, self.seller, 'New offer').body)
 
     def test_expired_offer_tells_only_the_waiting_side(self):
         from marketplace.services import expire_offers
@@ -351,7 +360,9 @@ class OfferEmailTests(MarketBase):
         with self.captureOnCommitCallbacks(execute=True):
             self.assertEqual(expire_offers(), 1)
         self.assertEqual([m.to for m in mail.outbox], [[self.buyer.email]])
-        self.assertIn(f'{SITE}/dashboard/buying', mail.outbox[0].body)
+        # The offer is over, so the buyer is pointed at similar cars.
+        self.assertIn(f'{SITE}/buy', mail.outbox[0].body)
+        self.assertIn('expired', mail.outbox[0].subject.lower())
 
 
 @override_settings(FRONTEND_BASE_URL=SITE)

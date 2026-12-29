@@ -277,7 +277,7 @@ def _with_lines(ctx: dict) -> dict:
     out['reason_line'] = _reason_line(ctx)
     out['reason_sentence'] = sentence(ctx.get('reason'))
     out['description_line'] = f" Their note: {clause(ctx['description'])}." if clause(ctx.get('description')) else ''
-    out['note_line'] = f" Note from our team: {clause(ctx['note'])}." if clause(ctx.get('note')) else ''
+    out['note_line'] = f" Note from our team: {sentence(ctx['note'])}" if sentence(ctx.get('note')) else ''
     out['message_line'] = f" Their message: \"{str(ctx['message']).strip()}\"" if str(ctx.get('message') or '').strip() else ''
     out['buyer_name'] = (ctx.get('buyer_name') or '').strip() or 'A buyer'
     out['buyer_possessive'] = f"{ctx['buyer_name'].strip()}'s" if (ctx.get('buyer_name') or '').strip() else "the buyer's"

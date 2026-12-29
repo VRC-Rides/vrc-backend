@@ -356,7 +356,6 @@ class GuestTripView(APIView):
             'can_add_password': True,
             'email_hint': _mask(booking.user.guest_email),
             'qa_tools': guest.qa_tools_on(),
-            'own_booking': {'id': own.id, 'expires_at': own.expires_at.isoformat()} if own else None,
         })
 
 
