@@ -288,3 +288,40 @@ class TestPaymentIntent(models.Model):
 
     def __str__(self) -> str:
         return f'TestPaymentIntent<{self.id}:{self.status}>'
+
+
+class ClaimTransfer(models.Model):
+    """Damage claim money taken from the deposit, sent to the owner's Stripe account once.
+
+    Created when an admin approves a claim (in full or in part). The Stripe idempotency key is stable per
+    transfer (and versioned only after a definite Stripe error, once an existing transfer was looked for), so a
+    retry can never send the money twice. Failures are retried automatically and shown in the admin Money
+    lists with a Retry action."""
+
+    class Status(models.TextChoices):
+        PENDING = 'pending', 'Waiting to be sent'
+        PROCESSING = 'processing', 'Sending'
+        SENT = 'sent', 'Sent'
+        FAILED = 'failed', 'Failed'
+
+    claim = models.OneToOneField('trips.DamageClaim', on_delete=models.CASCADE, related_name='transfer')
+    booking = models.ForeignKey('bookings.Booking', on_delete=models.CASCADE, related_name='claim_transfers')
+    organization = models.ForeignKey('organizations.Organization', on_delete=models.CASCADE,
+                                     related_name='claim_transfers')
+    amount = models.DecimalField(max_digits=10, decimal_places=2)
+    currency = models.CharField(max_length=3)
+    transfer_amount = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True)
+    transfer_currency = models.CharField(max_length=3, blank=True)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.PENDING)
+    stripe_transfer_id = models.CharField(max_length=120, blank=True)
+    attempts = models.PositiveIntegerField(default=0)
+    key_version = models.PositiveIntegerField(default=0)
+    last_error = models.TextField(blank=True)
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    started_at = models.DateTimeField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self) -> str:
+        return f'ClaimTransfer<{self.claim_id}:{self.amount}:{self.status}>'

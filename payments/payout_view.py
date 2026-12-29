@@ -14,6 +14,27 @@ CHARGED = (Payment.Status.SUCCEEDED, Payment.Status.REFUNDED, Payment.Status.SUC
 
 
 def payout_view(payment: Payment) -> dict:
+    view = _payout_view(payment)
+    claim = _claim_text(payment)
+    if claim:
+        view['claim_text'] = claim
+    return view
+
+
+def _claim_text(payment: Payment) -> str:
+    """Damage claim money for the owner, shown next to the trip payout."""
+    from notifications.emails import money_text
+
+    from .models import ClaimTransfer
+
+    transfer = ClaimTransfer.objects.filter(booking_id=payment.booking_id).first()
+    if transfer is None:
+        return ''
+    state = {'sent': 'sent', 'failed': 'not sent yet, our team is retrying'}.get(transfer.status, 'being sent')
+    return f'Damage claim: {money_text(transfer.currency, transfer.amount)}, {state}'
+
+
+def _payout_view(payment: Payment) -> dict:
     from trips.models import DamageClaim
 
     from .services import owner_share
@@ -50,10 +71,20 @@ def payout_view(payment: Payment) -> dict:
             'due_at': payment.payout_due_at}
 
 
-def payout_totals(payments) -> dict:
-    totals = {'upcoming': ZERO, 'on_hold': ZERO, 'paid': ZERO}
+def payout_totals_by_currency(payments) -> list[dict]:
+    """Upcoming, on hold and paid per currency: USD and CAD are never added together."""
+    rows: dict[str, dict] = {}
     for p in payments:
         view = payout_view(p)
-        if view['state'] in totals:
-            totals[view['state']] += Decimal(view['amount'])
-    return {k: str(v) for k, v in totals.items()}
+        row = rows.setdefault((p.currency or 'USD').upper(), {'upcoming': ZERO, 'on_hold': ZERO, 'paid': ZERO})
+        if view['state'] in row:
+            row[view['state']] += Decimal(view['amount'])
+    return [{'currency': c, **{k: str(v) for k, v in r.items()}} for c, r in sorted(rows.items())]
+
+
+def payout_totals(payments) -> dict:
+    """Older clients: the totals of the owner's one currency (the first, when there are several)."""
+    rows = payout_totals_by_currency(payments)
+    if not rows:
+        return {'upcoming': str(ZERO), 'on_hold': str(ZERO), 'paid': str(ZERO)}
+    return {k: v for k, v in rows[0].items() if k != 'currency'} | {'currency': rows[0]['currency']}

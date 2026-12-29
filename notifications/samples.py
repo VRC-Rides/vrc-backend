@@ -138,32 +138,54 @@ def _context_for(audience: str, event: str, extra: dict, rec: Records):
 
 
 def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
-    """Every amount in a sample comes from the booking it shows, so the email agrees with its own facts box and
-    with the booking page (never the catalog's made-up figures next to a real total)."""
-    from payments.services import hold_text
-    from payments.models import Payment
+    """Every amount and date in a sample comes from the booking it shows, so the email agrees with its own facts
+    box and with the booking page (never the catalog's made-up figures next to a real total). Owner amounts use
+    payments/money.py, the same calculation as the payout itself."""
+    from datetime import timedelta
 
-    payment = Payment.objects.filter(booking=booking).order_by('-id').first()
+    from django.utils import timezone
+
+    from bookings.services import local_time_text
+    from payments.money import booking_split, q
+    from payments.services import hold_text
+
+    split = booking_split(booking)
     total = str(booking.total_amount)
+    deposit = q(booking.deposit_amount)
     if event == 'booking_created':
         ctx['charge_note'] = hold_text(booking)
         ctx.pop('charge_note_text', None)
     if event.startswith(('deposit_', 'owner_deposit')) and 'amount' in ctx:
-        ctx['amount'] = str(booking.deposit_amount or ctx['amount'])
+        ctx['amount'] = str(deposit or ctx['amount'])
     elif audience == 'Owner' and 'amount' in ctx:
-        payout = payment.host_payout_amount if payment and payment.host_payout_amount else None
-        if payout is None:
-            from decimal import Decimal
-
-            from django.conf import settings
-
-            rate = Decimal(str(getattr(settings, 'PLATFORM_COMMISSION_PERCENT', 15))) / 100
-            payout = (booking.total_amount * (1 - rate)).quantize(Decimal('0.01'))
-        ctx['amount'] = str(payout)
+        ctx['amount'] = str(split['owner_share'])
     elif 'amount' in ctx:
         ctx['amount'] = total
     if 'refund_amount' in ctx:
-        ctx['refund_amount'] = total
+        ctx['refund_amount'] = str(booking.refund_amount) if booking.refund_amount else total
+    if 'claim_amount' in ctx:
+        # A claim for the whole deposit, approved in full: what is asked, what can be taken and what was taken
+        # agree with each other and with the booking's deposit.
+        if deposit > 0:
+            ctx['claim_amount'] = str(deposit)
+            if 'takeable' in ctx:
+                ctx['takeable'] = str(deposit)
+            if 'capture_amount' in ctx:
+                ctx['capture_amount'] = str(deposit)
+                ctx['decision'] = 'approved'
+        else:
+            if 'takeable' in ctx:
+                ctx['takeable'] = '0'
+            if 'capture_amount' in ctx:
+                ctx['capture_amount'] = '0'
+                ctx['decision'] = 'rejected'
+    if 'answer_due_text' in ctx:
+        due = timezone.now() + timedelta(hours=getattr(settings, 'CLAIM_ANSWER_HOURS', 48))
+        ctx['answer_due_text'] = local_time_text(booking.vehicle, due)
+    # The answer or payment deadline: the booking's own, else a day before pickup; never left empty.
+    moment = booking.expires_at or (booking.start_at - timedelta(hours=24))
+    ctx['deadline'] = local_time_text(booking.vehicle, moment)
+    ctx.setdefault('payout_hours', getattr(settings, 'PAYOUT_DELAY_HOURS', 24))
 
 
 def _admin_path(ctx: dict, booking_id: int) -> str:

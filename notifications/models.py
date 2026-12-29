@@ -78,6 +78,12 @@ class EmailDelivery(models.Model):
                                      related_name='deliveries')
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.SENT)
     detail = models.TextField(blank=True)
+    # Times from SES events: when SES accepted the message (mail.timestamp), when the receiving mail server took it
+    # (delivery.timestamp), and the first delay SES reported. created_at is when we handed it to SES.
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
+    first_delay_at = models.DateTimeField(null=True, blank=True)
+    delay_type = models.CharField(max_length=60, blank=True)
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     updated_at = models.DateTimeField(auto_now=True)
 

@@ -58,18 +58,19 @@ class ReviewFixTests(Stage1Base):
         self.assertEqual(TripCheck.objects.get(pk=check.pk).odometer, 1200)
 
 
-    def test_taking_the_deposit_tells_admins_to_send_it_to_the_owner(self):
+    def test_taking_the_deposit_sends_it_to_the_owner(self):
+        # Finish round: the money now goes to the owner automatically (it used to be an admin to-do alert).
+        from payments.models import ClaimTransfer
         from trips.services import answer_damage_claim
 
         booking = self.completed()
         claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('100'),
                                   photos=[png()])
         answer_damage_claim(claim=claim, user=self.renter, text='Not me.', photos=[png()])
-        decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
-        from adminops.models import AuditLog
-
-        note = AuditLog.objects.get(action='alert: Send the damage claim money to the owner')
-        self.assertIn('100', note.metadata['body'])
+        with self.captureOnCommitCallbacks(execute=True):
+            decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
+        transfer = ClaimTransfer.objects.get(claim=claim)
+        self.assertEqual((transfer.amount, transfer.status), (D('100.00'), ClaimTransfer.Status.SENT))
 
     def test_a_claim_without_a_deposit_says_nothing_can_be_taken(self):
         # Live QA, Dec 2026: "up to $0 can be taken from the deposit" on a car with no deposit.

@@ -147,6 +147,31 @@ class SampleCommandTests(TestCase):
         self.assertEqual(len(owner_amounts), 1)
         self.assertLess(float(owner_amounts.pop()[1:].replace(',', '')), float(booking.total_amount))
 
+    def test_samples_use_one_bookings_numbers_and_real_deadlines(self):
+        # Finish round: the payout sample said $575.66, which did not match its booking; some deadlines read
+        # "the time shown on the booking page" instead of a date.
+        import re
+
+        from assets.models import VehicleImage
+        from payments.money import booking_split
+
+        owner, _org, car = owner_with_car(daily_rate='285.00', deposit='400')
+        owner.email = 'owner-match@example.com'
+        owner.save(update_fields=['email'])
+        VehicleImage.objects.create(vehicle=car, image='vehicles/1/a.jpg')
+        renter = make_user('renter-match@example.com')
+        booking = create_booking(user=renter, vehicle=car, start_at=days_from_now(4), end_at=days_from_now(6))
+        share = booking_split(booking)['owner_share']
+        payout = f'${share:,.2f}'.replace('.00', '')
+        samples = {s['event'] + ':' + s['audience']: s['text'] for s in build_samples()}
+        everything = ' '.join(samples.values())
+        self.assertNotIn('575.66', everything)
+        self.assertNotIn('the time shown on the booking page', everything)
+        for key in ('payout_sent:Owner', 'owner_booking_confirmed:Owner'):
+            self.assertIn(payout, samples[key], key)
+        claim = samples['damage_claim_decided_renter:Renter']
+        self.assertEqual(set(re.findall(r'\$[0-9,]+(?:\.[0-9]{2})?', claim)), {'$400'})
+
     def test_sends_numbered_samples_to_an_allowed_address(self):
         self.run_command('--to', 'QA@example.com', '--only', '3', '--no-check')
         self.assertEqual(len(mail.outbox), 1)

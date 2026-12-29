@@ -1,3 +1,6 @@
+from datetime import timedelta
+
+from django.conf import settings
 from django.utils import timezone
 from rest_framework import serializers
 
@@ -46,6 +49,7 @@ class BookingSerializer(serializers.ModelSerializer):
     claim = serializers.SerializerMethodField()
     can_open_claim = serializers.SerializerMethodField()
     deposit_missing_at_pickup = serializers.SerializerMethodField()
+    late_pickup_text = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -61,6 +65,7 @@ class BookingSerializer(serializers.ModelSerializer):
             'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
             'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'test_payments', 'outcome_text', 'money_state', 'expires_text', 'renter_profile', 'start_time_text',
             'end_time_text', 'trip_steps', 'claim', 'can_open_claim', 'deposit_missing_at_pickup',
+            'late_pickup_text',
         ]
         read_only_fields = fields
 
@@ -201,8 +206,7 @@ class BookingSerializer(serializers.ModelSerializer):
         if deposit is None:
             if obj.status in ended:
                 return 'none', 'No deposit is held.'
-            return 'will_hold', (f'We will hold the {text} deposit on {card} on {when} ({lead} hours before pickup) '
-                                 'and release it after the car is returned. It is not charged unless there is damage.')
+            return 'will_hold', self._will_hold_text(obj, text, card, when, lead)
         status = deposit.status
         if status == Deposit.Status.AUTHORIZED:
             from trips.models import DamageClaim
@@ -226,8 +230,14 @@ class BookingSerializer(serializers.ModelSerializer):
                               'until the hold is in place. We asked the renter for another card.')
         if deposit.authorize_after and deposit.authorize_after <= timezone.now():
             return 'will_hold', f'We are placing the {text} deposit hold on {card} now.'
-        return 'will_hold', (f'We will hold the {text} deposit on {card} on {when} ({lead} hours before pickup) '
-                             'and release it after the car is returned. It is not charged unless there is damage.')
+        return 'will_hold', self._will_hold_text(obj, text, card, when, lead)
+
+    def _will_hold_text(self, obj, text, card, when, lead) -> str:
+        """A pickup closer than the lead time has no future hold date: the hold is placed now."""
+        tail = 'and release it after the car is returned. It is not charged unless there is damage.'
+        if obj.start_at - timedelta(hours=lead) <= timezone.now():
+            return f'We are holding the {text} deposit on {card} now, {tail}'
+        return f'We will hold the {text} deposit on {card} on {when} ({lead} hours before pickup) {tail}'
 
     def _hold_date(self, obj):
         from datetime import timedelta
@@ -323,6 +333,33 @@ class BookingSerializer(serializers.ModelSerializer):
 
         return test_payments_active()
 
+    def get_late_pickup_text(self, obj):
+        """Renter (and guest) only: pickup is close, so the deposit is held now and a cancellation returns part."""
+        from .policy import late_pickup_text
+
+        if self.get_viewer_role(obj) not in (None, 'renter'):
+            return ''
+        if obj.status not in (Booking.Status.REQUESTED, Booking.Status.HELD, Booking.Status.AWAITING_PAYMENT,
+                              Booking.Status.CREATED, Booking.Status.CONFIRMED):
+            return ''
+        return late_pickup_text(policy=obj.cancellation_policy, start_at=obj.start_at, currency=obj.currency,
+                                deposit=obj.deposit_amount or 0)
+
+    def _deposit_note(self, obj, state) -> str:
+        """Pickup step, deposit still missing: when we hold it. Empty when the hold failed (the trip then cannot start)."""
+        from payments.models import Deposit
+
+        if 'deposit' not in state['missing']:
+            return ''
+        deposit = self._deposit(obj)
+        if deposit is not None and deposit.status == Deposit.Status.FAILED:
+            return ''
+        due = deposit.authorize_after if deposit is not None and deposit.authorize_after else None
+        due = due or obj.start_at - timedelta(hours=settings.DEPOSIT_AUTH_LEAD_HOURS)
+        if due <= timezone.now():
+            return 'We are placing the deposit hold now.'
+        return f'We hold the deposit on {self._hold_date(obj)}.'
+
     def get_trip_steps(self, obj):
         """Pickup and return: who recorded what, whether the readings differ and what is still missing."""
         from django.conf import settings
@@ -341,6 +378,7 @@ class BookingSerializer(serializers.ModelSerializer):
                         'differ': state['differ'], 'missing': state['missing']}
         opens = pickup_opens_at(obj)
         out['pickup']['opens_at'] = opens
+        out['pickup']['deposit_note'] = self._deposit_note(obj, step_state(obj, TripCheck.Kind.CHECK_IN))
         out['pickup']['opens_text'] = local_time_text(obj.vehicle, opens)
         out['pickup']['open'] = obj.status == Booking.Status.CONFIRMED and timezone.now() >= opens
         out['return']['open'] = obj.status == Booking.Status.IN_PROGRESS
@@ -364,8 +402,8 @@ class BookingSerializer(serializers.ModelSerializer):
 
         if self.get_viewer_role(obj) != 'owner' or obj.status != Booking.Status.COMPLETED:
             return False
-        if DamageClaim.objects.filter(booking=obj, status=DamageClaim.Status.OPEN).exists():
-            return False
+        if DamageClaim.objects.filter(booking=obj).exists():
+            return False  # one claim per trip; only VRC Rides can reopen a decided one
         return timezone.now() <= claim_window_ends(obj)
 
     def get_deposit_missing_at_pickup(self, obj):
@@ -396,9 +434,18 @@ class BookingSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
-        if self.get_viewer_role(instance) == 'renter':
+        role = self.get_viewer_role(instance)
+        if role == 'renter':
             for key in RENTER_HIDDEN:
                 data.pop(key, None)
+        elif role in ('owner', 'admin'):
+            from payments.money import as_text, booking_split
+
+            # Commission and payout after refunds: the same numbers the Overview, emails and payout use.
+            split = booking_split(instance)
+            data['commission_amount'] = str(split['commission'])
+            data['owner_payout_amount'] = str(split['owner_share'])
+            data['money'] = as_text(split)
         return data
 
 

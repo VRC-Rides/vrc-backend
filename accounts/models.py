@@ -93,6 +93,18 @@ class User(AbstractBaseUser, PermissionsMixin):
     USERNAME_FIELD = "email"
     REQUIRED_FIELDS = []
 
+
+    def save(self, *args, **kwargs):
+        # A bounced or complaining address stays suppressed until the person changes it (notifications/ses_events.py).
+        if self.pk and self.email_suppressed:
+            old = type(self).objects.filter(pk=self.pk).values_list('email', 'guest_email').first()
+            if old and (old[0] != self.email or old[1] != self.guest_email):
+                self.email_suppressed = False
+                fields = kwargs.get('update_fields')
+                if fields is not None:
+                    kwargs['update_fields'] = {*fields, 'email_suppressed'}
+        super().save(*args, **kwargs)
+
     def __str__(self):
         return self.email
 

@@ -82,6 +82,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
     has_front_image = serializers.SerializerMethodField()
     warnings = serializers.SerializerMethodField()
     booking = serializers.SerializerMethodField()
+    duplicate_accounts = serializers.SerializerMethodField()
 
     class Meta:
         model = DriverLicense
@@ -89,7 +90,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
             'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
             'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
-            'hold_deadline', 'warnings', 'booking',
+            'hold_deadline', 'warnings', 'booking', 'duplicate_accounts',
         ]
         read_only_fields = [
             'id', 'user', 'user_email', 'hold_deadline', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
@@ -117,6 +118,18 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
         car = booking.vehicle
         return {'id': booking.id, 'status': booking.status, 'start_at': booking.start_at, 'end_at': booking.end_at,
                 'vehicle': f'{car.year} {car.make} {car.model}'.strip()}
+
+    def get_duplicate_accounts(self, obj):
+        """For admins: other accounts holding the same license number, as links to those accounts."""
+        from vrcrides.access import is_admin
+
+        request = self.context.get('request')
+        if not request or not is_admin(request.user) or not obj.license_number:
+            return []
+        others = DriverLicense.objects.exclude(user=obj.user).filter(
+            license_number__iexact=obj.license_number).select_related('user')
+        return [{'id': str(o.user_id), 'name': f'{o.user.first_name} {o.user.last_name}'.strip() or o.user.email,
+                 'href': f'/admin/people/{o.user_id}'} for o in others]
 
     def get_warnings(self, obj):
         """For admins reviewing: expired, under the age a held booking needs, name differs from the account,

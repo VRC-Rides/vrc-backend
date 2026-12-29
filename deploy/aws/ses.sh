@@ -120,3 +120,22 @@ done
 echo "MX     mail  ->  feedback-smtp.$REGION.amazonses.com  (priority 10)"
 echo "TXT    mail  ->  v=spf1 include:amazonses.com ~all"
 echo "(keep the existing _dmarc record as it is)"
+
+# 6. Production access request (task "ses-request", only when Srini has said yes). Sent once: when a request is
+# already pending or granted, it only prints the review status. The text is deploy/aws/ses-use-case.txt.
+if [ "${SES_REQUEST:-}" = 1 ]; then
+  echo
+  echo "== Production access request"
+  status="$(ses get-account --query 'Details.ReviewDetails.Status' --output text 2>/dev/null || echo None)"
+  granted="$(ses get-account --query 'ProductionAccessEnabled' --output text)"
+  if [ "$granted" = True ] || [ "$status" = PENDING ] || [ "$status" = GRANTED ]; then
+    echo "Already requested: production access $granted, review $status"
+  else
+    ses put-account-details --production-access-enabled --mail-type TRANSACTIONAL \
+      --website-url "https://$DOMAIN" --contact-language EN \
+      --additional-contact-email-addresses vrcrides@gmail.com \
+      --use-case-description "$(cat "$(dirname "$0")/ses-use-case.txt")"
+    echo "Request sent."
+  fi
+  ses get-account --query '{production_access:ProductionAccessEnabled,review:Details.ReviewDetails.Status,case:Details.ReviewDetails.CaseId,mail_type:Details.MailType}' --output text
+fi

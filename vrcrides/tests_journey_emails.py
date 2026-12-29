@@ -271,8 +271,11 @@ class DamageClaimEmailTests(TrustBase):
         to_renter = one(self, self.renter, 'Damage claim decided')
         for msg in (to_owner, to_renter):
             self.assertIn('approved in part', msg.body)
-            self.assertIn('$120 will be taken from the deposit and the rest is released', msg.body)
             self.assertIn('Agreed', msg.body)
+        # The renter reads what was taken; the owner reads that it is sent to them (automatically, once).
+        self.assertIn('$120 is taken from your deposit and the rest is released', to_renter.body)
+        self.assertIn("$120 is taken from the renter's deposit and sent to your Stripe account", to_owner.body)
+        one(self, self.owner, 'Damage claim money sent: $120')
         self.assertEqual(sent_to(self.admin), [])  # the admin who decided is not emailed
 
 

@@ -59,6 +59,13 @@ def release_due_payouts() -> int:
     for payment_id in list(due[:200]):
         if process_host_payout(payment_id) == 'paid':
             count += 1
+    # Damage claim money for owners rides on the same sweep (sent once; failed ones retried).
+    from .claim_transfers import send_due_claim_transfers
+
+    try:
+        send_due_claim_transfers()
+    except Exception:  # noqa: BLE001 - one bad row must not stop the payout sweep
+        logger.exception('Claim transfer sweep failed')
     return count
 
 

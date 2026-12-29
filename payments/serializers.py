@@ -7,7 +7,7 @@ OWNER_ONLY_FIELDS = (
     'commission_amount', 'host_payout_amount', 'payout_status', 'payout_reference', 'payout_attempts',
     'payout_last_error', 'payout_due_at', 'payout_hold', 'payout_hold_reason', 'transfer_amount',
     'transfer_currency', 'transfer_reversed_amount', 'settlement_currency', 'settlement_amount', 'exchange_rate',
-    'payout',
+    'payout', 'split',
 )
 ADMIN_ONLY_FIELDS = ('idempotency_key', 'payment_method_id', 'charge_id', 'payout_started_at')
 
@@ -21,6 +21,8 @@ class PaymentSerializer(serializers.ModelSerializer):
     trip_start = serializers.DateTimeField(source='booking.start_at', read_only=True)
     trip_end = serializers.DateTimeField(source='booking.end_at', read_only=True)
     payout = serializers.SerializerMethodField()
+    split = serializers.SerializerMethodField()
+    status_text = serializers.SerializerMethodField()
 
     class Meta:
         model = Payment
@@ -31,9 +33,26 @@ class PaymentSerializer(serializers.ModelSerializer):
             'payout_status', 'payout_reference', 'payout_attempts', 'payout_last_error', 'payout_due_at',
             'payout_hold', 'payout_hold_reason', 'payout_started_at', 'transfer_amount', 'transfer_currency',
             'transfer_reversed_amount', 'dispute_status', 'created_at', 'updated_at', 'provider_data', 'vehicle_name', 'trip_start', 'trip_end',
-            'payout',
+            'payout', 'split', 'status_text',
         ]
         read_only_fields = fields
+
+    def get_split(self, obj):
+        from .money import as_text, payment_split
+
+        return as_text(payment_split(obj))
+
+    def get_status_text(self, obj):
+        """Plain status: a card hold that is not charged is "Held", never "Paid"."""
+        if obj.status == Payment.Status.AUTHORIZED:
+            return 'Held'
+        if obj.status in (Payment.Status.SUCCEEDED, Payment.Status.SUCCESS):
+            return 'Paid, part refunded' if obj.refunded_amount and obj.refunded_amount > 0 else 'Paid'
+        if obj.status == Payment.Status.REFUNDED:
+            return 'Refunded'
+        if obj.status == Payment.Status.CANCELED:
+            return 'Hold released'
+        return {'pending': 'Not paid yet', 'failed': 'Failed'}.get(obj.status, obj.status.replace('_', ' ').capitalize())
 
     def get_payout(self, obj):
         from .payout_view import payout_view

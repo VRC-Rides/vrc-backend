@@ -54,6 +54,9 @@ class DamageClaimSerializer(serializers.ModelSerializer):
     photos = serializers.SerializerMethodField()
     currency = serializers.CharField(source='booking.currency', read_only=True)
     deposit_takeable = serializers.SerializerMethodField()
+    outcomes = serializers.SerializerMethodField()
+    transfer_status = serializers.SerializerMethodField()
+    transfer_text = serializers.SerializerMethodField()
     can_decide = serializers.SerializerMethodField()
     status_text = serializers.CharField(source='get_status_display', read_only=True)
     answer_due_text = serializers.SerializerMethodField()
@@ -64,7 +67,7 @@ class DamageClaimSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'booking', 'description', 'amount_requested', 'currency', 'status', 'status_text', 'capture_amount',
             'decision_note', 'decided_at', 'created_at', 'photo_ids', 'photos', 'answer_due_at', 'renter_answer',
-            'renter_answered_at', 'deposit_takeable', 'can_decide', 'answer_due_text', 'case',
+            'renter_answered_at', 'deposit_takeable', 'outcomes', 'transfer_status', 'transfer_text', 'can_decide', 'answer_due_text', 'case',
         ]
         read_only_fields = fields
 
@@ -73,6 +76,24 @@ class DamageClaimSerializer(serializers.ModelSerializer):
 
     def get_photos(self, obj):
         return [{'id': p.id, 'by': p.by} for p in obj.photos.all()]
+
+    def get_transfer_status(self, obj):
+        transfer = getattr(obj, 'transfer', None)
+        return transfer.status if transfer else ''
+
+    def get_transfer_text(self, obj):
+        from payments.money import transfer_text
+
+        transfer = getattr(obj, 'transfer', None)
+        return transfer_text(transfer) if transfer else ''
+
+    def get_outcomes(self, obj):
+        """The decisions an admin may take: never an approval that would take $0."""
+        from .services import deposit_takeable
+
+        if obj.status != obj.Status.OPEN:
+            return []
+        return ['full', 'part', 'reject'] if min(obj.amount_requested, deposit_takeable(obj.booking)) > 0 else ['reject']
 
     def get_deposit_takeable(self, obj):
         from .services import deposit_takeable

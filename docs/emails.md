@@ -82,41 +82,42 @@ All emails share one template (`notifications/templates/emails/base.html`): sing
 | 54 | `damage_claim_answered` | The renter answered the owner's damage claim. | new |
 | 55 | `damage_claim_decided_owner` | An admin decided the owner's damage claim. | exists |
 | 56 | `owner_transfer_reversed` | A lost card dispute took money back from a payout. | exists |
-| 57 | `payout_sent` | A payout was sent to the owner's Stripe account. | exists |
-| 58 | `owner_payout_failed` | The bank payout failed. | exists |
-| 59 | `verification_approved` | Owner identity verification approved. | exists |
-| 60 | `verification_rejected` | Owner identity verification not approved, with the reason. | exists |
-| 61 | `listing_hidden` | An admin hid a car or sale listing, with the reason. | new |
-| 62 | `listing_restored` | An admin showed a hidden car or sale listing again. | new |
+| 57 | `claim_money_sent` | Damage claim money taken from the deposit was sent to the owner. | new |
+| 58 | `payout_sent` | A payout was sent to the owner's Stripe account. | exists |
+| 59 | `owner_payout_failed` | The bank payout failed. | exists |
+| 60 | `verification_approved` | Owner identity verification approved. | exists |
+| 61 | `verification_rejected` | Owner identity verification not approved, with the reason. | exists |
+| 62 | `listing_hidden` | An admin hid a car or sale listing, with the reason. | new |
+| 63 | `listing_restored` | An admin showed a hidden car or sale listing again. | new |
 
 ## Buyer
 
 | No. | Event key | Trigger | Status |
 |---|---|---|---|
-| 63 | `offer_countered` | The seller countered the buyer's offer. | exists |
-| 64 | `offer_accepted_buyer` | The seller accepted the offer. | exists |
-| 65 | `offer_declined` | The seller declined the offer. | exists |
-| 66 | `offer_expired` | The offer expired without an answer. | exists |
-| 67 | `offer_cancelled` | The seller marked the accepted deal as not going ahead. | exists |
-| 68 | `offer_closed` | The offer was closed (listing sold or withdrawn). | exists |
+| 64 | `offer_countered` | The seller countered the buyer's offer. | exists |
+| 65 | `offer_accepted_buyer` | The seller accepted the offer. | exists |
+| 66 | `offer_declined` | The seller declined the offer. | exists |
+| 67 | `offer_expired` | The offer expired without an answer. | exists |
+| 68 | `offer_cancelled` | The seller marked the accepted deal as not going ahead. | exists |
+| 69 | `offer_closed` | The offer was closed (listing sold or withdrawn). | exists |
 
 ## Seller
 
 | No. | Event key | Trigger | Status |
 |---|---|---|---|
-| 69 | `offer_received` | A buyer made an offer. | exists |
-| 70 | `offer_countered` | The buyer countered the seller's counter-offer. | exists |
-| 71 | `offer_accepted_seller` | The seller accepted an offer. | exists |
-| 72 | `offer_declined` | The buyer declined the seller's counter-offer. | exists |
-| 73 | `offer_expired` | A counter-offer expired without an answer. | exists |
+| 70 | `offer_received` | A buyer made an offer. | exists |
+| 71 | `offer_countered` | The buyer countered the seller's counter-offer. | exists |
+| 72 | `offer_accepted_seller` | The seller accepted an offer. | exists |
+| 73 | `offer_declined` | The buyer declined the seller's counter-offer. | exists |
+| 74 | `offer_expired` | A counter-offer expired without an answer. | exists |
 
 ## Admin
 
 | No. | Event key | Trigger | Status |
 |---|---|---|---|
-| 74 | `admin_alert` | License or insurance waiting, with the deadline (a card hold expires). | exists |
-| 75 | `admin_alert` | Insurance proof uploaded. | exists |
-| 76 | `admin_alert` | Damage claim, failed payout, deposit, dispute and scheduler alerts. | exists |
+| 75 | `admin_alert` | License or insurance waiting, with the deadline (a card hold expires). | exists |
+| 76 | `admin_alert` | Insurance proof uploaded. | exists |
+| 77 | `admin_alert` | Damage claim, failed payout, deposit, dispute and scheduler alerts. | exists |
 
 ## Not sent
 

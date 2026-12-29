@@ -90,6 +90,25 @@ _STATUS = {'Delivery': 'delivered', 'DeliveryDelay': 'delayed', 'Bounce': 'bounc
 ALERT_SUBJECTS = ('[Admin]', '[VRC Rides alert]')  # admin alerts to accounts and to the alert list
 
 
+def _record_times(message_id: str, event: dict, status: str, detail: dict) -> None:
+    from django.utils.dateparse import parse_datetime
+
+    from .models import EmailDelivery
+
+    def when(value):
+        return parse_datetime(value) if isinstance(value, str) else None
+
+    accepted = when((event.get('mail') or {}).get('timestamp'))
+    rows = EmailDelivery.objects.filter(message_id=message_id)
+    if accepted:
+        rows.filter(accepted_at__isnull=True).update(accepted_at=accepted)
+    if status == 'delivered' and when(detail.get('timestamp')):
+        rows.update(delivered_at=when(detail['timestamp']))
+    if status == 'delayed':
+        rows.filter(first_delay_at__isnull=True).update(first_delay_at=when(detail.get('timestamp')) or accepted,
+                                                        delay_type=str(detail.get('delayType') or '')[:60])
+
+
 def record_delivery(event: dict, kind: str) -> None:
     """Update the delivery record of this message; a real email that did not arrive alerts the admins."""
     from .models import EmailDelivery
@@ -103,6 +122,7 @@ def record_delivery(event: dict, kind: str) -> None:
     if status == 'delayed':
         rows = rows.exclude(status__in=('delivered', 'bounced', 'complained', 'rejected'))
     changed = rows.update(status=status, detail=json.dumps(detail)[:2000])
+    _record_times(message_id, event, status, detail)
     row = EmailDelivery.objects.filter(message_id=message_id).first()
     # Never alert about an alert that did not arrive (no loop).
     if changed and status in ('bounced', 'rejected', 'failed') and not row.subject.startswith(ALERT_SUBJECTS):

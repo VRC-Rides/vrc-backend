@@ -303,8 +303,9 @@ class LocationTests(Base):
         rows = r.data['results'] if isinstance(r.data, dict) else r.data
         by_id = {row['id']: row for row in rows}
         self.assertRegex(by_id[self.car.id]['distance_text'], r'^[\d,]+ km from you$')
+        # A car's own page reads in one unit, the unit of the car's country, whoever looks (a Canadian car: km).
         r = self.client.get(f'/api/vehicles/{toronto.id}/', {'from_near': '83702'})
-        self.assertRegex(r.data['distance_text'], r'^[\d,]+ miles from you$')
+        self.assertRegex(r.data['distance_text'], r'^[\d,]+ km from you$')
 
     def test_remembered_place_only_adds_distances(self):
         far = make_car(make_org(make_user()), city='Miami', state='FL', approx_latitude=Decimal('25.76'),
