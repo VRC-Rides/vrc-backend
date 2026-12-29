@@ -57,6 +57,39 @@ def _resolve_window(vehicle, data):
     return start_at, end_at
 
 
+ADMIN_SORTS = {'start_at': ('start_at', 'id'), '-start_at': ('-start_at', '-id'),
+               'created': ('created_at', 'id'), '-created': ('-created_at', '-id'),
+               'total': ('total_amount', 'id'), '-total': ('-total_amount', '-id')}
+
+
+def _admin_filters(queryset, params):
+    """Admin console: ?q= (booking number, renter or owner email or name, car), ?from= / ?to= (pickup date,
+    YYYY-MM-DD, in the car's zone as stored) and ?sort= (see ADMIN_SORTS)."""
+    from datetime import date
+
+    from rest_framework.exceptions import ValidationError
+
+    q = (params.get('q') or '').strip()
+    if q:
+        match = (Q(user__email__iexact=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q)
+                 | Q(user__guest_email__iexact=q) | Q(vehicle__make__icontains=q) | Q(vehicle__model__icontains=q)
+                 | Q(vehicle__organization__owner__email__iexact=q) | Q(vehicle__organization__name__icontains=q))
+        if q.lstrip('#').isdigit():
+            match = Q(pk=int(q.lstrip('#')))
+        queryset = queryset.filter(match)
+    for key, lookup in (('from', 'start_at__date__gte'), ('to', 'start_at__date__lt')):
+        value = params.get(key)
+        if value:
+            try:
+                queryset = queryset.filter(**{lookup: date.fromisoformat(value)})
+            except ValueError:
+                raise ValidationError({key: 'Use a date like 2027-01-31.'})
+    sort = params.get('sort')
+    if sort in ADMIN_SORTS:
+        queryset = queryset.order_by(*ADMIN_SORTS[sort])
+    return queryset
+
+
 class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, GenericViewSet):
     """One account, two sides: `?as=renter` (my trips) or `?as=owner` (bookings of
     my cars). Without `as`, both. Admins see everything with `?scope=all`."""
@@ -90,6 +123,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             scoped = scoped.filter(end_at__gte=timezone.now())
         elif when == 'past':
             scoped = scoped.filter(end_at__lt=timezone.now())
+        if is_admin(user):
+            scoped = _admin_filters(scoped, self.request.query_params)
         return scoped.distinct()
 
     def get_serializer_context(self):

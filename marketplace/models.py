@@ -161,6 +161,8 @@ class Offer(models.Model):
     status = models.CharField(max_length=10, choices=Status.choices, default=Status.PENDING)
     expires_at = models.DateTimeField()
     responded_at = models.DateTimeField(null=True, blank=True)
+    # Why an accepted deal ended (the seller reopened the listing); shown to the buyer.
+    closed_reason = models.TextField(blank=True, max_length=2000)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

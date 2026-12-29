@@ -81,6 +81,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
     back_image = serializers.FileField(write_only=True, required=False)
     has_front_image = serializers.SerializerMethodField()
     warnings = serializers.SerializerMethodField()
+    booking = serializers.SerializerMethodField()
 
     class Meta:
         model = DriverLicense
@@ -88,7 +89,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
             'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
             'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
-            'hold_deadline', 'warnings',
+            'hold_deadline', 'warnings', 'booking',
         ]
         read_only_fields = [
             'id', 'user', 'user_email', 'hold_deadline', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
@@ -97,6 +98,25 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
 
     def get_has_front_image(self, obj):
         return bool(obj.front_image)
+
+    @staticmethod
+    def _next_booking(obj):
+        return obj.user.bookings.filter(status__in=('awaiting_payment', 'held', 'confirmed', 'requested')).select_related(
+            'vehicle').order_by('start_at').first()
+
+    def get_booking(self, obj):
+        """For admins: the soonest live booking this license is needed for (car and dates), or null."""
+        from vrcrides.access import is_admin
+
+        request = self.context.get('request')
+        if not request or not is_admin(request.user):
+            return None
+        booking = self._next_booking(obj)
+        if not booking:
+            return None
+        car = booking.vehicle
+        return {'id': booking.id, 'status': booking.status, 'start_at': booking.start_at, 'end_at': booking.end_at,
+                'vehicle': f'{car.year} {car.make} {car.model}'.strip()}
 
     def get_warnings(self, obj):
         """For admins reviewing: expired, under the age a held booking needs, name differs from the account,
@@ -112,8 +132,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
         today = timezone.localdate()
         if obj.expiry_date and obj.expiry_date < today:
             out.append('The license has expired.')
-        booking = obj.user.bookings.filter(status__in=('held', 'confirmed', 'requested')).select_related(
-            'vehicle').order_by('start_at').first()
+        booking = self._next_booking(obj)
         if booking and obj.date_of_birth and obj.age_on(booking.start_at.date()) < booking.vehicle.min_renter_age:
             out.append(f'Under {booking.vehicle.min_renter_age} on the pickup day of booking {booking.id}.')
         if booking and obj.expiry_date and obj.expiry_date < booking.end_at.date():

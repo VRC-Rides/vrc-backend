@@ -288,3 +288,50 @@ class LostPhoneTests(TrustBase):
         if mfa.code_at(old, step) != mfa.code_at(new, step):  # one in a million they match by chance
             self.assertIsNone(mfa.matching_step(new, mfa.code_at(old, step)))
         self.assertEqual(mfa.matching_step(new, mfa.code_at(new, step)), step)
+
+
+class ConsoleGapTests(TrustBase):
+    """What the admin console reads: suspension on /me, the license's booking, booking search and sort."""
+
+    def test_me_tells_suspension_and_super_admin(self):
+        self.client.force_authenticate(self.renter)
+        me = self.client.get('/api/auth/me/').json()
+        self.assertIs(me['suspended'], False)
+        self.assertIs(me['is_super_admin'], False)
+        self.renter.suspended_at = timezone.now()
+        self.renter.save(update_fields=['suspended_at'])
+        self.assertIs(self.client.get('/api/auth/me/').json()['suspended'], True)
+        boss = make_user(admin=True)
+        boss.is_superuser = True
+        boss.save(update_fields=['is_superuser'])
+        self.client.force_authenticate(boss)
+        self.assertIs(self.client.get('/api/auth/me/').json()['is_super_admin'], True)
+
+    def test_license_shows_the_booking_it_is_for_to_admins_only(self):
+        booking = self.book()
+        lic = self.licence(self.renter, status=DriverLicense.Status.PENDING)
+        self.client.force_authenticate(self.admin)
+        row = self.client.get(f'/api/licenses/{lic.pk}/').json()
+        self.assertEqual(row['booking']['id'], booking.id)
+        self.assertIn('vehicle', row['booking'])
+        self.client.force_authenticate(self.renter)
+        self.assertIsNone(self.client.get(f'/api/licenses/{lic.pk}/').json().get('booking'))
+
+    def test_admin_booking_list_search_dates_and_sort(self):
+        early = self.book(start_days=5)
+        late = self.book(start_days=40)
+        self.client.force_authenticate(self.admin)
+
+        def ids(query):
+            data = self.client.get('/api/bookings/?scope=all&' + query).json()
+            return [b['id'] for b in (data['results'] if isinstance(data, dict) else data)]
+
+        self.assertEqual(ids(f'q={late.id}'), [late.id])
+        self.assertEqual(set(ids(f'q={self.renter.email}')), {early.id, late.id})
+        self.assertEqual(ids('q=nobody-matches-this'), [])
+        start = (timezone.now() + timedelta(days=30)).date().isoformat()
+        self.assertEqual(ids(f'from={start}'), [late.id])
+        self.assertEqual(ids(f'to={start}'), [early.id])
+        self.assertEqual(ids('sort=start_at'), [early.id, late.id])
+        self.assertEqual(ids('sort=-start_at'), [late.id, early.id])
+        self.assertEqual(self.client.get('/api/bookings/?scope=all&from=not-a-date').status_code, 400)

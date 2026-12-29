@@ -256,7 +256,7 @@ SIMPLE = {
     "offer_declined": ("{declined_subject}: {listing_title}", "{declined_text}", "{path}"),
     "offer_expired": ("{expired_subject}: {listing_title}", "{expired_text}", "{path}"),
     "offer_closed": ("Offer closed: {listing_title}", "Your offer of {amount} is closed. {reason_sentence} This offer is over.", "{similar_path}"),
-    "offer_cancelled": ("Deal canceled: {listing_title}", "The seller marked your accepted offer of {amount} as not going ahead, so the deal is canceled.", "{similar_path}"),
+    "offer_cancelled": ("Deal canceled: {listing_title}", "The seller marked your accepted offer of {amount} as not going ahead, so the deal is canceled.{reason_line}", "{similar_path}"),
     # Account and listing decisions by VRC Rides
     "account_suspended": ("Your VRC Rides account is suspended", "We suspended your account.{reason_line} You can still log in to see your existing trips and their messages. Booking, listing, selling, offers and new chats are paused, and your cars and sale listings are hidden. Upcoming trips are reviewed by our team. If you think this is a mistake, write to " + SUPPORT + ".", "/dashboard"),
     "account_restored": ("Your VRC Rides account is active again", "Your account is active again. Your cars and sale listings are shown again where they were listed before.", "/dashboard"),

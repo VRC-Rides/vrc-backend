@@ -35,6 +35,10 @@ class BookingSerializer(serializers.ModelSerializer):
     deposit_state = serializers.SerializerMethodField()
     deposit_text = serializers.SerializerMethodField()
     test_payments = serializers.SerializerMethodField()
+    outcome_text = serializers.SerializerMethodField()
+    money_state = serializers.SerializerMethodField()
+    expires_text = serializers.SerializerMethodField()
+    renter_profile = serializers.SerializerMethodField()
     start_time_text = serializers.SerializerMethodField()
     end_time_text = serializers.SerializerMethodField()
     is_guest = serializers.BooleanField(source='user.is_guest', read_only=True)
@@ -55,7 +59,7 @@ class BookingSerializer(serializers.ModelSerializer):
             'completed_at', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'refund_amount',
             'renter_message', 'created_at', 'viewer_role', 'pickup', 'can_pay',
             'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
-            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'test_payments', 'start_time_text',
+            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'test_payments', 'outcome_text', 'money_state', 'expires_text', 'renter_profile', 'start_time_text',
             'end_time_text', 'trip_steps', 'claim', 'can_open_claim', 'deposit_missing_at_pickup',
         ]
         read_only_fields = fields
@@ -241,6 +245,76 @@ class BookingSerializer(serializers.ModelSerializer):
                 'confirms_other': check.confirms_other, 'original_odometer': check.original_odometer,
                 'correction_note': check.correction_note, 'difference_accepted': bool(check.difference_accepted_at),
                 'created_at': check.created_at, 'photos': [{'id': p.id, 'kind': p.kind} for p in check.photos.all()]}
+
+    def _end_reason(self, obj) -> str:
+        event = obj.events.filter(to_status=obj.status).order_by('-id').first()
+        reason = (getattr(event, 'reason', '') or obj.cancellation_reason or '').strip()
+        return '' if reason.lower().rstrip('.') in ('declined by the owner', 'canceled by the renter',
+                                                    'not approved in time') else reason
+
+    def get_outcome_text(self, obj):
+        """One plain sentence for a booking that ended, worded for the person reading it."""
+        role = self.get_viewer_role(obj)
+        S = Booking.Status
+        if obj.status not in (S.DECLINED, S.CANCELLED, S.EXPIRED):
+            return ''
+        reason = self._end_reason(obj)
+        said = f' Reason: {reason.rstrip(".")}.' if reason else ''
+        paid = obj.payments.filter(status__in=('succeeded', 'refunded')).exists()
+        if obj.status == S.DECLINED:
+            if role == 'owner':
+                return f'You declined this request.{said} The renter was not charged.'
+            return (f'The owner did not approve this booking.{said} You were not charged: the hold on your card '
+                    'is released (your bank may take a few days to show it).')
+        if obj.status == S.EXPIRED:
+            return ('This request was not answered in time. Nothing was charged.' if role != 'owner'
+                    else 'This request expired before it was answered. The dates are free again.')
+        who = {'renter': 'the renter', 'owner': 'the owner', 'admin': 'VRC Rides'}.get(obj.cancelled_by or '', '')
+        refund = obj.refund_amount or 0
+        if role == 'owner':
+            return f'This booking was canceled{" by " + who if who else ""}.{said} No payout for this booking.' \
+                if not paid or refund >= obj.total_amount else \
+                f'This booking was canceled{" by " + who if who else ""}.{said} See Earnings for what is still paid out.'
+        if not paid:
+            return f'This booking was canceled{" by " + who if who else ""}.{said} You were not charged.'
+        return (f'This booking was canceled{" by " + who if who else ""}.{said} Refund: '
+                f'{self._money(obj, refund)} to your original payment method.')
+
+    @staticmethod
+    def _money(obj, amount) -> str:
+        from notifications.emails import money_text
+
+        return money_text(obj.currency, amount)
+
+    def get_money_state(self, obj):
+        """due: amounts still to pay or to be paid out; ended: show what happened, never "You pay" or "Your payout"."""
+        S = Booking.Status
+        return 'ended' if obj.status in (S.DECLINED, S.CANCELLED, S.EXPIRED) else 'due'
+
+    def get_expires_text(self, obj):
+        """The answer or payment deadline with the car's time zone, the same text the emails use."""
+        from .services import local_time_text
+
+        if not obj.expires_at or obj.status not in (Booking.Status.REQUESTED, Booking.Status.HELD,
+                                                    Booking.Status.AWAITING_PAYMENT):
+            return ''
+        return local_time_text(obj.vehicle, obj.expires_at)
+
+    def get_renter_profile(self, obj):
+        """What the owner may know before answering: first name, license approved, past trips, rating.
+        Never the license itself, the email, the phone or the address."""
+        if self.get_viewer_role(obj) not in ('owner', 'admin'):
+            return None
+        from trips.services import rating_summary
+        from users.models import DriverLicense
+
+        renter = obj.user
+        lic = DriverLicense.objects.filter(user=renter).only('status').first()
+        avg, count = rating_summary(renter)
+        return {'first_name': renter.first_name or 'Guest', 'is_guest': renter.is_guest,
+                'license_approved': bool(lic and lic.status == 'approved'),
+                'past_trips': Booking.objects.filter(user=renter, status=Booking.Status.COMPLETED).count(),
+                'rating': avg, 'reviews': count, 'member_since': renter.created_at.year}
 
     def get_test_payments(self, obj):
         """QA without Stripe keys: cards are test buttons (approve or decline), never real."""

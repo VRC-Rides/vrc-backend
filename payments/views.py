@@ -81,6 +81,24 @@ class PaymentViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             queryset = queryset.filter(booking_id=int(booking_id))
         return queryset
 
+    def list(self, request, *args, **kwargs):
+        """Owners may filter by payout state (?payout=upcoming|on_hold|paid|none); totals ride along."""
+        from .payout_view import payout_totals, payout_view
+
+        wanted = request.query_params.get('payout')
+        if not wanted and request.query_params.get('totals') != '1':
+            return super().list(request, *args, **kwargs)
+        from vrcrides.access import org_ids_for
+
+        owned = list(self.get_queryset().filter(organization_id__in=org_ids_for(request.user))
+                     .select_related('organization__owner', 'booking__vehicle'))
+        rows = [p for p in owned if not wanted or payout_view(p)['state'] == wanted]
+        page = self.paginate_queryset(rows)
+        data = self.get_serializer(page if page is not None else rows, many=True).data
+        response = self.get_paginated_response(data) if page is not None else Response({'results': data})
+        response.data['totals'] = payout_totals(owned)
+        return response
+
     def get_serializer_context(self):
         return {**super().get_serializer_context(), 'viewer': self.request.user}
 

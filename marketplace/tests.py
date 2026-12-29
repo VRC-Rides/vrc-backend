@@ -235,8 +235,16 @@ class OfferTests(MarketBase):
         accept_offer(offer, self.seller)
         self.client.force_authenticate(self.seller)
         res = self.client.post(reverse('sale-listing-reopen', args=[listing.id]))
+        self.assertEqual(res.status_code, 400)  # the buyer must be told why
+        res = self.client.post(reverse('sale-listing-reopen', args=[listing.id]),
+                               {'reason': 'The buyer stopped answering'})
         self.assertEqual(res.data['status'], 'active')
-        self.assertEqual(Offer.objects.get(pk=offer.pk).status, 'cancelled')
+        offer = Offer.objects.get(pk=offer.pk)
+        self.assertEqual((offer.status, offer.closed_reason), ('cancelled', 'The buyer stopped answering'))
+        self.client.force_authenticate(self.buyer)
+        mine = self.client.get(reverse('offer-detail', args=[offer.id])).data
+        self.assertEqual(mine['closed_reason'], 'The buyer stopped answering')
+        self.assertEqual(mine['asking_price'], str(listing.asking_price))
 
 
 class RentAndSellTests(MarketBase):

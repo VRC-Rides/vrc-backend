@@ -86,7 +86,7 @@ CATALOG = [
     ('Buyer', 'offer_accepted_buyer', EXISTS, 'The seller accepted the offer.', LISTING),
     ('Buyer', 'offer_declined', EXISTS, 'The seller declined the offer.', dict(LISTING, path='/dashboard/buying', declined_text='The seller declined your offer.')),
     ('Buyer', 'offer_expired', EXISTS, 'The offer expired without an answer.', dict(LISTING, path='/dashboard/buying')),
-    ('Buyer', 'offer_cancelled', EXISTS, 'The seller marked the accepted deal as not going ahead.', LISTING),
+    ('Buyer', 'offer_cancelled', EXISTS, 'The seller marked the accepted deal as not going ahead.', dict(LISTING, reason='The buyer stopped answering.')),
     ('Buyer', 'offer_closed', EXISTS, 'The offer was closed (listing sold or withdrawn).', dict(LISTING, reason='The listing was sold to another buyer.')),
     ('Seller', 'offer_received', EXISTS, 'A buyer made an offer.', dict(LISTING, buyer_name='Jordan', message='Is the title clear?')),
     ('Seller', 'offer_countered', EXISTS, 'The buyer countered the seller\'s counter-offer.', dict(LISTING, from_party='The buyer', path='/dashboard/selling/9')),

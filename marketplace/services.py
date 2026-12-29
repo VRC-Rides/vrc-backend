@@ -240,10 +240,13 @@ def withdraw_offer(offer: Offer, user) -> Offer:
     return offer
 
 
-def reopen(listing: SaleListing, user) -> SaleListing:
-    """The deal fell through: back to active; the accepted offer is cancelled."""
+def reopen(listing: SaleListing, user, reason: str = '') -> SaleListing:
+    """The deal fell through: back to active; the accepted offer is cancelled and the buyer is told why."""
     if not (is_seller(user, listing) or is_admin(user)):
         raise MarketplaceError('Only the seller can reopen this listing.')
+    reason = (reason or '').strip()[:2000]
+    if not reason:
+        raise MarketplaceError('Tell the buyer why the deal is not going ahead.')
     with transaction.atomic():
         listing = SaleListing.objects.select_for_update().get(pk=listing.pk)
         if listing.status != L.UNDER_OFFER:
@@ -251,12 +254,13 @@ def reopen(listing: SaleListing, user) -> SaleListing:
         accepted = list(listing.offers.filter(status=O.ACCEPTED).select_related('buyer'))
         for offer in accepted:
             offer.status = O.CANCELLED
-            offer.save(update_fields=['status'])
+            offer.closed_reason = reason
+            offer.save(update_fields=['status', 'closed_reason'])
         listing.status = L.ACTIVE
         listing.save(update_fields=['status', 'updated_at'])
     for offer in accepted:
         _notify(offer.buyer, 'offer_cancelled', listing_title=listing.title, listing_id=listing.id,
-                offer_id=offer.id, amount=str(offer.amount), currency=offer.currency)
+                offer_id=offer.id, amount=str(offer.amount), currency=offer.currency, reason=reason)
     return listing
 
 

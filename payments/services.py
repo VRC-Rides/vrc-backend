@@ -318,6 +318,9 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
         from bookings.services import local_day
 
         trip = payment.booking
+        from messaging.services import post_booking_message
+
+        post_booking_message(trip)
         _notify(org.owner, 'owner_booking_confirmed', booking_id=payment.booking_id,
                 amount=str(payment.host_payout_amount), currency=payment.currency,
                 vehicle_name=trip.vehicle.name, start_date=local_day(trip.vehicle, trip.start_at),
@@ -456,6 +459,9 @@ def _notify_held(booking: Booking, payment: Payment) -> None:
     org = booking.vehicle.organization
     if org and org.owner_id:
         _notify(org.owner, 'owner_booking_request' if 'owner' in waits else 'owner_booking_held', **context)
+        from messaging.services import post_booking_message
+
+        post_booking_message(booking)
     if 'license' in waits or 'insurance' in waits:
         docs = ' and '.join({'license': "driver's license", 'insurance': 'insurance proof'}[w]
                             for w in waits if w in ('license', 'insurance'))
@@ -934,6 +940,15 @@ def refund_for_cancellation(booking: Booking, *, amount: Decimal, actor=None) ->
 # ---------------------------------------------------------------------------
 # Payouts
 # ---------------------------------------------------------------------------
+def owner_share(payment: Payment) -> Decimal:
+    """The owner's share in the charge currency after refunds that went through. Payouts never run while a
+    refund is being retried (see payout_eligible_q), so only completed refunds reduce it."""
+    if not payment.amount:
+        return Decimal('0')
+    kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
+    return _q(payment.host_payout_amount * kept_ratio)
+
+
 def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     """(owner share in charge currency, transfer amount, transfer currency).
 
@@ -942,10 +957,7 @@ def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     charge's own exchange rate)."""
     if not payment.amount:
         return Decimal('0'), Decimal('0'), payment.currency
-    # Payouts never run while a refund is being retried (see payout_eligible_q), so
-    # only refunds that went through reduce the share.
-    kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
-    share = _q(payment.host_payout_amount * kept_ratio)
+    share = owner_share(payment)
     return share, _q(_to_transfer_currency(payment, share)), payment.settlement_currency.upper()
 
 

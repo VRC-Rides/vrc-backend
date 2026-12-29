@@ -171,7 +171,7 @@ class SaleListingViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def reopen(self, request, pk=None):
         try:
-            listing = services.reopen(self._owned(pk), request.user)
+            listing = services.reopen(self._owned(pk), request.user, request.data.get('reason', ''))
         except services.MarketplaceError as exc:
             raise _err(exc) from exc
         return self._owner_response(listing)
