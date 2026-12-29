@@ -184,7 +184,10 @@ class Command(BaseCommand):
                 (renter, 'Is there any rust under the carpets or in the trunk?'),
                 (third.organization.owner, 'Small surface rust in the trunk well, treated last year. Floors are solid.'),
             ])
-        return f'4 trips, {offers} offers, 2 conversations, 2 reviews'
+        # A saved search with alerts on, so the saved-search email has a real search to show.
+        SavedSearch.objects.create(user=renter, kind=SavedSearch.Kind.RENT, name='Classics in California',
+                                   params={'country': 'US', 'state': 'CA'})
+        return f'4 trips, {offers} offers, 2 conversations, 2 reviews, 1 saved search'
 
     def trip(self, renter, vehicle, start, days, status, message='', expires_at=None):
         start_at, end_at = local_window(vehicle, start, start + timedelta(days=days))

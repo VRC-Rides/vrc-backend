@@ -252,6 +252,18 @@ class RealRecordTests(TestCase):
         self.assertIn('>View similar cars</a>', parts['html'])
         self.assertIn('Offer declined', parts['html'])
 
+    def test_samples_use_a_real_offer_even_when_the_listing_has_no_creator(self):
+        """Demo listings are made by the seed without created_by: the samples still find their offers."""
+        from marketplace.models import Offer, SaleListing
+
+        from .samples import Records
+
+        listing = self._listing()
+        SaleListing.objects.filter(pk=listing.pk).update(created_by=None)
+        offer = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('17000'), currency='USD',
+                                     expires_at=timezone.now() + timedelta(days=2))
+        self.assertEqual(Records().offer, offer)
+
     def test_saved_search_lists_cars_opens_the_search_and_can_be_stopped_without_login(self):
         from marketplace.models import SavedSearch
 
@@ -265,6 +277,9 @@ class RealRecordTests(TestCase):
         self.assertIn('1979 Mercury Cougar', parts['html'])
         self.assertIn('$18,500', parts['html'])
         self.assertIn('List-Unsubscribe', parts['headers'])
+        # The plain-text part has the stop link too (mail apps that show text only).
+        self.assertIn('Stop emails for this saved search: https://api.qa.example.test/api/saved-searches/stop/?t=',
+                      parts['text'])
         url = re.search(r'href="(https://api\.qa\.example\.test/api/saved-searches/stop/[^"]+)"', parts['html']).group(1)
         path = unescape(url)[len(API):]
         self.assertEqual(self.client.get(path).status_code, 200)

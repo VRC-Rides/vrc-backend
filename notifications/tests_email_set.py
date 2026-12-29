@@ -69,7 +69,8 @@ class EverySampleRendersTests(TestCase):
 
         subject, text, html = compose('payment_succeeded', sample_context(
             {'amount': '612.40', 'vehicle_image': 'https://img.example/car_email_large.jpg'}), enrich_facts=False)
-        self.assertIn('<img src="https://img.example/car_email_large.jpg" alt="1977 Chevrolet Corvette" width="560" height="373"', html)
+        # The photo fills the box (600 wide, 1px border).
+        self.assertIn('<img src="https://img.example/car_email_large.jpg" alt="1977 Chevrolet Corvette" width="598" height="399"', html)
         self.assertIn('Mar 12, 2027, 10:00 AM', html)
         self.assertIn('Mar 12, 2027, 10:00 AM', text)
 
