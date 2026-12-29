@@ -52,7 +52,8 @@ class Records:
             from marketplace.models import Offer
 
             return (Offer.objects.select_related('listing', 'buyer')
-                    .filter(_test_users_q('buyer__'), _test_users_q('listing__created_by__')).order_by('-created_at')
+                    .filter(_test_users_q('buyer__'), _test_users_q('listing__organization__owner__'))
+                    .order_by('-created_at')
                     .first())
         except Exception:  # noqa: BLE001
             return None

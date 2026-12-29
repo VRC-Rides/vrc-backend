@@ -252,6 +252,18 @@ class RealRecordTests(TestCase):
         self.assertIn('>View similar cars</a>', parts['html'])
         self.assertIn('Offer declined', parts['html'])
 
+    def test_samples_use_a_real_offer_even_when_the_listing_has_no_creator(self):
+        """Demo listings are made by the seed without created_by: the samples still find their offers."""
+        from marketplace.models import Offer, SaleListing
+
+        from .samples import Records
+
+        listing = self._listing()
+        SaleListing.objects.filter(pk=listing.pk).update(created_by=None)
+        offer = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('17000'), currency='USD',
+                                     expires_at=timezone.now() + timedelta(days=2))
+        self.assertEqual(Records().offer, offer)
+
     def test_saved_search_lists_cars_opens_the_search_and_can_be_stopped_without_login(self):
         from marketplace.models import SavedSearch
 
