@@ -66,6 +66,9 @@ class SaleListing(models.Model):
     condition_report = models.TextField(blank=True)
     service_history = models.TextField(blank=True)
     status = models.CharField(max_length=12, choices=Status.choices, default=Status.DRAFT)
+    # Hidden by an admin (with the reason shown to the seller); restored by an admin.
+    hidden_at = models.DateTimeField(null=True, blank=True)
+    hidden_reason = models.TextField(blank=True, default='')
     published_at = models.DateTimeField(null=True, blank=True)
     sold_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

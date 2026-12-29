@@ -13,6 +13,37 @@ def is_admin(user) -> bool:
     return bool(user and user.is_authenticated and (user.is_superuser or getattr(user, 'role', '') == 'admin'))
 
 
+ADMIN_CANNOT_TRADE = ('Admin accounts cannot rent, list, buy or sell. Use a member account for that.')
+SUSPENDED_TEXT = ('Your account is suspended. You can still see your trips and their messages, and write to '
+                  'support at vrcrides@gmail.com.')
+
+
+def is_super_admin(user) -> bool:
+    return bool(user and user.is_authenticated and user.is_superuser)
+
+
+def is_suspended(user) -> bool:
+    return bool(user and user.is_authenticated and getattr(user, 'suspended_at', None))
+
+
+def trade_refusal(user) -> str:
+    """Why this person may not book, list, sell, offer or start a chat ('' when they may)."""
+    if is_admin(user):
+        return ADMIN_CANNOT_TRADE
+    if is_suspended(user):
+        return SUSPENDED_TEXT
+    return ''
+
+
+def ensure_can_trade(user) -> None:
+    """Refuse renting, listing, buying and selling for admins and suspended people (API and site)."""
+    from rest_framework.exceptions import PermissionDenied
+
+    reason = trade_refusal(user)
+    if reason:
+        raise PermissionDenied(reason)
+
+
 def org_ids_for(user) -> list[int]:
     if not user or not user.is_authenticated:
         return []

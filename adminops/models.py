@@ -75,3 +75,17 @@ class ContactMessage(models.Model):
 
     def __str__(self) -> str:
         return f'ContactMessage<{self.id}:{self.topic}>'
+
+
+class DocumentView(models.Model):
+    """An admin opened a private document. Approving needs every document of the item opened first."""
+
+    admin = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='+')
+    kind = models.CharField(max_length=40)  # e.g. "license", "kyc"
+    object_id = models.CharField(max_length=64)
+    field = models.CharField(max_length=40)
+    viewed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['admin', 'kind', 'object_id', 'field'],
+                                               name='one_document_view_per_admin')]

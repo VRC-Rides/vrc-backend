@@ -29,7 +29,7 @@ from marketplace.models import SaleListing
 from payments.models import OrganizationPaymentSettings, Payment
 from payments.tasks import release_due_payouts
 from vrcrides.access import personal_organization_for
-from vrcrides.testing import StripeMixin, make_car, make_org, make_user
+from vrcrides.testing import StripeMixin, make_car, make_org, make_user, open_documents
 
 D = Decimal
 from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
@@ -104,8 +104,10 @@ class E2EBase(StripeMixin, APITestCase):
             'id_document': pdf('id.pdf'), 'ownership_document': pdf('title.pdf'),
         }, format='multipart'), 201)
         self.as_user(self.admin)
+        open_documents(self.client, 'kyc', kyc['id'])
         self.ok(self.client.post(f"/api/kyc/{kyc['id']}/approve/", {}, format='json'))
         for policy in self.client.get('/api/policies/', {'scope': 'all', 'status': 'pending'}).data:
+            open_documents(self.client, 'policies', policy['id'])
             self.ok(self.client.post(f"/api/policies/{policy['id']}/verify/", {}, format='json'))
         owner.refresh_from_db()
         org = personal_organization_for(owner)  # created on first use, as the API does
@@ -134,6 +136,7 @@ class E2EBase(StripeMixin, APITestCase):
             'date_of_birth': '1985-04-02', 'front_image': png('front.png'),
         }, format='multipart'), 201)
         self.as_user(self.admin)
+        open_documents(self.client, 'licenses', lic['id'])
         self.ok(self.client.post(f"/api/licenses/{lic['id']}/approve/", {}, format='json'))
 
     @patch('stripe.Webhook.construct_event')

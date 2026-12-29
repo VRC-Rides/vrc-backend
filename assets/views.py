@@ -20,7 +20,7 @@ from bookings.models import BlockedDate, Booking
 from .listing import is_draft, owner_checklist
 from bookings.serializers import BlockedDateSerializer
 from organizations.models import Organization
-from vrcrides.access import is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
+from vrcrides.access import ensure_can_trade, is_admin, is_org_member, org_ids_for, owns_vehicle, personal_organization_for
 from vrcrides.geo import ERAS, regions_payload
 from vrcrides.imaging import build_versions, delete_versions
 from vrcrides.pagination import ResultsPagination
@@ -122,8 +122,13 @@ class VehicleViewSet(ModelViewSet):
         return annotate_from_person(apply_distance(search_vehicles(queryset, params), params), params)
 
     # ---- owner actions ---------------------------------------------------
+    def create(self, request, *args, **kwargs):
+        ensure_can_trade(request.user)  # before checking the form, so the answer says why
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         user = self.request.user
+        ensure_can_trade(user)
         require_verified_email(user)
         org_id = self.request.data.get('organization')
         if org_id:
@@ -140,6 +145,8 @@ class VehicleViewSet(ModelViewSet):
         vehicle = serializer.instance
         if not (is_admin(self.request.user) or owns_vehicle(self.request.user, vehicle)):
             raise PermissionDenied('You can only edit your own cars.')
+        if not is_admin(self.request.user):
+            ensure_can_trade(self.request.user)
         if serializer.validated_data.get('is_active') and not vehicle.is_active:
             if vehicle.published_at is None:
                 raise ValidationError({'is_active': 'Use Publish to put a new listing live.'})
@@ -155,6 +162,7 @@ class VehicleViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):
         """First time live: only when nothing is missing. Completing the list never does this by itself."""
+        ensure_can_trade(request.user)
         vehicle = self._owned(pk)
         if not is_draft(vehicle):
             raise ValidationError('This listing has already been published.')

@@ -257,6 +257,12 @@ SIMPLE = {
     "offer_expired": ("{expired_subject}: {listing_title}", "{expired_text}", "{path}"),
     "offer_closed": ("Offer closed: {listing_title}", "Your offer of {amount} is closed. {reason_sentence} This offer is over.", "{similar_path}"),
     "offer_cancelled": ("Deal canceled: {listing_title}", "The seller marked your accepted offer of {amount} as not going ahead, so the deal is canceled.", "{similar_path}"),
+    # Account and listing decisions by VRC Rides
+    "account_suspended": ("Your VRC Rides account is suspended", "We suspended your account.{reason_line} You can still log in to see your existing trips and their messages. Booking, listing, selling, offers and new chats are paused, and your cars and sale listings are hidden. Upcoming trips are reviewed by our team. If you think this is a mistake, write to " + SUPPORT + ".", "/dashboard"),
+    "account_restored": ("Your VRC Rides account is active again", "Your account is active again. Your cars and sale listings are shown again where they were listed before.", "/dashboard"),
+    "booking_under_review": ("Booking under review: {car_when}", "Our team is reviewing this booking. It stays booked for now, and we will write to you before the pickup if anything changes. Questions: " + SUPPORT + ".", _BOOKING),
+    "listing_hidden": ("Hidden from VRC Rides: {listing_name}", "We hid your {what} {listing_name} from VRC Rides.{reason_line} Existing bookings are not affected. To fix this, reply to this email or write to " + SUPPORT + ".", "/dashboard"),
+    "listing_restored": ("Shown again: {listing_name}", "Your {what} {listing_name} is shown on VRC Rides again.", "/dashboard"),
     # Admins
     "admin_alert": ("[Admin] {subject}", "{body}", "{admin_path}"),
     # Older names kept for existing data; nothing sends them.

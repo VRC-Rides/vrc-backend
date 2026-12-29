@@ -123,6 +123,9 @@ class Vehicle(models.Model):
 
     # Owner's intent to list for rent; public visibility also requires the listing gate.
     is_active = models.BooleanField(default=True)
+    # Hidden by an admin (with the reason shown to the owner); restored by an admin.
+    hidden_at = models.DateTimeField(null=True, blank=True)
+    hidden_reason = models.TextField(blank=True, default='')
     # Set when the owner first presses Publish. A car with no date and switched off is still a draft.
     published_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

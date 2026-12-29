@@ -7,6 +7,7 @@ The wording lives here so both clients say the same thing.
 from datetime import timedelta
 
 from django.db.models import Q
+from django.conf import settings
 from django.utils import timezone
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
@@ -135,25 +136,52 @@ def build_todo(user) -> list[dict]:
 
     done = {(c.booking_id, c.kind, c.party) for c in TripCheck.objects.filter(booking__in=base.filter(
         status__in=[S.CONFIRMED, S.IN_PROGRESS]))}
-    rows = [b for b in base.filter(status=S.CONFIRMED, start_at__lte=now + timedelta(hours=24)).order_by('start_at')
+    opens = now + timedelta(hours=settings.PICKUP_CHECK_OPEN_HOURS)
+    rows = [b for b in base.filter(status=S.CONFIRMED, start_at__lte=opens).order_by('start_at')
             if (b.pk, 'check_in', party_of(b)) not in done]
-    add(_item('check_in_needed', rows, one=f'Record the pickup check: {rows[0].vehicle.name}' if rows else '',
-              many='{count} pickup checks to record', single_path=_booking_path, list_path='/dashboard/renting',
+    add(_item('check_in_needed', rows, one=f'Record or confirm the pickup: {rows[0].vehicle.name}' if rows else '',
+              many='{count} pickups to record or confirm', single_path=_booking_path, list_path='/dashboard/renting',
               app_single=_app_booking, app_list='/trips', due=[r.start_at for r in rows]))
-    rows = [b for b in base.filter(status=S.IN_PROGRESS, end_at__lte=now).order_by('end_at')
-            if (b.pk, 'check_out', party_of(b)) not in done]
-    add(_item('check_out_needed', rows, one=f'Record the return check: {rows[0].vehicle.name}' if rows else '',
-              many='{count} return checks to record', single_path=_booking_path, list_path='/dashboard/renting',
+    # The return is due, or the other side already recorded it (an early return waits for me too).
+    other_returned = {c[0] for c in done if c[1] == 'check_out'}
+    rows = [b for b in base.filter(status=S.IN_PROGRESS).order_by('end_at')
+            if (b.end_at <= now or b.pk in other_returned) and (b.pk, 'check_out', party_of(b)) not in done]
+    add(_item('check_out_needed', rows, one=f'Record or confirm the return: {rows[0].vehicle.name}' if rows else '',
+              many='{count} returns to record or confirm', single_path=_booking_path, list_path='/dashboard/renting',
               app_single=_app_booking, app_list='/trips', due=[r.end_at for r in rows]))
 
-    # 8. Renter: an open damage claim on my trip.
-    claims = list(DamageClaim.objects.filter(booking__user=user, status=DamageClaim.Status.OPEN)
+    # 7b. Readings differ and I have not accepted the difference yet.
+    from trips.services import step_state
+
+    rows = []
+    for b in base.filter(status__in=[S.CONFIRMED, S.IN_PROGRESS]):
+        for kind in ('check_in', 'check_out'):
+            if f'{party_of(b)}_accepts_difference' in step_state(b, kind)['missing']:
+                rows.append(b)
+                break
+    add(_item('difference_to_accept', rows, one=f'The readings differ: {rows[0].vehicle.name}' if rows else '',
+              many='{count} trips where the readings differ', single_path=_booking_path,
+              list_path='/dashboard/renting', app_single=_app_booking, app_list='/trips'))
+
+    # 7c. Renter: the deposit hold failed; another card is needed before pickup.
+    from payments.models import Deposit
+
+    rows = list(as_renter.filter(status=S.CONFIRMED, deposit__status=Deposit.Status.FAILED, start_at__gt=now)
+                .order_by('start_at'))
+    add(_item('deposit_card_needed', rows, one=f'Add another card for the deposit: {rows[0].vehicle.name}' if rows
+              else '', many='{count} deposits need another card', single_path=_booking_path,
+              list_path='/dashboard/renting', app_single=_app_booking, app_list='/trips',
+              due=[r.start_at for r in rows]))
+
+    # 8. Renter: an open damage claim on my trip that I have not answered yet.
+    claims = list(DamageClaim.objects.filter(booking__user=user, status=DamageClaim.Status.OPEN,
+                                             renter_answered_at__isnull=True)
                   .select_related('booking__vehicle').order_by('created_at'))
     bookings_with_claims = list({c.booking_id: c.booking for c in claims}.values())
     add(_item('claim_to_answer', bookings_with_claims,
-              one='A damage claim was opened on your trip. See the details.' if bookings_with_claims else '',
-              many='{count} damage claims on your trips', single_path=_booking_path, list_path='/dashboard/renting',
-              app_single=_app_booking, app_list='/trips'))
+              one=f'Answer the damage claim: {bookings_with_claims[0].vehicle.name}' if bookings_with_claims else '',
+              many='{count} damage claims to answer', single_path=_booking_path, list_path='/dashboard/renting',
+              app_single=_app_booking, app_list='/trips', due=[c.answer_due_at for c in claims]))
 
     # 9. Reviews to write (30 days after the trip).
     recent = base.filter(status=S.COMPLETED, completed_at__gte=now - timedelta(days=30)).order_by('-completed_at')

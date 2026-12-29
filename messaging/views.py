@@ -11,7 +11,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from bookings.models import Booking
 from marketplace.models import SaleListing
-from vrcrides.access import is_admin
+from vrcrides.access import SUSPENDED_TEXT, is_admin, is_suspended
 
 from . import services
 from .models import Conversation, Report, UserBlock
@@ -47,6 +47,8 @@ class ConversationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
         data.is_valid(raise_exception=True)
         if request.user.is_guest and not data.validated_data.get('booking'):
             raise PermissionDenied('Create an account to message sellers.')
+        if is_suspended(request.user) and not data.validated_data.get('booking'):
+            raise PermissionDenied(SUSPENDED_TEXT)
         try:
             if data.validated_data.get('booking'):
                 booking = get_object_or_404(Booking.objects.select_related('vehicle__organization'),
@@ -66,6 +68,8 @@ class ConversationViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gene
     def messages(self, request, pk=None):
         conversation = self.get_object()
         if request.method == 'POST':
+            if is_suspended(request.user) and not conversation.booking_id:
+                raise PermissionDenied(SUSPENDED_TEXT)
             require_verified_email(request.user)
             try:
                 message = services.send_message(conversation, request.user, request.data.get('body', ''))
@@ -131,9 +135,16 @@ class ReportViewSet(mixins.ListModelMixin, mixins.CreateModelMixin, mixins.Retri
         outcome = request.data.get('status', Report.Status.RESOLVED)
         if outcome not in (Report.Status.RESOLVED, Report.Status.DISMISSED):
             raise ValidationError({'status': 'Use resolved or dismissed.'})
+        if not str(request.data.get('note', '')).strip():
+            raise ValidationError({'note': 'Say what was done. The reporter does not see it; it stays in the history.'})
+        before = report.status
         report.status = outcome
         report.resolution_note = str(request.data.get('note', ''))[:2000]
         report.resolved_by = request.user
         report.resolved_at = timezone.now()
         report.save()
+        from adminops.audit import record
+
+        record(actor=request.user, action=f'report.{outcome}', obj=report, before=before, after=outcome,
+               reason=report.resolution_note)
         return Response(self.get_serializer(report).data)

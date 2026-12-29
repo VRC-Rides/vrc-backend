@@ -392,3 +392,17 @@ class StripeMixin:
         patcher = patch('payments.services._get_gateway_adapter', return_value=self.stripe)
         patcher.start()
         self.addCleanup(patcher.stop)
+
+
+DOCUMENTS = {
+    'kyc': ('id_document', 'ownership_document'),
+    'licenses': ('front_image', 'back_image'),
+    'policies': (None,),
+    'booking-insurance': (None,),
+}
+
+
+def open_documents(client, kind: str, pk) -> None:
+    """An admin opens every document of an item, as approving requires (adminops DocumentView)."""
+    for field in DOCUMENTS[kind]:
+        client.get(f'/api/{kind}/{pk}/document/' + (f'{field}/' if field else ''))

@@ -10,7 +10,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from assets.models import Package, Vehicle
-from vrcrides.access import is_admin, org_ids_for
+from vrcrides.access import ensure_can_trade, is_admin, org_ids_for, owns_vehicle
 
 from .models import Booking
 from .pricing import PricingError, compute_quote, local_window
@@ -96,6 +96,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
         return {**super().get_serializer_context(), 'viewer': self.request.user}
 
     def create(self, request, *args, **kwargs):
+        ensure_can_trade(request.user)
         require_verified_email(request.user)
         serializer = BookingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -173,13 +174,21 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         booking = self._get_for_action(pk)
+        reason = (request.data.get('reason') or '')[:1000]
+        acting_admin = is_admin(request.user) and not owns_vehicle(request.user, booking.vehicle) \
+            and booking.user_id != request.user.pk
+        if acting_admin and not reason.strip():
+            raise ValidationError({'reason': 'Give a reason. Both sides see it, and it stays in the history.'})
+        before = booking.status
         try:
-            booking = cancel_booking(
-                booking, user=request.user, reason=(request.data.get('reason') or '')[:1000],
-                as_role=request.data.get('as'),
-            )
+            booking = cancel_booking(booking, user=request.user, reason=reason, as_role=request.data.get('as'))
         except BookingError as exc:
             raise ValidationError(str(exc)) from exc
+        if acting_admin:
+            from adminops.audit import record
+
+            record(actor=request.user, action='booking.cancel', obj=booking, before=before, after=booking.status,
+                   reason=reason, extra={'refund': str(booking.refund_amount)})
         return Response({
             'ok': True,
             'status': booking.status,

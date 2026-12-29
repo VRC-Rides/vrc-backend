@@ -4,7 +4,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.views import APIView
-from rest_framework.viewsets import ModelViewSet
+from rest_framework.viewsets import ModelViewSet, ReadOnlyModelViewSet
 
 from vrcrides.permissions import IsAdminOnly
 from .models import AnalyticsSnapshot, AuditLog, ContactMessage
@@ -17,7 +17,8 @@ class AnalyticsSnapshotViewSet(ModelViewSet):
     permission_classes = [IsAdminOnly]
 
 
-class AuditLogViewSet(ModelViewSet):
+class AuditLogViewSet(ReadOnlyModelViewSet):
+    """The history can be read, never changed or deleted (the model refuses too)."""
     queryset = AuditLog.objects.select_related('actor').all().order_by('-id')
     serializer_class = AuditLogSerializer
     permission_classes = [IsAdminOnly]

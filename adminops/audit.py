@@ -23,3 +23,19 @@ def record(*, actor, action: str, obj=None, before=None, after=None, reason: str
         object_id=str(object_id or '')[:40], before=_state(before), after=_state(after), reason=(reason or '')[:4000],
         metadata=_state(extra or {}),
     )
+
+
+def mark_opened(admin, kind: str, object_id, field: str) -> None:
+    """An admin opened a private document (approving needs every document opened first)."""
+    from .models import DocumentView
+
+    DocumentView.objects.update_or_create(admin=admin, kind=kind, object_id=str(object_id), field=field)
+
+
+def unopened(admin, kind: str, object_id, fields) -> list[str]:
+    from .models import DocumentView
+
+    fields = list(fields)
+    seen = set(DocumentView.objects.filter(admin=admin, kind=kind, object_id=str(object_id), field__in=fields)
+               .values_list('field', flat=True))
+    return [f for f in fields if f not in seen]

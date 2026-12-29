@@ -80,6 +80,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
     front_image = serializers.FileField(write_only=True, required=False)
     back_image = serializers.FileField(write_only=True, required=False)
     has_front_image = serializers.SerializerMethodField()
+    warnings = serializers.SerializerMethodField()
 
     class Meta:
         model = DriverLicense
@@ -87,7 +88,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
             'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
             'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
-            'hold_deadline',
+            'hold_deadline', 'warnings',
         ]
         read_only_fields = [
             'id', 'user', 'user_email', 'hold_deadline', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
@@ -96,6 +97,36 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
 
     def get_has_front_image(self, obj):
         return bool(obj.front_image)
+
+    def get_warnings(self, obj):
+        """For admins reviewing: expired, under the age a held booking needs, name differs from the account,
+        the same license number on another account."""
+        from django.utils import timezone
+
+        from vrcrides.access import is_admin
+
+        request = self.context.get('request')
+        if not request or not is_admin(request.user):
+            return []
+        out = []
+        today = timezone.localdate()
+        if obj.expiry_date and obj.expiry_date < today:
+            out.append('The license has expired.')
+        booking = obj.user.bookings.filter(status__in=('held', 'confirmed', 'requested')).select_related(
+            'vehicle').order_by('start_at').first()
+        if booking and obj.date_of_birth and obj.age_on(booking.start_at.date()) < booking.vehicle.min_renter_age:
+            out.append(f'Under {booking.vehicle.min_renter_age} on the pickup day of booking {booking.id}.')
+        if booking and obj.expiry_date and obj.expiry_date < booking.end_at.date():
+            out.append(f'The license expires before booking {booking.id} ends.')
+        account = ' '.join(f'{obj.user.first_name} {obj.user.last_name}'.lower().split())
+        legal = ' '.join((obj.legal_name or '').lower().split())
+        if account and legal and account != legal and not (set(account.split()) <= set(legal.split())):
+            out.append('The name on the license differs from the account name.')
+        number = (obj.license_number or '').replace(' ', '').upper()
+        if number and DriverLicense.objects.exclude(pk=obj.pk).filter(
+                license_number__iexact=obj.license_number).exists():
+            out.append('The same license number is on another account.')
+        return out
 
     def validate_front_image(self, value):
         return _check_file(value)

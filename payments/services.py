@@ -821,7 +821,9 @@ def retry_refund(refund_id) -> Refund:
 def _audit_refund(actor, action: str, payment: Payment, refund: Refund, note: str) -> None:
     from adminops.models import AuditLog
 
-    AuditLog.objects.create(actor=actor, action=action, metadata={
+    AuditLog.objects.create(actor=actor, action=action, object_type='booking', object_id=str(payment.booking_id),
+                            after={'refund': str(refund.amount), 'status': refund.status}, reason=note[:4000],
+                            metadata={
         'refund_id': refund.id, 'payment_id': payment.id, 'booking_id': payment.booking_id,
         'amount': str(refund.amount), 'currency': refund.currency, 'stripe_refund_id': refund.stripe_refund_id,
         'reversal_amount': str(refund.reversal_amount), 'note': note[:2000],
@@ -980,6 +982,8 @@ def payout_eligible_q():
         Q(status__in=PAID_STATUSES)
         & Q(payout_due_at__lte=timezone.now())
         & Q(payout_hold=False)
+        # A suspended owner's new payouts wait for an admin to release them (adminops/console.py).
+        & Q(organization__owner__suspended_at__isnull=True)
         & ~Q(dispute_status=Payment.DisputeStatus.OPEN)
         & (Q(booking__status=Booking.Status.COMPLETED) | Q(booking__status=Booking.Status.CANCELLED))
         # Wait while any refund is unresolved (retrying, or waiting for an admin).
@@ -1613,7 +1617,9 @@ def reverse_owner_transfer_for_dispute(dispute: Dispute, *, actor, note: str = '
             dispute.owner_reversed_by = actor
             dispute.save(update_fields=['owner_reversal_amount', 'owner_reversal_id', 'owner_reversed_at',
                                         'owner_reversed_by', 'updated_at'])
-            AuditLog.objects.create(actor=actor, action='dispute: owner transfer reversed', metadata={
+            AuditLog.objects.create(actor=actor, action='dispute: owner transfer reversed', object_type='booking',
+                                    object_id=str(payment.booking_id), after={'reversed': str(amount)},
+                                    reason=note[:4000], metadata={
                 'dispute_id': dispute.id, 'payment_id': payment.id, 'booking_id': payment.booking_id,
                 'disputed_amount': str(disputed), 'amount': str(amount), 'currency': payment.transfer_currency,
                 'reversal_id': dispute.owner_reversal_id, 'note': note[:2000],

@@ -17,7 +17,7 @@ from rest_framework.test import APITestCase
 
 from assets.models import VehicleImage
 from users.models import DriverLicense
-from vrcrides.testing import make_user, owner_with_car
+from vrcrides.testing import make_user, owner_with_car, open_documents
 
 from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
 HTML = b'<html><script>fetch("/api/payments/1/refund/",{method:"POST"})</script></html>'
@@ -97,6 +97,7 @@ class VerificationCarriesOverTests(APITestCase):
         admin = make_user(admin=True)
         kyc = KYCProfile.objects.create(user=owner, document_type='passport', document_number='P1')
         self.client.force_authenticate(admin)
+        open_documents(self.client, 'kyc', kyc.id)
         self.assertEqual(self.client.post(f'/api/kyc/{kyc.id}/approve/', {}, format='json').status_code, 200)
         owner.refresh_from_db()
         self.assertTrue(personal_organization_for(owner).is_verified)

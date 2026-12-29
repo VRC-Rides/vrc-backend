@@ -100,6 +100,7 @@ urlpatterns = [
     path('api/guest/trip/lost/', GuestTripLostView.as_view(), name='guest_trip_lost'),
     path('api/guest/trip/keep/', GuestKeepView.as_view(), name='guest_trip_keep'),
     path('api/guest/trip/claim/', GuestClaimView.as_view(), name='guest_trip_claim'),
+    path('api/admin/', include('adminops.console_urls')),
     path('api/', include(router.urls)),
 ]
 if settings.RAZORPAY_ENABLED:  # legacy India gateway; off for the US/Canada launch

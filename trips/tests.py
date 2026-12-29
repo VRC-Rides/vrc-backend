@@ -22,7 +22,7 @@ from payments.services import PaymentError, create_booking_payment, mark_payment
 from payments.tasks import manage_deposits, release_due_payouts
 from trips.models import DamageClaim, Review
 from users.models import DriverLicense, KYCProfile
-from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car
+from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car, open_documents
 
 D = Decimal
 from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
@@ -132,6 +132,7 @@ class OwnerVerificationTests(TrustBase):
         self.assertEqual(res.status_code, 400)
 
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'kyc', profile.id)
         self.assertEqual(self.client.post(reverse('kycprofile-approve', args=[profile.id])).status_code, 200)
         org.refresh_from_db()
         newbie.refresh_from_db()
@@ -236,6 +237,7 @@ class InsuranceTests(TrustBase):
 
         record = BookingInsurance.objects.get(booking=booking)
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'booking-insurance', record.id)
         res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(renter_blockers(booking), [])
@@ -280,6 +282,7 @@ class InsuranceTests(TrustBase):
         self.client.force_authenticate(self.renter)
         self.assertFalse(self.client.get(reverse('booking-requirements', args=[booking.id])).data['insurance_ok'])
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'policies', res.data['id'])
         verified = self.client.post(reverse('policy-verify', args=[res.data['id']]))
         self.assertEqual(verified.status_code, 200, verified.data)
         self.assertEqual(verified.data['status'], 'verified')
