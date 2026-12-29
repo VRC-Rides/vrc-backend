@@ -70,3 +70,19 @@ class ReviewFixTests(Stage1Base):
 
         note = AuditLog.objects.get(action='alert: Send the damage claim money to the owner')
         self.assertIn('100', note.metadata['body'])
+
+    def test_a_claim_without_a_deposit_says_nothing_can_be_taken(self):
+        # Live QA, Dec 2026: "up to $0 can be taken from the deposit" on a car with no deposit.
+        from adminops.models import AuditLog
+        from payments.models import Deposit
+        from trips.serializers import DamageClaimSerializer
+
+        booking = self.completed()
+        Deposit.objects.filter(booking=booking).delete()
+        claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('150'),
+                                  photos=[png()])
+        body = AuditLog.objects.get(action='alert: Damage claim opened').metadata['body']
+        self.assertIn('No deposit is held, so nothing can be taken through VRC Rides.', body)
+        self.assertNotIn('$0', body)
+        self.assertNotIn('deposit release', body)
+        self.assertEqual(D(DamageClaimSerializer(claim).data['deposit_takeable']), 0)

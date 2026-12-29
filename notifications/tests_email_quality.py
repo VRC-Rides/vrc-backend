@@ -128,6 +128,17 @@ class FormatTests(SimpleTestCase):
             _subject, body = render(event, sample_context(extra))
             self.assertNotRegex(body, r'Mar 12, 2027|Mar 15, 2027', event)
 
+    def test_claim_email_without_a_deposit_does_not_speak_of_a_hold(self):
+        # Live QA, Dec 2026: a claim on a car with no deposit said the deposit stays on hold.
+        extra = {'claim_amount': '150.00', 'description': 'Small dent.', 'answer_due_text': 'Dec 31, 9:19 AM MST'}
+        _s, body = render('damage_claim_opened', sample_context({**extra, 'takeable': '0'}))
+        self.assertIn('No deposit is held for this trip, so nothing can be taken from your card through VRC Rides.',
+                      body)
+        self.assertNotIn('stays on hold', body)
+        _s, body = render('damage_claim_opened', sample_context({**extra, 'takeable': '150.00'}))
+        self.assertIn('Only up to $150 can be taken through VRC Rides', body)
+        self.assertIn('The deposit stays on hold until then.', body)
+
     def test_instant_confirmation_says_charged_without_a_hold(self):
         _s, body = render('payment_succeeded', sample_context({'amount': '612.40', 'was_held': False}))
         self.assertIn('We charged $612.40.', body)
