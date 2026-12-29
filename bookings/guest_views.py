@@ -152,7 +152,7 @@ class CheckoutView(APIView):
             'pickup_text': local_time_text(vehicle, start_at), 'return_text': local_time_text(vehicle, end_at),
             'timezone_label': timezone_label(vehicle.timezone),
             'quote': quote.public_dict(),
-            'available': not problems, 'problems': problems,
+            'available': not problems, 'problems': problems, 'taken': TAKEN_TEXT in problems,
             **(suggestions(request, vehicle, start_at, end_at) if TAKEN_TEXT in problems else
                {'nearest': [], 'alternatives': []}),
             'start_time_text': _clock_text(vehicle, start_at), 'end_time_text': _clock_text(vehicle, end_at),
