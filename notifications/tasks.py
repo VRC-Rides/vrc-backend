@@ -69,7 +69,8 @@ def deliver_notification(self, task_id: int) -> None:
         task.status = NotificationTask.Status.FAILED
         task.save(update_fields=["status"])
         logger.exception("Failed to deliver notification id=%s event=%s", task_id, event)
-        if self.request.retries >= (self.max_retries or 0):
+        # Never alert about an alert that could not be sent (no loop).
+        if self.request.retries >= (self.max_retries or 0) and event != 'admin_alert':
             from .services import alert_admins
 
             alert_admins(subject='An email could not be sent',

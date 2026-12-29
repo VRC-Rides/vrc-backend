@@ -87,6 +87,9 @@ _STATUS = {'Delivery': 'delivered', 'DeliveryDelay': 'delayed', 'Bounce': 'bounc
            'Reject': 'rejected', 'Rendering Failure': 'failed'}
 
 
+ALERT_SUBJECTS = ('[Admin]', '[VRC Rides alert]')  # admin alerts to accounts and to the alert list
+
+
 def record_delivery(event: dict, kind: str) -> None:
     """Update the delivery record of this message; a real email that did not arrive alerts the admins."""
     from .models import EmailDelivery
@@ -102,7 +105,7 @@ def record_delivery(event: dict, kind: str) -> None:
     changed = rows.update(status=status, detail=json.dumps(detail)[:2000])
     row = EmailDelivery.objects.filter(message_id=message_id).first()
     # Never alert about an alert that did not arrive (no loop).
-    if changed and status in ('bounced', 'rejected', 'failed') and not row.subject.startswith('[Admin]'):
+    if changed and status in ('bounced', 'rejected', 'failed') and not row.subject.startswith(ALERT_SUBJECTS):
         from .services import alert_admins
 
         alert_admins(subject='An email did not arrive',

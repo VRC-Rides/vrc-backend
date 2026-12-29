@@ -1255,6 +1255,7 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
         return deposit
     adapter = _get_gateway_adapter(payment.gateway)
     old_intent = deposit.payment_intent_id
+    renewal = deposit.status == Deposit.Status.AUTHORIZED and bool(old_intent)
     deposit.attempts += 1
     try:
         intent = adapter.place_hold(
@@ -1264,12 +1265,16 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
             metadata={'kind': 'deposit', 'deposit_id': str(deposit.id), 'booking_id': str(booking.id)},
         )
     except Exception as exc:  # noqa: BLE001 - card declined / authentication required
+        if renewal:
+            return _renewal_failed(deposit, str(exc))
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = str(exc)[:2000]
         deposit.save(update_fields=['status', 'last_error', 'attempts', 'updated_at'])
         _deposit_declined(deposit)
         return deposit
     if intent.get('status') != 'requires_capture':
+        if renewal:
+            return _renewal_failed(deposit, f"Unexpected hold status: {intent.get('status')}")
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = f"Unexpected hold status: {intent.get('status')}"
         deposit.payment_intent_id = intent.get('id') or deposit.payment_intent_id
@@ -1296,6 +1301,16 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
     return deposit
 
 
+def _renewal_failed(deposit: Deposit, error: str) -> Deposit:
+    """A renewal was declined. The earlier hold stays on the card until the bank lets it lapse, so it is kept
+    (a claim can still be decided against it). The renter is asked for another card, admins are alerted, and the
+    owner is told only before pickup (after it, "do not hand over the car" is meaningless)."""
+    deposit.last_error = f'Renewal declined, earlier hold kept: {error}'[:2000]
+    deposit.save(update_fields=['last_error', 'attempts', 'updated_at'])
+    _deposit_declined(deposit)
+    return deposit
+
+
 def _deposit_declined(deposit: Deposit) -> None:
     """A hold (first or re-authorization) failed: tell the renter, the owner and the admins."""
     booking = deposit.booking
@@ -1303,14 +1318,15 @@ def _deposit_declined(deposit: Deposit) -> None:
     _notify(booking.user, 'deposit_declined', booking_id=booking.id, amount=str(deposit.amount),
             currency=deposit.currency)
     org = booking.vehicle.organization
-    if org and org.owner_id:
+    if org and org.owner_id and booking.status == Booking.Status.CONFIRMED:
         _notify(org.owner, 'owner_deposit_declined', booking_id=booking.id)
     what = 'Deposit re-authorization failed' if reauth else 'Deposit hold declined'
     alert_admins(
         what,
         f'Booking {booking.id} ({booking.status}): the {deposit.amount} {deposit.currency} deposit hold could not be '
         f'{"renewed" if reauth else "placed"}: {deposit.last_error or "declined"}. '
-        f'{"The car may be out without a valid hold. " if reauth else ""}Contact the renter and owner.',
+        f'{"The earlier hold stays until the bank lets it lapse; then the car may be out without one. " if reauth else ""}'
+        f'Contact the renter and owner.',
         deposit_id=deposit.id, booking_id=booking.id,
     )
 

@@ -51,3 +51,24 @@ class PayoutViewTests(TrustBase):
         mine = self.client.get(reverse('payment-list')).data
         mine = mine['results'] if isinstance(mine, dict) else mine
         self.assertTrue(all('payout' not in r for r in mine))
+
+
+class PayoutViewReviewTests(TrustBase):
+    """Review, Dec 2026: an active card hold is not 'released'; paid amounts add up in one currency."""
+
+    def test_active_card_hold_is_not_called_released(self):
+        self.car.instant_book = False
+        self.car.save()
+        payment = self.hold(self.book())
+        view = payout_view(payment)
+        self.assertEqual((view['state'], view['amount']), ('none', '0.00'))
+        self.assertNotIn('released', view['text'])
+        self.assertIn('held', view['text'])
+
+    def test_paid_amount_is_in_the_charge_currency(self):
+        payment = self.pay(self.book())
+        share = payout_amounts(payment)[0]
+        Payment.objects.filter(pk=payment.pk).update(
+            payout_status=Payment.PayoutStatus.PAID, transfer_amount=share * D('0.70'), transfer_reversed_amount=0)
+        payment.refresh_from_db()
+        self.assertEqual(D(payout_view(payment)['amount']), share)

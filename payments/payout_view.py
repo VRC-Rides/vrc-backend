@@ -20,13 +20,19 @@ def payout_view(payment: Payment) -> dict:
 
     charged = payment.status in CHARGED
     if payment.payout_status == Payment.PayoutStatus.PAID:
-        amount = payment.transfer_amount if payment.transfer_amount is not None else owner_share(payment)
-        amount = (amount or ZERO) - (payment.transfer_reversed_amount or ZERO)
+        # In the charge currency like every other row (the transfer may be in the settlement currency):
+        # the owner's share, less the part of the transfer a lost dispute took back.
+        amount = owner_share(payment)
+        sent, back = payment.transfer_amount or ZERO, payment.transfer_reversed_amount or ZERO
+        if sent > 0 and back > 0:
+            amount = (amount * (sent - back) / sent).quantize(ZERO)
         return {'state': 'paid', 'amount': str(amount), 'text': 'Paid', 'charged': str(payment.amount)}
+    if payment.status == Payment.Status.AUTHORIZED:
+        return {'state': 'none', 'amount': str(ZERO), 'charged': str(ZERO),
+                'text': 'Not charged yet: the card is held until the request is answered.'}
     share = owner_share(payment) if charged else ZERO
     if not charged or share <= 0:
-        reason = ('No charge: the card hold was released' if payment.status in (Payment.Status.CANCELED,
-                                                                               Payment.Status.AUTHORIZED)
+        reason = ('No charge: the card hold was released' if payment.status == Payment.Status.CANCELED
                   else 'No charge' if not charged else 'Refunded in full')
         return {'state': 'none', 'amount': str(ZERO), 'text': f'No payout. {reason}.',
                 'charged': str(payment.amount if charged else ZERO)}

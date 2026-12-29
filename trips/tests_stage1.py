@@ -15,6 +15,7 @@ from adminops.models import AuditLog
 from bookings.models import Booking
 from bookings.services import BookingError, cancel_booking
 from bookings.tasks import advance_trips
+from notifications.models import NotificationTask
 from payments.models import Deposit, Payment
 from payments.services import PaymentError, replace_deposit_card
 from payments.tasks import manage_deposits
@@ -130,6 +131,28 @@ class DepositHoldTests(Stage1Base):
         stats = manage_deposits()
         self.assertEqual(stats['reauthorized'], 1)
         self.assertEqual(Deposit.objects.get(booking=booking).status, Deposit.Status.AUTHORIZED)
+
+
+    def test_failed_renewal_during_a_claim_keeps_the_earlier_hold_so_the_claim_can_be_decided(self):
+        booking = self.completed()
+        claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('100'),
+                                  photos=[png()])
+        deposit = Deposit.objects.get(booking=booking)
+        old = deposit.payment_intent_id
+        Deposit.objects.filter(pk=deposit.pk).update(authorized_at=timezone.now() - timedelta(hours=150),
+                                                     release_after=timezone.now() - timedelta(hours=1))
+        self.stripe.fail_hold = True
+        manage_deposits()
+        deposit.refresh_from_db()
+        self.assertEqual((deposit.status, deposit.payment_intent_id), (Deposit.Status.AUTHORIZED, old))
+        self.assertTrue(deposit.last_error)
+        # The trip is over: the owner is not told "do not hand over the car".
+        self.assertFalse(NotificationTask.objects.filter(user=self.owner,
+                                                         payload__event='owner_deposit_declined').exists())
+        self.stripe.fail_hold = False
+        answer_damage_claim(claim=claim, user=self.renter, text='It was there before.', photos=[png()])
+        decided = decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
+        self.assertEqual(decided.status, DamageClaim.Status.APPROVED)
 
 
 class PickupReturnTests(Stage1Base):

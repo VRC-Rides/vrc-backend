@@ -108,7 +108,7 @@ def make_offer(listing: SaleListing, buyer, amount, message: str = '') -> Offer:
         listing = SaleListing.objects.select_for_update(of=('self',)).select_related('organization').get(pk=listing.pk)
         if is_seller(buyer, listing):
             raise MarketplaceError('You cannot make an offer on your own listing.')
-        if listing.status != L.ACTIVE:
+        if listing.status != L.ACTIVE or listing.hidden_at or getattr(listing.organization.owner, 'suspended_at', None):
             raise MarketplaceError('This listing is not accepting offers.')
         if not listing.negotiable and amount != listing.asking_price:
             raise MarketplaceError('The price is fixed for this listing: offer the asking price.')

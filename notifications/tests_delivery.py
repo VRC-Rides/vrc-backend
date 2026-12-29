@@ -95,3 +95,30 @@ class RetryAlertTests(TestCase):
                 deliver_notification.pop_request()
         self.assertEqual(alert.call_count, 1)
         self.assertIn('welcome', alert.call_args.kwargs['body'])
+
+    def test_a_failed_admin_alert_never_alerts_again(self):
+        from notifications.tasks import deliver_notification
+
+        admin = User.objects.create_user(email='a@example.com', password='x' * 12, role='admin')
+        task = NotificationTask.objects.create(user=admin, channel='email', payload={
+            'event': 'admin_alert', 'to': 'a@example.com', 'context': {'subject': 'X', 'body': 'Y'}})
+        with mock.patch('django.core.mail.EmailMultiAlternatives.send', side_effect=RuntimeError('rejected')), \
+                mock.patch('notifications.services.alert_admins') as alert:
+            deliver_notification.push_request(retries=3)
+            try:
+                with self.assertRaises(RuntimeError):
+                    deliver_notification.run(task.id)
+            finally:
+                deliver_notification.pop_request()
+        alert.assert_not_called()
+
+
+@override_settings(ENVIRONMENT='staging', QA_EMAIL_ALLOW=ALLOWED)
+class AlertListBounceTests(TestCase):
+    def test_a_bounced_alert_list_email_does_not_alert_again(self):
+        backend(message_id='ses-9').send_messages([EmailMessage(
+            '[VRC Rides alert] Deposit hold declined', 'Body', 'no-reply@vrcrides.com', ALLOWED)])
+        with mock.patch('notifications.services.alert_admins') as alert:
+            handle_event(event('Bounce', 'ses-9', bounce={'bounceType': 'Transient', 'bouncedRecipients': []}))
+        alert.assert_not_called()
+        self.assertEqual(EmailDelivery.objects.get(message_id='ses-9').status, 'bounced')

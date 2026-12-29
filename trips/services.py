@@ -144,15 +144,23 @@ def record_check(*, booking: Booking, user, kind: str, odometer: int | None = No
 
 def _advance(booking: Booking, kind: str, *, actor=None, role: str = 'system') -> Booking:
     """Start the trip when pickup is complete, or end it when the return is complete."""
-    booking.refresh_from_db()
-    state = step_state(booking, kind)
-    if state['missing']:
-        return booking
-    if kind == TripCheck.Kind.CHECK_IN and booking.status == S.CONFIRMED:
-        return transition(booking.id, S.IN_PROGRESS, actor=actor, actor_role=role,
-                          reason='pickup recorded by both sides')
-    if kind == TripCheck.Kind.CHECK_OUT and booking.status == S.IN_PROGRESS:
-        return mark_completed(booking, actor=actor, actor_role=role)
+    with transaction.atomic():
+        # Locked, so two records (or a record and the deposit hold) at the same moment advance it once.
+        booking = Booking.objects.select_for_update().get(pk=booking.pk)
+        state = step_state(booking, kind)
+        if state['missing']:
+            return booking
+        try:
+            if kind == TripCheck.Kind.CHECK_IN and booking.status == S.CONFIRMED:
+                return transition(booking.id, S.IN_PROGRESS, actor=actor, actor_role=role,
+                                  reason='pickup recorded by both sides')
+            if kind == TripCheck.Kind.CHECK_OUT and booking.status == S.IN_PROGRESS:
+                return mark_completed(booking, actor=actor, actor_role=role)
+        except BookingError:
+            booking.refresh_from_db()
+            reached = S.IN_PROGRESS if kind == TripCheck.Kind.CHECK_IN else S.COMPLETED
+            if booking.status != reached:
+                raise
     return booking
 
 
@@ -185,11 +193,21 @@ def correct_reading(*, check: TripCheck, user, odometer: int, note: str) -> Trip
         raise BookingError('Say why the reading is corrected.')
     if booking.status not in (S.CONFIRMED, S.IN_PROGRESS) and role != 'admin':
         raise BookingError('Readings can no longer be changed for this trip.')
+    odometer = int(odometer)
+    if check.kind == TripCheck.Kind.CHECK_OUT:
+        start = pickup_reading(booking)
+        if start is not None and odometer < start:
+            raise BookingError(f'The return reading ({odometer:,}) is lower than the pickup reading ({start:,}).')
+    else:
+        returned = list(booking.checks.filter(kind=TripCheck.Kind.CHECK_OUT).values_list('odometer', flat=True))
+        if returned and odometer > min(returned):
+            raise BookingError(f'The pickup reading ({odometer:,}) is higher than the return reading '
+                               f'({min(returned):,}).')
     with transaction.atomic():
         check = TripCheck.objects.select_for_update().get(pk=check.pk)
         if check.original_odometer is None:
             check.original_odometer = check.odometer
-        check.odometer = int(odometer)
+        check.odometer = odometer
         check.correction_note = note.strip()[:500]
         check.corrected_by = user
         check.corrected_at = timezone.now()
@@ -244,7 +262,8 @@ def open_damage_claim(*, booking: Booking, user, description: str, amount: Decim
             answer_due_at=timezone.now() + timedelta(hours=settings.CLAIM_ANSWER_HOURS))
         for photo in photos[:20]:
             DamageClaimPhoto.objects.create(claim=claim, image=photo, by=DamageClaimPhoto.By.OWNER)
-        Payment.objects.filter(booking=booking, payout_status__in=[
+        # An existing hold (suspended owner, admin hold, dispute) is kept as it is: only its own release frees it.
+        Payment.objects.filter(booking=booking, payout_hold=False, payout_status__in=[
             Payment.PayoutStatus.PENDING, Payment.PayoutStatus.FAILED]).update(
             payout_hold=True, payout_hold_reason='Damage claim open', updated_at=timezone.now())
     from notifications.emails import money_text
@@ -355,6 +374,14 @@ def decide_damage_claim(*, claim: DamageClaim, admin, outcome: str, amount: Deci
         _audit(admin, 'damage_claim.decide', claim, before=before, after=claim.status, reason=claim.decision_note,
                extra={'amount_requested': str(claim.amount_requested), 'taken': str(take)})
     booking = claim.booking
+    if claim.capture_amount > 0:
+        # The captured deposit is not sent to the owner automatically yet: an admin sends it by hand.
+        from payments.services import alert_admins
+
+        alert_admins('Send the damage claim money to the owner',
+                     f'{claim.capture_amount} {booking.currency} was taken from the deposit for booking {booking.id} '
+                     f'(claim {claim.id}). Send it to the owner\'s Stripe account as a transfer; it is not sent '
+                     'automatically.', booking_id=booking.id, claim_id=claim.id)
     ctx = dict(booking_id=booking.id, claim_amount=str(claim.amount_requested), currency=booking.currency,
                decision=claim.status, capture_amount=str(claim.capture_amount), note=claim.decision_note)
     _notify(claim.opened_by, 'damage_claim_decided_owner', **ctx)

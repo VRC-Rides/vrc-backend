@@ -247,6 +247,25 @@ class OfferTests(MarketBase):
         self.assertEqual(mine['asking_price'], str(listing.asking_price))
 
 
+class HiddenListingOfferTests(MarketBase):
+    """Review, Dec 2026: a buyer with an earlier offer could still offer on a hidden listing or a suspended seller."""
+
+    def test_no_new_offer_on_a_hidden_listing_or_from_a_suspended_seller(self):
+        from django.utils import timezone
+
+        listing = self.listing(price='30000')
+        first = make_offer(listing, self.buyer, D('25000'))
+        type(first).objects.filter(pk=first.pk).update(status='withdrawn')  # free to offer again
+        make_offer(SaleListing.objects.get(pk=listing.pk), self.other_buyer, D('25500'))
+        SaleListing.objects.filter(pk=listing.pk).update(hidden_at=timezone.now(), hidden_reason='Check')
+        with self.assertRaises(MarketplaceError):
+            make_offer(SaleListing.objects.get(pk=listing.pk), self.buyer, D('26000'))
+        SaleListing.objects.filter(pk=listing.pk).update(hidden_at=None)
+        type(self.seller).objects.filter(pk=self.seller.pk).update(suspended_at=timezone.now())
+        with self.assertRaises(MarketplaceError):
+            make_offer(SaleListing.objects.get(pk=listing.pk), self.buyer, D('26000'))
+
+
 class RentAndSellTests(MarketBase):
     def book(self, user=None):
         start = days_from_now(10)

@@ -358,7 +358,7 @@ class LostDisputeReversalTests(MoneyBase):
 
 
 class DepositReauthFailureTests(MoneyBase):
-    def test_failed_reauthorization_alerts_admin_and_owner(self):
+    def test_failed_reauthorization_keeps_the_earlier_hold_alerts_admin_and_asks_the_renter(self):
         self.car.security_deposit = D('300')
         self.car.save()
         booking = self.book(start_days=1, nights=10)
@@ -377,10 +377,13 @@ class DepositReauthFailureTests(MoneyBase):
             manage_deposits()
 
         deposit.refresh_from_db()
-        self.assertEqual(deposit.status, Deposit.Status.FAILED)
+        # Review, Dec 2026: the earlier hold is still on the card, so it is kept (not marked failed).
+        self.assertEqual((deposit.status, deposit.payment_intent_id), (Deposit.Status.AUTHORIZED, 'pi_old'))
         alert.assert_called_once()
-        self.assertTrue(NotificationTask.objects.filter(user=self.owner,
-                                                        payload__event='owner_deposit_declined').exists())
+        self.assertTrue(NotificationTask.objects.filter(user=self.renter, payload__event='deposit_declined').exists())
+        # The car is already out: "do not hand over the car" would be wrong.
+        self.assertFalse(NotificationTask.objects.filter(user=self.owner,
+                                                         payload__event='owner_deposit_declined').exists())
 
     def test_one_broken_deposit_does_not_stop_the_sweep(self):
         self.car.security_deposit = D('300')
