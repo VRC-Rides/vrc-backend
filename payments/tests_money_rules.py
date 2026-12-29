@@ -136,3 +136,18 @@ class MoneyRuleTests(TrustBase):
         payment.refresh_from_db()
         rows = totals_by_currency([payment], payouts_paid=[payment])
         self.assertEqual(D(rows[0]['payouts_paid']), D('89.25'))
+
+
+class EndedWithoutChargeTests(TrustBase):
+    def test_a_declined_or_released_booking_shows_zero(self):
+        from bookings.services import cancel_booking
+
+        self.car.instant_book = False
+        self.car.save()
+        booking = self.book()
+        self.hold(booking)
+        self.assertGreater(booking_split(booking)['owner_share'], 0)  # live request: expected figures
+        cancel_booking(booking, user=self.renter, reason='Plans changed')
+        booking.refresh_from_db()
+        s = booking_split(booking)
+        self.assertEqual((s['commission'], s['owner_share']), (D('0.00'), D('0.00')))

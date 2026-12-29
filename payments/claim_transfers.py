@@ -23,9 +23,25 @@ from .models import ClaimTransfer, Payment
 
 logger = logging.getLogger(__name__)
 
-MAX_AUTO_ATTEMPTS = 5
-RETRY_MINUTES = 15
+MAX_AUTO_ATTEMPTS = 6
 STALE_MINUTES = 30
+# Spread over about three days: live Stripe keeps captured money pending for a couple of days before a
+# transfer can draw on it, so quick retries alone would all fail the same way.
+RETRY_STEPS_MINUTES = (15, 60, 6 * 60, 24 * 60, 48 * 60)
+
+
+def retry_delay(attempts: int) -> timedelta:
+    return timedelta(minutes=RETRY_STEPS_MINUTES[min(max(attempts, 1), len(RETRY_STEPS_MINUTES)) - 1])
+
+
+def held_reason(transfer: ClaimTransfer) -> str:
+    """Why the money must wait, like the trip payout: a suspended owner or an open card dispute."""
+    owner = transfer.organization.owner if transfer.organization_id else None
+    if owner is not None and owner.suspended_at:
+        return 'The owner is suspended, so the money waits until an admin restores the owner.'
+    if Payment.objects.filter(booking_id=transfer.booking_id, dispute_status=Payment.DisputeStatus.OPEN).exists():
+        return 'The renter disputed the card charge for this trip, so the money waits for the dispute.'
+    return ''
 
 
 def start_claim_transfer(claim) -> ClaimTransfer | None:
@@ -82,8 +98,12 @@ def send_claim_transfer(transfer_id) -> ClaimTransfer:
 
     if not _claim(transfer_id):
         return ClaimTransfer.objects.get(pk=transfer_id)
-    transfer = ClaimTransfer.objects.select_related('organization__payment_settings').get(pk=transfer_id)
+    transfer = ClaimTransfer.objects.select_related('organization__payment_settings', 'organization__owner').get(
+        pk=transfer_id)
     try:
+        held = held_reason(transfer)
+        if held:
+            raise PaymentError(held)
         payment = _rental_payment(transfer)
         gateway = payment.gateway if payment and payment.gateway else Payment.Gateway.STRIPE
         adapter = _get_gateway_adapter(gateway)
@@ -112,7 +132,7 @@ def send_claim_transfer(transfer_id) -> ClaimTransfer:
         bump = {'key_version': F('key_version') + 1} if _response_received(exc) else {}
         ClaimTransfer.objects.filter(pk=transfer.pk).update(
             status=ClaimTransfer.Status.FAILED, last_error=str(exc)[:2000],
-            next_retry_at=timezone.now() + timedelta(minutes=RETRY_MINUTES), updated_at=timezone.now(), **bump)
+            next_retry_at=timezone.now() + retry_delay(transfer.attempts), updated_at=timezone.now(), **bump)
         transfer.refresh_from_db()
         logger.warning('Claim transfer %s failed: %s', transfer.pk, exc)
         if transfer.attempts in (1, MAX_AUTO_ATTEMPTS):

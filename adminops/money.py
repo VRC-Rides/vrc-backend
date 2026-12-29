@@ -59,7 +59,8 @@ def _payout_row(p):
     view = payout_view(p)
     owner = p.organization.owner if p.organization_id else None
     actions = []
-    if p.payout_hold:
+    # A hold for an open damage claim or a missing Stripe settlement ends by itself; never released by hand.
+    if p.payout_hold and p.payout_hold_reason not in ('Damage claim open', 'Waiting for Stripe settlement'):
         actions.append('release')
     elif p.payout_status == 'failed':
         actions.append('retry')

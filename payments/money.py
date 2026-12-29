@@ -83,10 +83,12 @@ def booking_split(booking) -> dict:
         for key in ('charged', 'held', 'refunded', 'kept', 'commission', 'owner_share'):
             total[key] += s[key]
     if not charged_any:
-        # Nothing charged yet (request, card held): the expected figures from the booking's own price.
-        total['commission'] = q(booking.commission_amount)
-        total['owner_share'] = q(booking.owner_payout_amount)
-        total['expected'] = True
+        # Nothing charged yet: the expected figures while the booking is live (request, card held, confirmed);
+        # a declined, expired or canceled booking that was never charged comes to nothing.
+        live = booking.status in ('requested', 'held', 'awaiting_payment', 'confirmed', 'in_progress')
+        total['commission'] = q(booking.commission_amount) if live else ZERO
+        total['owner_share'] = q(booking.owner_payout_amount) if live else ZERO
+        total['expected'] = live
     else:
         total['expected'] = False
     claim = claim_money(booking)

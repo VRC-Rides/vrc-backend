@@ -131,3 +131,46 @@ class ClaimMoneyTests(Stage1Base):
         from trips.serializers import DamageClaimSerializer
 
         self.assertEqual(DamageClaimSerializer(claim).data['outcomes'], ['reject'])
+
+
+class ClaimMoneyReviewTests(Stage1Base):
+    decided = ClaimMoneyTests.decided
+    transfers = ClaimMoneyTests.transfers
+    """Independent review, finish round."""
+
+    def test_a_suspended_owner_or_open_dispute_holds_the_claim_money(self):
+        from payments.models import Payment
+
+        from accounts.models import User
+
+        booking = self.completed()
+        claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('300'),
+                                  photos=[png()])
+        answer_damage_claim(claim=claim, user=self.renter, text='Not me.', photos=[png()])
+        User.objects.filter(pk=self.owner.pk).update(suspended_at=timezone.now())
+        with self.captureOnCommitCallbacks(execute=True):
+            decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
+        transfer = ClaimTransfer.objects.get(claim=claim)
+        self.assertNotEqual(transfer.status, ClaimTransfer.Status.SENT)
+        self.assertIn('suspended', transfer.last_error)
+        self.assertEqual(self.transfers(), [])
+        User.objects.filter(pk=self.owner.pk).update(suspended_at=None)
+        Payment.objects.filter(booking=claim.booking).update(dispute_status='open')
+        send_claim_transfer(transfer.pk)
+        transfer.refresh_from_db()
+        self.assertIn('dispute', transfer.last_error)
+        self.assertEqual(self.transfers(), [])
+
+    def test_automatic_retries_are_spread_over_days(self):
+        from payments.claim_transfers import retry_delay
+
+        self.assertLess(retry_delay(1), timedelta(hours=1))
+        self.assertGreaterEqual(sum((retry_delay(n) for n in range(1, 6)), timedelta()), timedelta(days=2))
+
+    def test_a_claim_hold_is_not_offered_for_release(self):
+        booking = self.completed()
+        open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('100'), photos=[png()])
+        self.client.force_authenticate(self.admin)
+        rows = self.client.get(reverse('admin_money'), {'kind': 'payouts', 'status': 'on_hold'}).data['results']
+        row = next(r for r in rows if r['booking']['id'] == booking.id)
+        self.assertNotIn('release', row['actions'])
