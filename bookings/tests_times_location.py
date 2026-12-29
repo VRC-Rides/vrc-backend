@@ -120,6 +120,19 @@ class TurnaroundAndTakenTests(Base):
                           end_date=(nxt + timedelta(days=1)).isoformat())
         self.assertTrue(r.data['available'], r.data['problems'])
 
+    def test_the_answer_says_whether_the_time_is_taken(self):
+        # Live QA, Dec 2026: a pickup time already past showed "These dates are taken".
+        held(self.car, local(self.day, 10), local(self.day + timedelta(days=1), 14))
+        r = self.checkout(start_date=self.day.isoformat(), start_time='11:00',
+                          end_date=(self.day + timedelta(days=1)).isoformat())
+        self.assertTrue(r.data['taken'])
+        today = timezone.localdate(timezone=ZoneInfo(self.car.timezone))
+        r = self.checkout(start_date=(today - timedelta(days=1)).isoformat(), start_time='10:00',
+                          end_date=(today + timedelta(days=1)).isoformat())
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertIn('Pickup must be in the future.', r.data['problems'])
+        self.assertFalse(r.data['taken'])
+
     def test_booking_inside_the_gap_is_refused(self):
         from bookings.services import BookingError, create_booking
 

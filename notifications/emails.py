@@ -219,7 +219,7 @@ SIMPLE = {
     "deposit_held": ("Deposit held: {car_when}", "We placed a hold of {amount} on your card for the security deposit. It is not a charge. We release it after the trip unless the owner opens a damage claim.", _BOOKING),
     "deposit_released": ("Deposit released: {car_when}", "We released the {amount} security deposit hold on your card. Your bank may take a few days to show it.", _BOOKING),
     "deposit_declined": ("Add another card for the deposit: {car_when}", "We could not place the {amount} security deposit hold on your card. Add another card on the booking page before pickup: the trip cannot start without the deposit hold. Questions? Write to " + SUPPORT + ".", _BOOKING),
-    "damage_claim_opened": ("Damage claim: {car_when}", "The owner opened a damage claim of {claim_amount}.{description_line}{takeable_line}\n\nAnswer it on the booking page by {answer_due_text}, with your side and any photos. Our team decides after your answer. The deposit stays on hold until then.", _BOOKING),
+    "damage_claim_opened": ("Damage claim: {car_when}", "The owner opened a damage claim of {claim_amount}.{description_line}{takeable_line}\n\nAnswer it on the booking page by {answer_due_text}, with your side and any photos. Our team decides after your answer.{claim_hold_line}", _BOOKING),
     "damage_claim_reminder": ("Answer the damage claim: {car_when}", "The owner's damage claim of {claim_amount} is waiting for your answer. Answer it on the booking page by {answer_due_text}. After that, our team may decide without it.", _BOOKING),
     "damage_claim_decided_renter": ("Damage claim decided: {car_when}", "Our team {decision_text} the owner's damage claim of {claim_amount}.{capture_line}{note_line}", _BOOKING),
     "insurance_received": ("Insurance proof received: {car_when}", "Thanks. Our team will check your insurance proof. We will email you when it is accepted or if we need a new document.", _BOOKING),
@@ -337,9 +337,16 @@ def _with_lines(ctx: dict) -> dict:
                                    .get(ctx.get('by') or '', 'The return time has passed and the return is not '
                                         'recorded yet.'))
     out['answer_due_text'] = ctx.get('answer_due_text') or 'the time shown on the booking page'
-    out['takeable_line'] = (f" Only up to {ctx['takeable']} can be taken through VRC Rides: the deposit held on your "
-                            "card." if ctx.get('takeable') not in (None, '') and _positive(ctx.get('takeable'))
-                            else '')
+    held = ctx.get('takeable') not in (None, '') and _positive(ctx.get('takeable'))
+    if held:
+        out['takeable_line'] = (f" Only up to {ctx['takeable']} can be taken through VRC Rides: the deposit held on "
+                                "your card.")
+    elif ctx.get('takeable') not in (None, ''):
+        out['takeable_line'] = (' No deposit is held for this trip, so nothing can be taken from your card through '
+                                'VRC Rides.')
+    else:
+        out['takeable_line'] = ''
+    out['claim_hold_line'] = ' The deposit stays on hold until then.' if held else ''
     out['kind_text'] = _kind(ctx)
     out['kind_next'] = {"driver's license": ' You can book cars that you drive yourself.',
                         'owner verification': ' You can now list cars and get paid.'}.get(ctx.get('kind') or '', '')

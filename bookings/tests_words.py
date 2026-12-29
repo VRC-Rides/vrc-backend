@@ -47,8 +47,11 @@ class BookingWordsTests(TrustBase):
         self.pay(booking)
         cancel_booking(booking, user=self.renter, reason='Plans changed')
         text = self.get(self.renter, booking)['outcome_text']
-        self.assertIn('canceled by the renter', text)
+        # The person who canceled reads "You canceled" (live QA app walk, Dec 2026); the other side reads who did.
+        self.assertTrue(text.startswith('You canceled this booking. Reason: Plans changed.'), text)
         self.assertIn('Refund:', text)
+        self.assertTrue(self.get(self.owner, booking)['outcome_text'].startswith(
+            'This booking was canceled by the renter.'))
 
     def test_booking_message_appears_in_messages_for_both_once(self):
         booking = self.request(message='Hi, I would pick up at ten.')

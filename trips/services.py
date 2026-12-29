@@ -273,10 +273,14 @@ def open_damage_claim(*, booking: Booking, user, description: str, amount: Decim
     _notify(booking.user, 'damage_claim_opened', booking_id=booking.id, claim_amount=str(amount),
             currency=booking.currency, description=description[:300], takeable=str(min(amount, takeable)),
             answer_due=claim.answer_due_at.isoformat())
+    if takeable > 0:
+        limit = (f'up to {money_text(booking.currency, min(amount, takeable))} can be taken from the deposit. The '
+                 f'renter has {settings.CLAIM_ANSWER_HOURS} hours to answer. The deposit release and the payout wait.')
+    else:
+        limit = (f'No deposit is held, so nothing can be taken through VRC Rides. The renter has '
+                 f'{settings.CLAIM_ANSWER_HOURS} hours to answer. The payout waits.')
     alert_admins('Damage claim opened',
-                 f'The owner opened a damage claim of {money_text(booking.currency, amount)}; up to '
-                 f'{money_text(booking.currency, min(amount, takeable))} can be taken from the deposit. The renter '
-                 f'has {settings.CLAIM_ANSWER_HOURS} hours to answer. The deposit release and the payout wait.',
+                 f'The owner opened a damage claim of {money_text(booking.currency, amount)}; {limit}',
                  booking_id=booking.id, claim_id=claim.id)
     return claim
 
