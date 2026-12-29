@@ -261,6 +261,12 @@ class InsuranceTests(TrustBase):
         record = BookingInsurance.objects.get(booking=booking)
         self.client.force_authenticate(make_user())
         self.assertEqual(self.client.get(reverse('booking-insurance-document', args=[record.id])).status_code, 404)
+        # Live QA, Dec 2026: the car's owner could open the renter's proof. The owner sees the status, not the file.
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.client.get(reverse('booking-insurance-document', args=[record.id])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('booking-insurance-detail', args=[record.id])).status_code, 200)
+        self.client.force_authenticate(self.renter)
+        self.assertEqual(self.client.get(reverse('booking-insurance-document', args=[record.id])).status_code, 200)
 
     def test_verified_owner_policy_covers_booking(self):
         booking = self.book()

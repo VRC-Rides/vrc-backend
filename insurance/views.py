@@ -161,6 +161,11 @@ class BookingInsuranceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, 
     @action(detail=True, methods=['get'])
     def document(self, request, pk=None):
         record = self.get_object()
+        # The renter's own document: only they and admins open it. The car's owner sees the status only.
+        if not (is_admin(request.user) or record.booking.user_id == request.user.id):
+            from django.http import Http404
+
+            raise Http404
         response = private_file_response(record.proof_document)
         if is_admin(request.user) and response.status_code < 400:
             from adminops.audit import mark_opened
