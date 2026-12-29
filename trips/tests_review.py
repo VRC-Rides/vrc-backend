@@ -65,6 +65,8 @@ class ReviewFixTests(Stage1Base):
         claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('100'),
                                   photos=[png()])
         answer_damage_claim(claim=claim, user=self.renter, text='Not me.', photos=[png()])
-        with mock.patch('payments.services.alert_admins') as alert:
-            decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
-        self.assertTrue(any('send' in str(c).lower() and '100' in str(c) for c in alert.call_args_list))
+        decide_damage_claim(claim=claim, admin=self.admin, outcome='full', reason='Photos show it')
+        from adminops.models import AuditLog
+
+        note = AuditLog.objects.get(action='alert: Send the damage claim money to the owner')
+        self.assertIn('100', note.metadata['body'])

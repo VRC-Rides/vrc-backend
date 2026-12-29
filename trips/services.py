@@ -375,13 +375,14 @@ def decide_damage_claim(*, claim: DamageClaim, admin, outcome: str, amount: Deci
                extra={'amount_requested': str(claim.amount_requested), 'taken': str(take)})
     booking = claim.booking
     if claim.capture_amount > 0:
-        # The captured deposit is not sent to the owner automatically yet: an admin sends it by hand.
-        from payments.services import alert_admins
+        # The captured deposit is not sent to the owner automatically yet: it goes on the admin alert list (no email:
+        # the admin who decided is on the page and sees the same note there).
+        from adminops.models import AuditLog
 
-        alert_admins('Send the damage claim money to the owner',
-                     f'{claim.capture_amount} {booking.currency} was taken from the deposit for booking {booking.id} '
-                     f'(claim {claim.id}). Send it to the owner\'s Stripe account as a transfer; it is not sent '
-                     'automatically.', booking_id=booking.id, claim_id=claim.id)
+        AuditLog.objects.create(actor=None, action='alert: Send the damage claim money to the owner', metadata={
+            'body': f'{claim.capture_amount} {booking.currency} was taken from the deposit for booking {booking.id} '
+                    f'(claim {claim.id}). Send it to the owner\'s Stripe account as a transfer; it is not sent '
+                    'automatically.', 'booking_id': booking.id, 'claim_id': claim.id})
     ctx = dict(booking_id=booking.id, claim_amount=str(claim.amount_requested), currency=booking.currency,
                decision=claim.status, capture_amount=str(claim.capture_amount), note=claim.decision_note)
     _notify(claim.opened_by, 'damage_claim_decided_owner', **ctx)
