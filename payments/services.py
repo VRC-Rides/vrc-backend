@@ -380,11 +380,29 @@ def cancel_pending_payments(booking: Booking) -> list[Payment]:
 # ---------------------------------------------------------------------------
 # Card hold
 # ---------------------------------------------------------------------------
-def hold_text(booking: Booking) -> str:
-    from notifications.emails import money_text
+CHECK_WORDS = {'license': "your driver's license is checked", 'insurance': 'your insurance is checked'}
 
-    return (f'We hold {money_text(booking.currency, booking.total_amount)} now. '
-            f'You are charged only when your booking is approved.')
+
+def charge_words(amount: str, waits: list[str]) -> str:
+    """What really happens to the card, from what the booking still waits for (owner, license, insurance)."""
+    checks = ' and '.join(CHECK_WORDS[w] for w in waits if w in CHECK_WORDS)
+    if 'owner' in waits:
+        return f'We hold {amount} now. You are charged only when the owner approves' + (
+            f' and {checks}.' if checks else '.')
+    if checks:
+        return f'We hold {amount} now and charge it once {checks}. No owner approval is needed.'
+    return f'We charge {amount} when you pay. Your booking is confirmed straight away.'
+
+
+def hold_text(booking, waits: list[str] | None = None) -> str:
+    """The sentence shown above the Pay button (and in the card-step email). `waits` is given for a price preview
+    (no booking yet); for a booking it is read from the booking."""
+    from notifications.emails import money_text
+    from trips.eligibility import awaiting
+
+    if waits is None:
+        waits = awaiting(booking)
+    return charge_words(money_text(booking.currency, booking.total_amount), waits)
 
 
 def mark_payment_authorized(*, payment: Payment, transaction_id: str | None = None) -> Payment:

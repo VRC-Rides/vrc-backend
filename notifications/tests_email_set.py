@@ -6,6 +6,7 @@ import tempfile
 from datetime import timedelta
 from io import StringIO
 from pathlib import Path
+from unittest import mock
 
 from decimal import Decimal
 
@@ -90,6 +91,17 @@ class SampleCommandTests(TestCase):
         out = StringIO()
         call_command('send_email_samples', *args, stdout=out)
         return out.getvalue()
+
+    @override_settings(QA_EMAIL_ALLOW=['first@example.com', 'second@example.org'])
+    def test_to_allowed_number_sends_there_slowly_and_never_prints_the_address(self):
+        from django.core import mail
+
+        with mock.patch('time.sleep') as slept:
+            out = self.run_command('--to-allowed', '2', '--only', '1', '--pause', '2')
+        self.assertEqual([m.to for m in mail.outbox], [['second@example.org']])
+        self.assertNotIn('second@example.org', out)
+        self.assertIn('address #2 (example.org)', out)
+        slept.assert_not_called()  # one email: no pause before the first
 
     def test_photo_from_the_database_comes_with_that_cars_own_name(self):
         from assets.models import VehicleImage

@@ -158,6 +158,25 @@ class SeedQaAccountsTests(TestCase):
         with mock.patch.dict(os.environ, env), self.assertRaises(CommandError):
             call_command('seed_qa_accounts', stdout=StringIO())
 
+    def test_no_car_is_listed_twice_and_bookings_of_retired_copies_are_kept(self):
+        from assets.models import Vehicle
+        from assets.listing import publicly_listed
+        from bookings.models import Booking
+
+        self.enterContext(mock.patch.dict(os.environ, {'STRIPE_SECRET_KEY': '', 'ALLOW_DEMO_SEED': 'yes'}))
+        call_command('seed_demo_data', stdout=StringIO())
+        source = Vehicle.objects.filter(registration_number__startswith='DEMO-', country='US',
+                                        daily_rate__isnull=False).order_by('id').first()
+        kept = Booking.objects.filter(vehicle=source).count()
+        with mock.patch.dict(os.environ, self.ENV):
+            call_command('seed_qa_accounts', stdout=StringIO())
+        call_command('seed_demo_data', stdout=StringIO())  # seeding the demo cars again keeps them off
+        listed = list(publicly_listed(Vehicle.objects.all()).values_list('year', 'make', 'model', 'city'))
+        self.assertEqual(len(listed), len(set(listed)), 'the same car is listed twice')
+        source.refresh_from_db()
+        self.assertFalse(source.is_active)
+        self.assertEqual(Booking.objects.filter(vehicle=source).count(), kept)
+
     def test_makes_the_three_accounts_with_activity_and_prints_no_password(self):
         from bookings.models import Booking
         from marketplace.models import Offer

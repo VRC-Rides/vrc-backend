@@ -154,6 +154,10 @@ class Command(BaseCommand):
             Vehicle.objects.filter(
                 organization__in=orgs.values(), registration_number__startswith='DEMO-', is_active=True,
             ).exclude(pk__in=kept).update(is_active=False)
+            # Demo cars copied into the QA owner's garage stay off the site (never listed twice).
+            from accounts.management.commands.seed_qa_accounts import retire_copied_demo_cars
+
+            retire_copied_demo_cars()
 
         self.stdout.write(self.style.SUCCESS(
             f'Demo data ready: {rentals} cars to rent, {len(orgs)} owners. Logins (password {shown}): '

@@ -45,6 +45,22 @@ class SimilarCarsApiTests(APITestCase):
         self.assertEqual(ids, [near_other_era.pk, far.pk, seattle.pk])
         self.assertIn('distance_km', response.data[0])
 
+    def test_without_a_visitor_place_the_distance_is_from_this_car_never_from_you(self):
+        org = make_org(make_user())
+        here = self.car(org, BOISE)
+        self.car(org, NAMPA)
+        row = self.client.get(f'/api/vehicles/{here.pk}/similar/').data[0]
+        self.assertRegex(row['distance_text'], r'^\d+ miles from this car$')
+
+    def test_with_a_visitor_place_the_distance_is_from_the_visitor(self):
+        org = make_org(make_user())
+        here = self.car(org, BOISE)
+        self.car(org, NAMPA)
+        row = self.client.get(f'/api/vehicles/{here.pk}/similar/',
+                              {'from_lat': SEATTLE[0], 'from_lng': SEATTLE[1]}).data[0]
+        # Nampa is about 20 miles from the Boise car but about 400 miles from a visitor in Seattle.
+        self.assertRegex(row['distance_text'], r'^\d{3} miles from you$')
+
     def test_unlisted_car_has_no_similar_page(self):
         org = make_org(make_user())
         car = self.car(org, BOISE)

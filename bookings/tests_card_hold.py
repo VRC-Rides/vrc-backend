@@ -23,6 +23,13 @@ def licence(user, status=ReviewStatus.PENDING, *, born=1980, expires=None):
         expiry_date=expires or date(timezone.now().year + 5, 1, 1), date_of_birth=date(born, 1, 1), status=status)
 
 
+def local_return_day(booking):
+    """The return day as the car's clock shows it (the rule compares the license with this, not the UTC date)."""
+    from zoneinfo import ZoneInfo
+
+    return booking.end_at.astimezone(ZoneInfo(booking.vehicle.timezone or 'UTC')).date()
+
+
 class HoldBase(StripeMixin, TestCase):
     def setUp(self):
         super().setUp()
@@ -220,9 +227,10 @@ class CardHoldTests(HoldBase):
             create_booking_payment(booking=self.book(car), customer=self.renter)
 
     def test_license_expiring_before_return_cannot_hold(self):
-        licence(self.renter, expires=(days_from_now(4)).date())
+        booking = self.book()
+        licence(self.renter, expires=local_return_day(booking) - timedelta(days=1))
         with self.assertRaisesMessage(ValueError, 'valid through the return date'):
-            create_booking_payment(booking=self.book(), customer=self.renter)
+            create_booking_payment(booking=booking, customer=self.renter)
 
 
 class InsuranceHoldTests(HoldBase):
@@ -282,7 +290,7 @@ class HoldWordingTests(HoldBase):
         client = APIClient()
         client.force_authenticate(self.renter)
         data = client.get(f'/api/bookings/{booking.id}/').data
-        self.assertRegex(data['hold_text'], r'^We hold \$[\d,]+\.\d\d now\. You are charged only when your booking is approved\.$')
+        self.assertRegex(data['hold_text'], r"^We hold \$[\d,]+\.\d\d now and charge it once your driver's license is checked\. No owner approval is needed\.$")
         self.assertTrue(data['pickup_text'].endswith('Mountain time'))
         self.assertEqual(data['timezone_label'], 'Mountain time')
         self.assertNotIn('America/', data['pickup_text'])
@@ -338,7 +346,7 @@ class ReviewFixTests(HoldBase):
         booking = self.book()
         self.hold(booking)
         lic.status = ReviewStatus.APPROVED
-        lic.expiry_date = (booking.end_at - timedelta(days=1)).date()
+        lic.expiry_date = local_return_day(booking) - timedelta(days=1)
         lic.save()
         from trips.eligibility import awaiting
 

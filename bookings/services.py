@@ -211,7 +211,9 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
 
     # The owner hears about it once the card is held (payments.services._notify_held), so a booking
     # abandoned at the card step never bothers them.
-    _notify(user, 'booking_created', booking)
+    from payments.services import hold_text
+
+    _notify(user, 'booking_created', booking, charge_note=hold_text(booking))
     return booking
 
 
