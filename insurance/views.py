@@ -172,8 +172,8 @@ def submit_renter_proof(booking, user, data) -> tuple[dict, int]:
     notify(user=booking.user, event='insurance_received', context={'booking_id': booking.id})
     alert_admins(
         subject='Insurance proof to review',
-        body=f'Booking #{booking.id}: the renter uploaded insurance proof ({record.provider_name}). '
-             "The renter's card is held until it is verified or rejected in Admin > Approvals.",
+        body=f'The renter uploaded insurance proof ({record.provider_name}). '
+             'Their card is held until you verify or reject it.',
         metadata={'booking_id': booking.id, 'booking_insurance_id': record.id},
     )
     return BookingInsuranceSerializer(record).data, status.HTTP_201_CREATED

@@ -159,6 +159,22 @@ def blocked_overlap(vehicle, start_at, end_at) -> bool:
     ).exists()
 
 
+def own_unpaid(user, vehicle):
+    """This person's bookings of this car still waiting for the card, with time left to pay."""
+    if user is None or not getattr(user, 'is_authenticated', False):
+        return Booking.objects.none()
+    return Booking.objects.filter(user=user, vehicle=vehicle, status=S.AWAITING_PAYMENT,
+                                  expires_at__gt=timezone.now())
+
+
+def release_unpaid(booking: Booking, *, actor) -> None:
+    """Free the dates of an unpaid booking the renter replaced with other dates (no email: they are still booking)."""
+    from payments.services import cancel_pending_payments
+
+    cancel_pending_payments(booking)
+    transition(booking.id, S.CANCELLED, actor=actor, actor_role='renter', reason='replaced by other dates')
+
+
 def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, message: str = '') -> Booking:
     now = timezone.now()
     if start_at <= now:
@@ -181,6 +197,14 @@ def create_booking(*, user, vehicle: Vehicle, start_at, end_at, package=None, me
             raise BookingError(f'This car has a minimum of {vehicle.min_days} day(s).')
         if blocked_overlap(vehicle, start_at, end_at):
             raise BookingError('The owner has blocked some of these dates.')
+        # The same person coming back (Back from the card, a second tab, reopening): the same unpaid booking and
+        # its timer, never a second one.
+        same = own_unpaid(user, vehicle).filter(start_at=start_at, end_at=end_at).first()
+        if same is not None:
+            return same
+        # They changed the dates or times: their earlier unpaid hold on this car is released first.
+        for old in own_unpaid(user, vehicle).filter(start_at__lt=end_at, end_at__gt=start_at):
+            release_unpaid(old, actor=user)
         from .availability import conflicts
 
         # Another trip, or the owner's turnaround gap before or after it (the car row is locked above).
@@ -267,14 +291,15 @@ def decline_request(booking: Booking, *, actor, reason: str = '') -> Booking:
         if booking.owner_approved_at is not None and not is_admin(actor):
             raise BookingError('You already accepted this booking. Cancel it instead.')
         declined = release_booking_hold(booking.pk, to_status=S.DECLINED, reason=reason or 'declined by the owner',
-                                        actor=actor, actor_role='owner')
+                                        actor=actor, actor_role='admin' if is_admin(actor) else 'owner')
         if declined is None:
             raise BookingError('This booking can no longer be declined.')
         return declined
     if booking.status != S.REQUESTED:
         raise BookingError('Only pending requests can be declined.')
     booking = transition(booking.id, S.DECLINED, actor=actor, actor_role='owner', reason=reason)
-    _notify(booking.user, 'booking_declined', booking, reason=reason)
+    _notify(booking.user, 'booking_declined', booking, reason=reason,
+            declined_by='admin' if is_admin(actor) else 'owner')
     return booking
 
 

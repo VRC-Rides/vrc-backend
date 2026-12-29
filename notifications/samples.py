@@ -1,58 +1,76 @@
-"""Build the QA sample emails (see catalog.py): (number, audience, event, subject, text, html)."""
+"""Build the QA sample emails (see catalog.py): one dict per email with number, audience, event, subject, text, html.
+
+Samples are filled from real QA records (bookings, offers, saved searches of the made-up test accounts), through the
+same compose() and enrich() as real sending, so photos and buttons open real pages. Only test accounts are used
+(addresses at example.com, vrcrides.test or the guest placeholder domain), and every greeting says "Sam". Where the
+database has no suitable record, the made-up catalog values are used instead."""
 
 import re
 from types import SimpleNamespace
 
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives
+from django.db.models import Q
 
-from .catalog import ACCOUNT_EVENTS, ADDRESS, BASE, CAR, CATALOG, sample_context
-from .compose import compose
+from .catalog import ACCOUNT_EVENTS, CATALOG, sample_context
+from .compose import compose_parts
 from .emails import TOTAL_EVENTS
 from .html_email import FOOTER_ACCOUNT, build_html
 
-# Events that, in the product, have no booking in their context: no car, times or amounts block.
-NO_BOOKING = {'offer_received', 'offer_countered', 'offer_accepted_buyer', 'offer_accepted_seller', 'offer_closed',
-              'offer_cancelled', 'offer_expired', 'offer_declined', 'new_message', 'saved_search_match',
-              'verification_submitted', 'verification_approved', 'verification_rejected', 'owner_payout_failed',
-              'admin_alert', 'payout_sent_no_booking'}
-BOOKING_KEYS = ('pickup_text', 'return_text', 'facts_total', 'vehicle_name', 'booking_id', 'start_date', 'end_date', 'deadline',
-                'total_amount', 'amount')
+TEST_DOMAINS = ('@example.com', '@vrcrides.test', '@guest.vrcrides.invalid')
+SAMPLE_NAME = 'Sam'
+# Events that, in the product, carry no booking: no car, times or amounts box.
+NO_BOOKING = frozenset({'welcome', 'account_deletion_requested', 'verification_submitted', 'verification_approved',
+                        'verification_rejected', 'new_message', 'owner_payout_failed', 'saved_search_match'})
 
 
-def _sample_car() -> tuple[str, str]:
-    """Photo URL and name of the first car with a photo in this database (QA cars are made up), else ('', '').
-
-    The name goes with the photo so a sample never shows one car's picture under another car's name.
-    """
-    try:
-        from assets.models import Vehicle
-
-        from .facts import vehicle_image_url
-
-        vehicle = Vehicle.objects.filter(images__isnull=False).order_by('id').first()
-        if vehicle is None:
-            return '', ''
-        image = vehicle_image_url(vehicle)
-        return (image, vehicle.name) if image else ('', '')
-    except Exception:  # noqa: BLE001 - a missing photo never stops the samples
-        return '', ''
+def _test_users_q(prefix: str) -> Q:
+    q = Q()
+    for domain in TEST_DOMAINS:
+        q |= Q(**{f'{prefix}email__iendswith': domain})
+    return q
 
 
-def _rename_car(value, name: str):
-    if isinstance(value, str):
-        return value.replace(CAR, name)
-    if isinstance(value, dict):
-        return {k: _rename_car(v, name) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return type(value)(_rename_car(v, name) for v in value)
-    return value
+class Records:
+    """The QA records the samples are filled from (each may be None)."""
+
+    def __init__(self):
+        from bookings.models import Booking
+
+        S = Booking.Status
+        booked = (Booking.objects.select_related('vehicle__organization__owner', 'user')
+                  .filter(_test_users_q('user__'), _test_users_q('vehicle__organization__owner__'),
+                          vehicle__images__isnull=False).distinct().order_by('-start_at'))
+        self.member = booked.filter(user__is_guest=False, status__in=(S.CONFIRMED, S.IN_PROGRESS)).first() or \
+            booked.filter(user__is_guest=False).first()
+        self.guest = booked.filter(user__is_guest=True).first()
+        self.offer, self.saved = self._offer(), self._saved()
+
+    @staticmethod
+    def _offer():
+        try:
+            from marketplace.models import Offer
+
+            return (Offer.objects.select_related('listing', 'buyer')
+                    .filter(_test_users_q('buyer__'), _test_users_q('listing__created_by__')).order_by('-created_at')
+                    .first())
+        except Exception:  # noqa: BLE001
+            return None
+
+    @staticmethod
+    def _saved():
+        try:
+            from marketplace.models import SavedSearch
+
+            return SavedSearch.objects.select_related('user').filter(_test_users_q('user__')).order_by('-id').first()
+        except Exception:  # noqa: BLE001
+            return None
 
 
 def _account_sample(event: str) -> tuple[str, str, str]:
     from accounts import emails as acc
 
-    user = SimpleNamespace(pk='00000000-0000-0000-0000-000000000000', first_name='Sam', email='sam@example.com')
+    user = SimpleNamespace(pk='00000000-0000-0000-0000-000000000000', first_name=SAMPLE_NAME, email='sam@example.com')
     if event == 'email_verification':
         subject, body = acc.verification_message(user)
     elif event == 'password_reset':
@@ -60,41 +78,85 @@ def _account_sample(event: str) -> tuple[str, str, str]:
     elif event == 'password_changed':
         subject, body = acc.password_changed_message(user)
     else:
-        subject, body = acc.account_deleted_message('Sam')
+        subject, body = acc.account_deleted_message(SAMPLE_NAME)
     return subject, body, build_html(subject, body, footer_reason=FOOTER_ACCOUNT)
 
 
-def build_samples(image_url: str | None = None) -> list[dict]:
-    image, car_name = _sample_car() if image_url is None else (image_url, '')
+def _guest_link_fix(booking):
+    """Guest emails link to the guest's private trip page, as in real sending (a fresh link for the QA guest)."""
+    base = settings.FRONTEND_BASE_URL.rstrip('/')
+    try:
+        from bookings.guest import issue_link
+
+        url = f'{base}/trip/{issue_link(booking, proven=True)}'
+    except Exception:  # noqa: BLE001
+        url = f'{base}/trip'
+    return lambda t: re.sub(re.escape(base) + r'/(dashboard|booking)[^\s]*', url, t)
+
+
+def _context_for(audience: str, event: str, extra: dict, rec: Records):
+    """(user, context, link_fix) for one sample: a real record when there is one, else the catalog's values."""
+    ctx = dict(extra)
+    ctx['first_name'] = SAMPLE_NAME
+    if event.startswith('offer_') and rec.offer is not None:
+        from marketplace.services import seller_user
+
+        offer = rec.offer
+        seller = audience == 'Seller'
+        user = seller_user(offer.listing) if seller else offer.buyer
+        ctx.update(listing_title=offer.listing.title, listing_id=offer.listing_id, offer_id=offer.id,
+                   amount=str(offer.amount), currency=offer.currency, side='seller' if seller else 'buyer',
+                   path=f'/dashboard/selling/{offer.listing_id}' if seller else '/dashboard/buying')
+        if 'buyer_name' in ctx:
+            ctx['buyer_name'] = offer.buyer.first_name or ''
+        if event == 'offer_countered':
+            ctx['buyer_name'] = offer.buyer.first_name or ''
+        return user, ctx, None
+    if event == 'saved_search_match' and rec.saved is not None:
+        ctx.update(saved_search_id=rec.saved.pk, name=rec.saved.name or 'your saved search')
+        return rec.saved.user, ctx, None
+    booking = rec.guest if audience == 'Guest' else rec.member
+    if event in NO_BOOKING:
+        return None, ctx, None
+    if booking is None:
+        ctx = sample_context(ctx)
+        if audience not in ('Renter', 'Guest') or event not in TOTAL_EVENTS:
+            ctx.pop('facts_total', None)
+        return None, ctx, None
+    ctx.update(booking_id=booking.id, vehicle_name=booking.vehicle.name, currency=booking.currency)
+    if audience == 'Admin':
+        return SimpleNamespace(pk=None, role='admin'), dict(ctx, admin_path=_admin_path(ctx, booking.id)), None
+    owner = booking.vehicle.organization.owner if booking.vehicle.organization else None
+    user = owner if audience == 'Owner' else booking.user
+    return user, ctx, (_guest_link_fix(booking) if audience == 'Guest' else None)
+
+
+def _admin_path(ctx: dict, booking_id: int) -> str:
+    from .services import admin_path
+
+    return admin_path(ctx.get('subject', ''), {'booking_id': booking_id})
+
+
+def build_samples(prefix: str = 'QA2') -> list[dict]:
+    rec = Records()
     out = []
     total = len(CATALOG)
     for number, (audience, event, status, _trigger, extra) in enumerate(CATALOG, start=1):
+        headers = {}
         if event in ACCOUNT_EVENTS:
             subject, text, html = _account_sample(event)
         else:
-            ctx = sample_context(extra)
-            if car_name:
-                ctx = _rename_car(ctx, car_name)
-            if event in NO_BOOKING:
-                for key in BOOKING_KEYS:
-                    if key not in extra:
-                        ctx.pop(key, None)
-                ctx.pop('pickup_text', None)
-                ctx.pop('return_text', None)
-            if audience not in ('Renter', 'Guest') or event not in TOTAL_EVENTS:
-                ctx.pop('facts_total', None)
-            ctx['vehicle_image'] = image
-            fix = None
-            if audience == 'Guest':
-                base = settings.FRONTEND_BASE_URL.rstrip('/')
-                fix = lambda t, b=base: re.sub(re.escape(b) + r'/(dashboard|booking)[^\s]*', f'{b}/trip/sample-link', t)  # noqa: E731
-            subject, text, html = compose(event, ctx, link_fix=fix, enrich_facts=False)
+            user, ctx, fix = _context_for(audience, event, extra, rec)
+            parts = compose_parts(event, ctx, user=user, link_fix=fix, enrich_facts=user is not None)
+            subject, text, html, headers = parts['subject'], parts['text'], parts['html'], parts['headers']
         out.append({'number': number, 'total': total, 'audience': audience, 'event': event, 'status': status,
-                    'subject': f'[QA {number:02d}/{total}] {subject}', 'text': text, 'html': html})
+                    'subject': f'[{prefix} {number:02d}/{total}] {subject}', 'text': text, 'html': html,
+                    'headers': headers})
     return out
 
 
 def send_sample(sample: dict, to: str) -> None:
-    message = EmailMultiAlternatives(sample['subject'], sample['text'], settings.DEFAULT_FROM_EMAIL, [to])
+    message = EmailMultiAlternatives(sample['subject'], sample['text'], settings.DEFAULT_FROM_EMAIL, [to],
+                                     headers=sample.get('headers') or {})
     message.attach_alternative(sample['html'], 'text/html')
     message.send(fail_silently=False)

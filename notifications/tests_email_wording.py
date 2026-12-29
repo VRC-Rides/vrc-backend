@@ -10,8 +10,8 @@ class EmailWordingTests(SimpleTestCase):
     def test_saved_search_count_reads_in_plain_english(self):
         _, one = render('saved_search_match', dict(first_name='Riley', count=1, name='Convertibles', path='/vehicles'))
         _, three = render('saved_search_match', dict(first_name='Riley', count=3, name='Convertibles', path='/vehicles'))
-        self.assertIn('1 new car matches "Convertibles"', one)
-        self.assertIn('3 new cars match "Convertibles"', three)
+        self.assertIn('1 new car matches your saved search "Convertibles"', one)
+        self.assertIn('3 new cars match your saved search "Convertibles"', three)
         self.assertNotIn('(s)', one + three)
 
     def test_us_spelling_of_canceled(self):
@@ -23,15 +23,16 @@ class EmailWordingTests(SimpleTestCase):
         self.assertIn('Riley wrote:\n\n"Hi Sam, 10 works."', body)
 
     def test_declined_and_expired_subjects_name_the_car(self):
-        self.assertEqual(render('booking_declined', TRIP)[0], 'Booking not approved: 1977 Chevrolet Corvette')
-        self.assertEqual(render('booking_expired', TRIP)[0], 'Booking expired: 1977 Chevrolet Corvette')
+        # The car and the dates (a year only when it is not this year).
+        self.assertRegex(render('booking_declined', TRIP)[0], r'^Not approved: 1977 Chevrolet Corvette, Jan 8 to 11(, 2027)?$')
+        self.assertRegex(render('booking_expired', TRIP)[0], r'^Booking expired: 1977 Chevrolet Corvette, Jan 8 to 11(, 2027)?$')
 
     @override_settings(BOOKING_PAYMENT_WINDOW_MINUTES=45, BOOKING_REQUEST_EXPIRY_HOURS=12)
     def test_time_limits_come_from_settings(self):
         subject, body = render('booking_created', dict(TRIP, total_amount='612.40'))
         self.assertIn('the 1977 Chevrolet Corvette', body)
         self.assertIn('within 45 minutes', body)
-        self.assertEqual(render('booking_accepted', TRIP)[0], 'Request accepted: pay within 45 minutes')
+        self.assertRegex(render('booking_accepted', TRIP)[0], r'^Request accepted: 1977 Chevrolet Corvette, Jan 8 to 11')
         self.assertIn('within 45 minutes', render('booking_accepted', TRIP)[1])
         self.assertIn('They have 12 hours to answer', render('booking_requested', TRIP)[1])
         self.assertIn('by Jan 9, 2027, 10:00 AM, Mountain time',
@@ -40,7 +41,7 @@ class EmailWordingTests(SimpleTestCase):
     @override_settings(PAYOUT_DELAY_HOURS=48)
     def test_owner_confirmation_says_when_the_payout_will_be_sent(self):
         _, body = render('owner_booking_confirmed', dict(TRIP, amount='497.25'))
-        self.assertIn('Your payout of $497.25 will be sent 48 hours after the trip ends.', body)
+        self.assertIn('Your payout of $497.25 is sent 48 hours after the trip ends.', body)
 
 
 class HtmlParagraphTests(SimpleTestCase):

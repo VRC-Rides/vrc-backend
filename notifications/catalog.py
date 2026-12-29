@@ -84,12 +84,14 @@ CATALOG = [
     ('Seller', 'offer_expired', EXISTS, 'A counter-offer expired without an answer.', dict(LISTING, path='/dashboard/selling/9')),
     ('Admin', 'admin_alert', EXISTS, 'License or insurance waiting, with the deadline (a card hold expires).',
      {'subject': 'Documents to review before a card hold expires',
-      'body': "Booking #1042 waits for license. Decide before Mar 10, 2027, 6:00 PM, Mountain time."}),
+      'body': "The renter's driver's license waits for review. Approve or reject it before the card hold ends, "
+              "or the booking expires."}),
     ('Admin', 'admin_alert', EXISTS, 'Insurance proof uploaded.',
      {'subject': 'Insurance proof to review',
-      'body': "Booking #1042: the renter uploaded insurance proof (Example Mutual). The renter's card is held until it is verified or rejected in Admin > Approvals."}),
+      'body': 'The renter uploaded insurance proof (Example Mutual). Their card is held until you verify or reject it.'}),
     ('Admin', 'admin_alert', EXISTS, 'Damage claim, failed payout, deposit, dispute and scheduler alerts.',
-     {'subject': 'Damage claim opened', 'body': 'Booking 1042: 1977 Chevrolet Corvette. Amount $450.00.'}),
+     {'subject': 'Damage claim opened', 'body': 'The owner opened a damage claim of $450. The deposit release is '
+                                                'paused until you decide.'}),
 ]
 
 # Defined in the code but not sent by anything (older names kept for existing tests and data).

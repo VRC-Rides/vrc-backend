@@ -83,7 +83,8 @@ def withdraw(listing: SaleListing, user) -> SaleListing:
         for offer in listing.offers.filter(status=O.ACCEPTED):
             offer.status = O.CANCELLED
             offer.save(update_fields=['status'])
-            _notify(offer.buyer, 'offer_cancelled', listing_title=listing.title, listing_id=listing.id)
+            _notify(offer.buyer, 'offer_cancelled', listing_title=listing.title, listing_id=listing.id,
+                    offer_id=offer.id, amount=str(offer.amount), currency=offer.currency)
     return listing
 
 
@@ -95,7 +96,8 @@ def _close_open_offers(listing, status, *, reason, exclude_id=None):
         offer.status = status
         offer.responded_at = timezone.now()
         offer.save(update_fields=['status', 'responded_at'])
-        _notify(offer.buyer, 'offer_closed', listing_title=listing.title, listing_id=listing.id, reason=reason)
+        _notify(offer.buyer, 'offer_closed', listing_title=listing.title, listing_id=listing.id, reason=reason,
+                offer_id=offer.id, amount=str(offer.amount), currency=offer.currency)
 
 
 def make_offer(listing: SaleListing, buyer, amount, message: str = '') -> Offer:
@@ -119,7 +121,7 @@ def make_offer(listing: SaleListing, buyer, amount, message: str = '') -> Offer:
         )
     _notify(seller_user(listing), 'offer_received', listing_title=listing.title, listing_id=listing.id,
             amount=str(amount), currency=listing.currency, buyer_name=buyer.first_name or 'A buyer',
-            message=(message or '')[:300])
+            message=(message or '')[:300], offer_id=offer.id)
     return offer
 
 
@@ -170,7 +172,8 @@ def accept_offer(offer: Offer, user) -> Offer:
         listing.status = L.UNDER_OFFER
         listing.save(update_fields=['status', 'updated_at'])
         _close_open_offers(listing, O.DECLINED, reason='The seller accepted another offer.', exclude_id=offer.id)
-    ctx = dict(listing_title=listing.title, listing_id=listing.id, amount=str(offer.amount), currency=offer.currency)
+    ctx = dict(listing_title=listing.title, listing_id=listing.id, amount=str(offer.amount), currency=offer.currency,
+               offer_id=offer.id)
     _notify(offer.buyer, 'offer_accepted_buyer', **ctx)
     _notify(seller_user(listing), 'offer_accepted_seller', **ctx)
     return offer
@@ -186,10 +189,12 @@ def decline_offer(offer: Offer, user) -> Offer:
     # offer.made_by wrote the offer being declined; the one who answered is the other side.
     if offer.made_by == Offer.Party.BUYER:
         _notify(offer.buyer, 'offer_declined', listing_title=listing.title, listing_id=listing.id,
-                path='/dashboard/buying', declined_text='The seller declined your offer.')
+                path='/dashboard/buying', offer_id=offer.id, amount=str(offer.amount), currency=offer.currency,
+                side='buyer')
     else:
         _notify(seller_user(listing), 'offer_declined', listing_title=listing.title, listing_id=listing.id,
-                path=f'/dashboard/selling/{listing.id}', declined_text='The buyer declined your counter-offer.')
+                path=f'/dashboard/selling/{listing.id}', offer_id=offer.id, amount=str(offer.amount),
+                currency=offer.currency, side='seller', buyer_name=offer.buyer.first_name or '')
     return offer
 
 
@@ -217,7 +222,8 @@ def counter_offer(offer: Offer, user, amount, message: str = '') -> Offer:
     else:
         other, path, who = seller_user(listing), f'/dashboard/selling/{listing.id}', offer.buyer.first_name or 'The buyer'
     _notify(other, 'offer_countered', listing_title=listing.title, listing_id=listing.id, amount=str(amount),
-            currency=listing.currency, path=path, from_party=who, message=(message or '')[:300])
+            currency=listing.currency, path=path, from_party=who, message=(message or '')[:300], offer_id=counter.id,
+            side='buyer' if party == Offer.Party.SELLER else 'seller', buyer_name=offer.buyer.first_name or '')
     return counter
 
 
@@ -249,7 +255,8 @@ def reopen(listing: SaleListing, user) -> SaleListing:
         listing.status = L.ACTIVE
         listing.save(update_fields=['status', 'updated_at'])
     for offer in accepted:
-        _notify(offer.buyer, 'offer_cancelled', listing_title=listing.title, listing_id=listing.id)
+        _notify(offer.buyer, 'offer_cancelled', listing_title=listing.title, listing_id=listing.id,
+                offer_id=offer.id, amount=str(offer.amount), currency=offer.currency)
     return listing
 
 
@@ -317,5 +324,7 @@ def expire_offers(now=None) -> int:
             expired += 1
             target = offer.buyer if offer.made_by == Offer.Party.BUYER else seller_user(offer.listing)
             path = '/dashboard/buying' if target == offer.buyer else f'/dashboard/selling/{offer.listing_id}'
-            _notify(target, 'offer_expired', listing_title=offer.listing.title, listing_id=offer.listing_id, path=path)
+            _notify(target, 'offer_expired', listing_title=offer.listing.title, listing_id=offer.listing_id, path=path,
+                    offer_id=offer.id, amount=str(offer.amount), currency=offer.currency, made_by=offer.made_by,
+                    side='buyer' if target == offer.buyer else 'seller')
     return expired

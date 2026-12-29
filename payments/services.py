@@ -457,9 +457,11 @@ def _notify_held(booking: Booking, payment: Payment) -> None:
     if org and org.owner_id:
         _notify(org.owner, 'owner_booking_request' if 'owner' in waits else 'owner_booking_held', **context)
     if 'license' in waits or 'insurance' in waits:
+        docs = ' and '.join({'license': "driver's license", 'insurance': 'insurance proof'}[w]
+                            for w in waits if w in ('license', 'insurance'))
         alert_admins('Documents to review before a card hold expires',
-                     f"Booking #{booking.id} waits for {', '.join(w for w in waits if w != 'owner')}. "
-                     f"Decide before {context['deadline']}.", booking_id=booking.id)
+                     f"The renter's {docs} waits for review. Approve or reject it before the card hold ends, "
+                     "or the booking expires.", booking_id=booking.id)
 
 
 WAIT_WORDS = {'owner': "the owner's approval", 'license': "your driver's license check",
@@ -535,7 +537,8 @@ def release_booking_hold(booking_id, *, to_status: str, reason: str, actor=None,
         booking = transition(booking.id, to_status, actor=actor, actor_role=actor_role, reason=reason)
     for payment in raced:  # charged meanwhile: the booking is no longer payable, so it is refunded in full
         mark_payment_succeeded(payment=payment)
-    notify_booking(booking.user, event, booking, reason=reason)
+    notify_booking(booking.user, event, booking, reason=reason,
+                   declined_by='owner' if actor_role == 'owner' else 'admin')
     return booking
 
 

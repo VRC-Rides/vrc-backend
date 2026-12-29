@@ -29,7 +29,8 @@ def assert_html_ok(case, subject, text, html):
     case.assertIn('VRC Rides', html)
     case.assertNotRegex(html, r'\{\{|\}\}|\{%|%\}')
     case.assertNotIn('None', html)
-    case.assertNotRegex(html, r'<img|src=["\']http')  # no remote images
+    # The only remote image without a car is the badge (the name is text beside it).
+    case.assertEqual([s for s in re.findall(r'<img[^>]+src="([^"]+)"', html) if not s.endswith('/images/brand/email-badge.png')], [])
     link = URL.search(text)
     if link:
         url = link.group(0).rstrip('.,;:)')
@@ -104,7 +105,9 @@ class HtmlEmailSendingTests(TestCase):
         verify, changed, reset = mail.outbox
         self.assertIn('>Confirm email address</a>', verify.alternatives[0][0])
         self.assertIn('>Choose a new password</a>', reset.alternatives[0][0])
-        self.assertNotIn('bgcolor="#7D1A20"', changed.alternatives[0][0])
+        # Password changed: a Reset password button (in case it was not them), never the old link itself.
+        self.assertIn('>Reset password</a>', changed.alternatives[0][0])
+        self.assertIn('/forgot-password', changed.alternatives[0][0])
 
 
 @override_settings(FRONTEND_BASE_URL='https://vrcrides.example')
