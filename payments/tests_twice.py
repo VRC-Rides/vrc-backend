@@ -47,6 +47,19 @@ class MoneyTwiceTests(Stage1Base):
         self.assertEqual(self.client.post(url, {'reason': 'Plans changed'}).status_code, 400)
         self.assertLessEqual(Refund.objects.filter(payment__booking=booking).count(), 1)
 
+    def test_admin_refund_sent_twice_with_one_key_refunds_once(self):
+        booking = self.book(start_days=10)
+        payment = self.pay(booking)
+        self.client.force_authenticate(self.admin)
+        url = reverse('payment-refund', args=[payment.pk])
+        key = f'admin-refund-{booking.id}-same-page'
+        first = self.client.post(url, {'amount': '50.00', 'note': 'Goodwill'}, HTTP_IDEMPOTENCY_KEY=key)
+        second = self.client.post(url, {'amount': '50.00', 'note': 'Goodwill'}, HTTP_IDEMPOTENCY_KEY=key)
+        self.assertEqual(first.status_code, 200)
+        self.assertIn(second.status_code, (200, 400))
+        self.assertEqual(Refund.objects.filter(payment=payment).count(), 1)
+        self.assertEqual(Payment.objects.get(pk=payment.pk).refunded_amount, D('50.00'))
+
     def test_new_deposit_card_twice_places_one_hold(self):
         booking = self.confirmed()
         Deposit.objects.filter(booking=booking).update(status=Deposit.Status.FAILED)
