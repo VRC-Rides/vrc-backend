@@ -14,7 +14,7 @@ from insurance.models import BookingInsurance
 from payments.models import Payment
 from payments.services import create_booking_payment, mark_payment_failed, process_stripe_event
 from users.models import DriverLicense, ReviewStatus
-from vrcrides.testing import StripeMixin, days_from_now, make_user, owner_with_car, stripe_error
+from vrcrides.testing import StripeMixin, days_from_now, make_user, owner_with_car, stripe_error, open_documents
 
 
 def licence(user, status=ReviewStatus.PENDING, *, born=1980, expires=None):
@@ -89,6 +89,7 @@ class CardHoldTests(HoldBase):
         client = APIClient()
         client.force_authenticate(self.admin)
         with self.captureOnCommitCallbacks(execute=True):
+            open_documents(client, 'licenses', lic.id)
             response = client.post(f'/api/licenses/{lic.id}/approve/', {}, format='json')
         self.assertEqual(response.status_code, 200)
         booking.refresh_from_db()
@@ -250,6 +251,7 @@ class InsuranceHoldTests(HoldBase):
         self.assertEqual(booking.status, Booking.Status.HELD)
         client = APIClient()
         client.force_authenticate(self.admin)
+        open_documents(client, 'booking-insurance', record.id)
         client.post(f'/api/booking-insurance/{record.id}/verify/')
         booking.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.CONFIRMED)

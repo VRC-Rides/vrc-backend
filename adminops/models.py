@@ -11,10 +11,29 @@ class AnalyticsSnapshot(models.Model):
 
 
 class AuditLog(models.Model):
+    """Who did what, when, to which record, with the state before and after and the reason. Rows are only ever
+    added: the site cannot change or delete them (save refuses updates, delete is refused)."""
+
     actor = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='audit_logs')
     action = models.CharField(max_length=200)
+    object_type = models.CharField(max_length=40, blank=True, db_index=True)
+    object_id = models.CharField(max_length=40, blank=True, db_index=True)
+    before = models.JSONField(default=dict, blank=True)
+    after = models.JSONField(default=dict, blank=True)
+    reason = models.TextField(blank=True)
     metadata = models.JSONField(default=dict, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+
+    def save(self, *args, **kwargs):
+        if self.pk is not None and AuditLog.objects.filter(pk=self.pk).exists():
+            raise PermissionError('History entries cannot be changed.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise PermissionError('History entries cannot be deleted.')
 
     def __str__(self) -> str:
         return f'AuditLog<{self.id}:{self.action}>'
@@ -56,3 +75,17 @@ class ContactMessage(models.Model):
 
     def __str__(self) -> str:
         return f'ContactMessage<{self.id}:{self.topic}>'
+
+
+class DocumentView(models.Model):
+    """An admin opened a private document. Approving needs every document of the item opened first."""
+
+    admin = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='+')
+    kind = models.CharField(max_length=40)  # e.g. "license", "kyc"
+    object_id = models.CharField(max_length=64)
+    field = models.CharField(max_length=40)
+    viewed_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['admin', 'kind', 'object_id', 'field'],
+                                               name='one_document_view_per_admin')]

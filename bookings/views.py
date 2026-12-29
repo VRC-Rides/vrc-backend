@@ -4,13 +4,13 @@ from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import mixins, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from assets.models import Package, Vehicle
-from vrcrides.access import is_admin, org_ids_for
+from vrcrides.access import ensure_can_trade, is_admin, org_ids_for, owns_vehicle
 
 from .models import Booking
 from .pricing import PricingError, compute_quote, local_window
@@ -57,6 +57,39 @@ def _resolve_window(vehicle, data):
     return start_at, end_at
 
 
+ADMIN_SORTS = {'start_at': ('start_at', 'id'), '-start_at': ('-start_at', '-id'),
+               'created': ('created_at', 'id'), '-created': ('-created_at', '-id'),
+               'total': ('total_amount', 'id'), '-total': ('-total_amount', '-id')}
+
+
+def _admin_filters(queryset, params):
+    """Admin console: ?q= (booking number, renter or owner email or name, car), ?from= / ?to= (pickup date,
+    YYYY-MM-DD, in the car's zone as stored) and ?sort= (see ADMIN_SORTS)."""
+    from datetime import date
+
+    from rest_framework.exceptions import ValidationError
+
+    q = (params.get('q') or '').strip()
+    if q:
+        match = (Q(user__email__iexact=q) | Q(user__first_name__icontains=q) | Q(user__last_name__icontains=q)
+                 | Q(user__guest_email__iexact=q) | Q(vehicle__make__icontains=q) | Q(vehicle__model__icontains=q)
+                 | Q(vehicle__organization__owner__email__iexact=q) | Q(vehicle__organization__name__icontains=q))
+        if q.lstrip('#').isdigit():
+            match = Q(pk=int(q.lstrip('#')))
+        queryset = queryset.filter(match)
+    for key, lookup in (('from', 'start_at__date__gte'), ('to', 'start_at__date__lt')):
+        value = params.get(key)
+        if value:
+            try:
+                queryset = queryset.filter(**{lookup: date.fromisoformat(value)})
+            except ValueError:
+                raise ValidationError({key: 'Use a date like 2027-01-31.'})
+    sort = params.get('sort')
+    if sort in ADMIN_SORTS:
+        queryset = queryset.order_by(*ADMIN_SORTS[sort])
+    return queryset
+
+
 class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.CreateModelMixin, GenericViewSet):
     """One account, two sides: `?as=renter` (my trips) or `?as=owner` (bookings of
     my cars). Without `as`, both. Admins see everything with `?scope=all`."""
@@ -90,12 +123,15 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             scoped = scoped.filter(end_at__gte=timezone.now())
         elif when == 'past':
             scoped = scoped.filter(end_at__lt=timezone.now())
+        if is_admin(user):
+            scoped = _admin_filters(scoped, self.request.query_params)
         return scoped.distinct()
 
     def get_serializer_context(self):
         return {**super().get_serializer_context(), 'viewer': self.request.user}
 
     def create(self, request, *args, **kwargs):
+        ensure_can_trade(request.user)
         require_verified_email(request.user)
         serializer = BookingCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -173,13 +209,21 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         booking = self._get_for_action(pk)
+        reason = (request.data.get('reason') or '')[:1000]
+        acting_admin = is_admin(request.user) and not owns_vehicle(request.user, booking.vehicle) \
+            and booking.user_id != request.user.pk
+        if acting_admin and not reason.strip():
+            raise ValidationError({'reason': 'Give a reason. Both sides see it, and it stays in the history.'})
+        before = booking.status
         try:
-            booking = cancel_booking(
-                booking, user=request.user, reason=(request.data.get('reason') or '')[:1000],
-                as_role=request.data.get('as'),
-            )
+            booking = cancel_booking(booking, user=request.user, reason=reason, as_role=request.data.get('as'))
         except BookingError as exc:
             raise ValidationError(str(exc)) from exc
+        if acting_admin:
+            from adminops.audit import record
+
+            record(actor=request.user, action='booking.cancel', obj=booking, before=before, after=booking.status,
+                   reason=reason, extra={'refund': str(booking.refund_amount)})
         return Response({
             'ok': True,
             'status': booking.status,
@@ -246,14 +290,20 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
 
     @action(detail=True, methods=['get', 'post'])
     def checks(self, request, pk=None):
+        """Pickup and return records. POST: record yours (photos of the car and the odometer), or confirm the other
+        side's record with confirm=true."""
         from trips.serializers import TripCheckInputSerializer, TripCheckSerializer
         from trips.services import record_check
 
         booking = self._get_for_action(pk)
         if request.method == 'POST':
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-            payload = {k: data.get(k) for k in ('kind', 'odometer', 'fuel_level', 'notes') if data.get(k) is not None}
+            data = request.data
+            payload = {k: data.get(k) for k in ('kind', 'odometer', 'fuel_level', 'notes', 'confirm',
+                                                'early_return_ok') if data.get(k) not in (None, '')}
             payload['photos'] = request.FILES.getlist('photos')
+            kinds = data.getlist('photo_kinds') if hasattr(data, 'getlist') else data.get('photo_kinds')
+            if kinds:
+                payload['photo_kinds'] = kinds
             serializer = TripCheckInputSerializer(data=payload)
             serializer.is_valid(raise_exception=True)
             try:
@@ -262,6 +312,54 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
                 raise ValidationError(str(exc)) from exc
             return Response(TripCheckSerializer(check).data, status=status.HTTP_201_CREATED)
         return Response(TripCheckSerializer(booking.checks.prefetch_related('photos'), many=True).data)
+
+    @action(detail=True, methods=['post'], url_path='accept_difference')
+    def accept_difference(self, request, pk=None):
+        from trips.serializers import TripCheckSerializer
+        from trips.services import accept_difference
+
+        booking = self._get_for_action(pk)
+        try:
+            check = accept_difference(booking=booking, user=request.user, kind=request.data.get('kind', ''))
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(TripCheckSerializer(check).data)
+
+    @action(detail=True, methods=['post'], url_path=r'checks/(?P<check_id>\d+)/correct')
+    def correct_check(self, request, pk=None, check_id=None):
+        from trips.models import TripCheck
+        from trips.serializers import ReadingCorrectionSerializer, TripCheckSerializer
+        from trips.services import correct_reading
+
+        booking = self._get_for_action(pk)
+        check = TripCheck.objects.filter(booking=booking, pk=check_id).first()
+        if check is None:
+            raise NotFound()
+        data = ReadingCorrectionSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            check = correct_reading(check=check, user=request.user, **data.validated_data)
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(TripCheckSerializer(check).data)
+
+    @action(detail=True, methods=['post'], url_path='deposit_card')
+    def deposit_card(self, request, pk=None):
+        """After a failed deposit hold, the renter gives another card and the hold is tried again at once."""
+        from payments.services import PaymentError, replace_deposit_card, test_payments_active
+
+        booking = self._get_for_action(pk)
+        method = request.data.get('payment_method_id') or ''
+        if test_payments_active() and request.data.get('test_outcome') in ('approve', 'decline'):
+            # QA only: "Test payment, no real money" stands in for a card form.
+            method = 'pm_test_card' if request.data['test_outcome'] == 'approve' else 'pm_test_decline'
+        try:
+            deposit = replace_deposit_card(booking, user=request.user, payment_method_id=method)
+        except PaymentError as exc:
+            raise ValidationError(str(exc)) from exc
+        booking.refresh_from_db()
+        return Response({'deposit_status': deposit.status if deposit else None,
+                         'booking': BookingSerializer(booking, context=self.get_serializer_context()).data})
 
     @action(detail=True, methods=['post'], url_path='damage_claim')
     def damage_claim(self, request, pk=None):

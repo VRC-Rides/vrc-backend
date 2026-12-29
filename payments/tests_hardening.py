@@ -35,7 +35,7 @@ from payments.services import (
     process_stripe_event,
 )
 from payments.tasks import process_host_payout
-from vrcrides.testing import days_from_now, owner_with_car
+from vrcrides.testing import days_from_now, owner_with_car, open_documents
 
 from .tests_money import MoneyBase
 
@@ -261,6 +261,7 @@ class RenterInsuranceNeedsReviewTests(MoneyBase):
         self._hold()
         record = BookingInsurance.objects.get(booking=self.booking)
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'booking-insurance', record.id)
         res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
         self.assertEqual(res.status_code, 200, res.data)
         self.booking.refresh_from_db()

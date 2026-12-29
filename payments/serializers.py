@@ -7,6 +7,7 @@ OWNER_ONLY_FIELDS = (
     'commission_amount', 'host_payout_amount', 'payout_status', 'payout_reference', 'payout_attempts',
     'payout_last_error', 'payout_due_at', 'payout_hold', 'payout_hold_reason', 'transfer_amount',
     'transfer_currency', 'transfer_reversed_amount', 'settlement_currency', 'settlement_amount', 'exchange_rate',
+    'payout',
 )
 ADMIN_ONLY_FIELDS = ('idempotency_key', 'payment_method_id', 'charge_id', 'payout_started_at')
 
@@ -19,6 +20,7 @@ class PaymentSerializer(serializers.ModelSerializer):
     vehicle_name = serializers.CharField(source='booking.vehicle.name', read_only=True)
     trip_start = serializers.DateTimeField(source='booking.start_at', read_only=True)
     trip_end = serializers.DateTimeField(source='booking.end_at', read_only=True)
+    payout = serializers.SerializerMethodField()
 
     class Meta:
         model = Payment
@@ -29,8 +31,14 @@ class PaymentSerializer(serializers.ModelSerializer):
             'payout_status', 'payout_reference', 'payout_attempts', 'payout_last_error', 'payout_due_at',
             'payout_hold', 'payout_hold_reason', 'payout_started_at', 'transfer_amount', 'transfer_currency',
             'transfer_reversed_amount', 'dispute_status', 'created_at', 'updated_at', 'provider_data', 'vehicle_name', 'trip_start', 'trip_end',
+            'payout',
         ]
         read_only_fields = fields
+
+    def get_payout(self, obj):
+        from .payout_view import payout_view
+
+        return payout_view(obj)
 
     def get_provider_data(self, obj):
         return getattr(obj, '_provider_data', None)

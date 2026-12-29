@@ -25,6 +25,7 @@ class _ReviewableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
     parser_classes = [MultiPartParser, FormParser, JSONParser]
     model = None
     kind_label = ''
+    kind_key = ''  # history and document-opened records: "license" or "kyc"
     file_fields: tuple = ()
     throttle_scope = 'uploads'
 
@@ -86,17 +87,32 @@ class _ReviewableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
             if instance.status != ReviewStatus.PENDING:
                 return Response({'detail': f'Already {instance.get_status_display()}.'},
                                 status=status.HTTP_400_BAD_REQUEST)
+            if approve:
+                unopened = self.unopened_documents(request.user, instance)
+                if unopened:
+                    raise ValidationError({'documents': 'Open every document before approving.',
+                                           'unopened': unopened})
+            before = instance.status
             instance.status = ReviewStatus.APPROVED if approve else ReviewStatus.REJECTED
             instance.rejection_reason = '' if approve else reason
             instance.reviewed_at = timezone.now()
             instance.reviewed_by = request.user
             instance.save()
             self.after_decision(instance, approve)
+            from adminops.audit import record
+
+            record(actor=request.user, action=f'{self.kind_key}.{"approve" if approve else "deny"}', obj=instance,
+                   before=before, after=instance.status, reason=reason)
         self._notify(instance, 'verification_approved' if approve else 'verification_rejected', reason=reason)
         return Response(self.get_serializer(instance).data)
 
     def after_decision(self, instance, approve: bool):
         pass
+
+    def unopened_documents(self, admin, instance) -> list[str]:
+        from adminops.audit import unopened
+
+        return unopened(admin, self.kind_key, instance.pk, [f for f in self.file_fields if getattr(instance, f)])
 
     @action(detail=True, methods=['post'])
     def approve(self, request, pk=None):
@@ -111,7 +127,12 @@ class _ReviewableViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixin
         instance = self.get_object()  # queryset already limits non-admins to their own
         if field not in self.file_fields:
             raise ValidationError('Unknown document.')
-        return private_file_response(getattr(instance, field))
+        response = private_file_response(getattr(instance, field))
+        if is_admin(request.user) and getattr(response, 'status_code', 200) < 400:
+            from adminops.audit import mark_opened
+
+            mark_opened(request.user, self.kind_key, instance.pk, field)
+        return response
 
     def _notify(self, instance, event, **extra):
         from notifications.services import notify
@@ -126,6 +147,7 @@ class KYCProfileViewSet(_ReviewableViewSet):
     queryset = KYCProfile.objects.none()
     serializer_class = KYCProfileSerializer
     kind_label = 'owner verification'
+    kind_key = 'kyc'
     file_fields = ('id_document', 'ownership_document')
 
     def after_decision(self, instance, approve: bool):
@@ -143,6 +165,7 @@ class DriverLicenseViewSet(_ReviewableViewSet):
     queryset = DriverLicense.objects.none()
     serializer_class = DriverLicenseSerializer
     kind_label = "driver's license"
+    kind_key = 'license'
     file_fields = ('front_image', 'back_image')
 
     def get_queryset(self):

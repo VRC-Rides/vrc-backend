@@ -81,6 +81,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Admin two-step login (accounts/mfa.py): Fernet-encrypted TOTP secret and the last accepted step.
     mfa_secret = models.TextField(blank=True, default='')
     mfa_last_step = models.BigIntegerField(null=True, blank=True)
+    # Suspended by an admin (adminops/console.py): may log in to see existing trips, their messages and support;
+    # cannot book, list, sell, offer or start new chats. Cars and sale listings are hidden until restored.
+    suspended_at = models.DateTimeField(null=True, blank=True)
+    suspended_reason = models.TextField(blank=True, default='')
 
     created_at = models.DateTimeField(auto_now_add=True)
 

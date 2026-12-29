@@ -71,6 +71,8 @@ def _user_response_payload(user):
         "phone_number": user.phone_number,
         "role": "admin" if user.is_platform_admin else "member",
         "is_admin": user.is_platform_admin,
+        "is_super_admin": bool(user.is_superuser),
+        "suspended": bool(getattr(user, "suspended_at", None)),
         "country": user.country,
         "is_owner": bool(memberships),
         "email_verified": user.email_verified,

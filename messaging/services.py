@@ -29,6 +29,23 @@ def conversation_for_booking(booking, user) -> Conversation:
     return _get_or_create({'booking': booking}, [booking.user, owner])
 
 
+def post_booking_message(booking) -> Message | None:
+    """The renter's note from the booking form becomes the first message of this booking's conversation, once the
+    owner is told about the booking. Only this booking's conversation (never another car's); once only; no extra
+    email (the booking email already carries it)."""
+    body = (booking.renter_message or '').strip()
+    org = booking.vehicle.organization
+    if not body or org is None or not org.owner_id:
+        return None
+    conversation = _get_or_create({'booking': booking}, [booking.user, org.owner])
+    existing = conversation.messages.filter(sender=booking.user, body=body[:4000]).first()
+    if existing is not None:
+        return existing
+    message = Message.objects.create(conversation=conversation, sender=booking.user, body=body[:4000])
+    Conversation.objects.filter(pk=conversation.pk).update(last_message_at=message.created_at)
+    return message
+
+
 def conversation_for_listing(listing, user) -> Conversation:
     from marketplace.services import is_seller
 

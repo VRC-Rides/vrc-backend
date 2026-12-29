@@ -23,6 +23,16 @@ class TripCheck(models.Model):
     odometer = models.PositiveIntegerField()
     fuel_level = models.PositiveSmallIntegerField(validators=[MaxValueValidator(100)])  # percent
     notes = models.TextField(blank=True)
+    # True when this party confirmed the other party's record instead of taking their own photos.
+    confirms_other = models.BooleanField(default=False)
+    # A corrected reading keeps the original on record.
+    original_odometer = models.PositiveIntegerField(null=True, blank=True)
+    correction_note = models.CharField(max_length=500, blank=True)
+    corrected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name='+')
+    corrected_at = models.DateTimeField(null=True, blank=True)
+    # When this party accepted that the two readings differ.
+    difference_accepted_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -34,7 +44,12 @@ class TripCheck(models.Model):
 
 
 class TripPhoto(models.Model):
+    class Kind(models.TextChoices):
+        CAR = 'car', 'Car'
+        ODOMETER = 'odometer', 'Odometer'
+
     check_record = models.ForeignKey(TripCheck, on_delete=models.CASCADE, related_name='photos')
+    kind = models.CharField(max_length=10, choices=Kind.choices, default=Kind.CAR)
     image = models.FileField(storage=private_storage, upload_to=private_upload_to('trip-photos'))
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -44,18 +59,26 @@ class TripPhoto(models.Model):
 
 
 class DamageClaim(models.Model):
-    """Owner's damage claim, opened within 48h of return. Pauses payout and deposit release."""
+    """Owner's damage claim, opened within 48h of return. Pauses payout and deposit release.
+
+    The renter answers within CLAIM_ANSWER_HOURS; an admin decides after the answer (or once that time passed):
+    approved (all asked), partly approved (some) or rejected. Only up to the deposit hold can be taken."""
 
     class Status(models.TextChoices):
         OPEN = 'open', 'Open'
         APPROVED = 'approved', 'Approved'
+        PARTLY_APPROVED = 'partly_approved', 'Approved in part'
         REJECTED = 'rejected', 'Rejected'
 
     booking = models.ForeignKey('bookings.Booking', on_delete=models.CASCADE, related_name='damage_claims')
     opened_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name='+')
     description = models.TextField()
     amount_requested = models.DecimalField(max_digits=10, decimal_places=2)
-    status = models.CharField(max_length=10, choices=Status.choices, default=Status.OPEN)
+    status = models.CharField(max_length=16, choices=Status.choices, default=Status.OPEN)
+    answer_due_at = models.DateTimeField(null=True, blank=True)
+    renter_answer = models.TextField(blank=True)
+    renter_answered_at = models.DateTimeField(null=True, blank=True)
+    reminder_sent_at = models.DateTimeField(null=True, blank=True)
     capture_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
     decision_note = models.TextField(blank=True)
     decided_by = models.ForeignKey(
@@ -69,9 +92,25 @@ class DamageClaim(models.Model):
 
 
 class DamageClaimPhoto(models.Model):
+    class By(models.TextChoices):
+        OWNER = 'owner', 'Owner'
+        RENTER = 'renter', 'Renter'
+
     claim = models.ForeignKey(DamageClaim, on_delete=models.CASCADE, related_name='photos')
+    by = models.CharField(max_length=6, choices=By.choices, default=By.OWNER)
     image = models.FileField(storage=private_storage, upload_to=private_upload_to('claim-photos'))
     created_at = models.DateTimeField(auto_now_add=True)
+
+
+class TripFollowUp(models.Model):
+    """One reminder or admin alert that was sent for a trip step, so the sweep sends each only once."""
+
+    booking = models.ForeignKey('bookings.Booking', on_delete=models.CASCADE, related_name='follow_ups')
+    key = models.CharField(max_length=40)  # e.g. pickup-reminder, pickup-admin, return-admin
+    sent_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['booking', 'key'], name='one_follow_up_per_key')]
 
 
 class Review(models.Model):

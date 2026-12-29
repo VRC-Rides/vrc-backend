@@ -318,6 +318,9 @@ def mark_payment_succeeded(*, payment: Payment, transaction_id: str | None = Non
         from bookings.services import local_day
 
         trip = payment.booking
+        from messaging.services import post_booking_message
+
+        post_booking_message(trip)
         _notify(org.owner, 'owner_booking_confirmed', booking_id=payment.booking_id,
                 amount=str(payment.host_payout_amount), currency=payment.currency,
                 vehicle_name=trip.vehicle.name, start_date=local_day(trip.vehicle, trip.start_at),
@@ -456,6 +459,9 @@ def _notify_held(booking: Booking, payment: Payment) -> None:
     org = booking.vehicle.organization
     if org and org.owner_id:
         _notify(org.owner, 'owner_booking_request' if 'owner' in waits else 'owner_booking_held', **context)
+        from messaging.services import post_booking_message
+
+        post_booking_message(booking)
     if 'license' in waits or 'insurance' in waits:
         docs = ' and '.join({'license': "driver's license", 'insurance': 'insurance proof'}[w]
                             for w in waits if w in ('license', 'insurance'))
@@ -821,7 +827,9 @@ def retry_refund(refund_id) -> Refund:
 def _audit_refund(actor, action: str, payment: Payment, refund: Refund, note: str) -> None:
     from adminops.models import AuditLog
 
-    AuditLog.objects.create(actor=actor, action=action, metadata={
+    AuditLog.objects.create(actor=actor, action=action, object_type='booking', object_id=str(payment.booking_id),
+                            after={'refund': str(refund.amount), 'status': refund.status}, reason=note[:4000],
+                            metadata={
         'refund_id': refund.id, 'payment_id': payment.id, 'booking_id': payment.booking_id,
         'amount': str(refund.amount), 'currency': refund.currency, 'stripe_refund_id': refund.stripe_refund_id,
         'reversal_amount': str(refund.reversal_amount), 'note': note[:2000],
@@ -932,6 +940,15 @@ def refund_for_cancellation(booking: Booking, *, amount: Decimal, actor=None) ->
 # ---------------------------------------------------------------------------
 # Payouts
 # ---------------------------------------------------------------------------
+def owner_share(payment: Payment) -> Decimal:
+    """The owner's share in the charge currency after refunds that went through. Payouts never run while a
+    refund is being retried (see payout_eligible_q), so only completed refunds reduce it."""
+    if not payment.amount:
+        return Decimal('0')
+    kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
+    return _q(payment.host_payout_amount * kept_ratio)
+
+
 def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     """(owner share in charge currency, transfer amount, transfer currency).
 
@@ -940,10 +957,7 @@ def payout_amounts(payment: Payment) -> tuple[Decimal, Decimal, str]:
     charge's own exchange rate)."""
     if not payment.amount:
         return Decimal('0'), Decimal('0'), payment.currency
-    # Payouts never run while a refund is being retried (see payout_eligible_q), so
-    # only refunds that went through reduce the share.
-    kept_ratio = (payment.amount - payment.refunded_amount) / payment.amount
-    share = _q(payment.host_payout_amount * kept_ratio)
+    share = owner_share(payment)
     return share, _q(_to_transfer_currency(payment, share)), payment.settlement_currency.upper()
 
 
@@ -980,6 +994,8 @@ def payout_eligible_q():
         Q(status__in=PAID_STATUSES)
         & Q(payout_due_at__lte=timezone.now())
         & Q(payout_hold=False)
+        # A suspended owner's new payouts wait for an admin to release them (adminops/console.py).
+        & Q(organization__owner__suspended_at__isnull=True)
         & ~Q(dispute_status=Payment.DisputeStatus.OPEN)
         & (Q(booking__status=Booking.Status.COMPLETED) | Q(booking__status=Booking.Status.CANCELLED))
         # Wait while any refund is unresolved (retrying, or waiting for an admin).
@@ -1185,9 +1201,11 @@ def release_payout_hold(payment: Payment) -> None:
 # Deposits (separate manual-capture hold)
 # ---------------------------------------------------------------------------
 def _schedule_deposit(booking: Booking, payment: Payment) -> None:
+    """Record the deposit hold for a confirmed booking. Inside the lead window (pickup within
+    DEPOSIT_AUTH_LEAD_HOURS) the hold is placed at once, after the booking is saved; manage_deposits is the backup."""
     if not booking.deposit_amount or booking.deposit_amount <= 0:
         return
-    Deposit.objects.get_or_create(
+    deposit, _created = Deposit.objects.get_or_create(
         booking=booking,
         defaults={
             'user': booking.user,
@@ -1198,6 +1216,26 @@ def _schedule_deposit(booking: Booking, payment: Payment) -> None:
             'authorize_after': booking.start_at - timedelta(hours=settings.DEPOSIT_AUTH_LEAD_HOURS),
         },
     )
+    if deposit.status == Deposit.Status.SCHEDULED and deposit.authorize_after <= timezone.now():
+        transaction.on_commit(lambda: place_deposit_now(deposit.pk))
+
+
+def place_deposit_now(deposit_id) -> Deposit | None:
+    """Place a scheduled hold now (locked, so a sweep running at the same moment cannot place it twice)."""
+    with transaction.atomic():
+        deposit = Deposit.objects.select_for_update(of=('self',)).select_related('booking', 'payment').filter(
+            pk=deposit_id).first()
+        if deposit is None or deposit.status != Deposit.Status.SCHEDULED or deposit.booking is None:
+            return deposit
+        if deposit.booking.status not in (Booking.Status.CONFIRMED, Booking.Status.IN_PROGRESS):
+            return deposit
+        try:
+            return authorize_deposit(deposit)
+        except Exception as exc:  # noqa: BLE001 - never break the payment that confirmed the booking
+            logger.exception('Deposit %s: could not place the hold at once', deposit_id)
+            alert_admins('Deposit hold error (place)', f'Deposit {deposit_id} for booking {deposit.booking_id}: '
+                         f'{exc}. The sweep will try again.', deposit_id=deposit_id)
+            return deposit
 
 
 def authorize_deposit(deposit: Deposit) -> Deposit:
@@ -1207,6 +1245,8 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
     if booking is None or payment is None:
         return deposit
     customer_id = booking.user.stripe_customer_id
+    if not customer_id and test_payments_active():
+        customer_id = _get_gateway_adapter(payment.gateway).ensure_customer(user=booking.user)
     if not (customer_id and payment.payment_method_id):
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = 'No saved card for the deposit hold.'
@@ -1215,6 +1255,7 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
         return deposit
     adapter = _get_gateway_adapter(payment.gateway)
     old_intent = deposit.payment_intent_id
+    renewal = deposit.status == Deposit.Status.AUTHORIZED and bool(old_intent)
     deposit.attempts += 1
     try:
         intent = adapter.place_hold(
@@ -1224,12 +1265,16 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
             metadata={'kind': 'deposit', 'deposit_id': str(deposit.id), 'booking_id': str(booking.id)},
         )
     except Exception as exc:  # noqa: BLE001 - card declined / authentication required
+        if renewal:
+            return _renewal_failed(deposit, str(exc))
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = str(exc)[:2000]
         deposit.save(update_fields=['status', 'last_error', 'attempts', 'updated_at'])
         _deposit_declined(deposit)
         return deposit
     if intent.get('status') != 'requires_capture':
+        if renewal:
+            return _renewal_failed(deposit, f"Unexpected hold status: {intent.get('status')}")
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = f"Unexpected hold status: {intent.get('status')}"
         deposit.payment_intent_id = intent.get('id') or deposit.payment_intent_id
@@ -1244,11 +1289,25 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
     deposit.save()
     if first_hold:
         _notify(booking.user, 'deposit_held', booking_id=booking.id, amount=str(deposit.amount), currency=deposit.currency)
+    if booking.status == Booking.Status.CONFIRMED:
+        from trips.services import start_trip_if_ready
+
+        start_trip_if_ready(booking)  # both sides may already have recorded the pickup
     if old_intent and old_intent != intent['id']:
         try:
             adapter.cancel_intent(old_intent, idempotency_key=f'deposit-{deposit.id}-release-{old_intent}')
         except Exception:  # noqa: BLE001 - old hold may already have expired
             logger.info('Old deposit hold %s could not be cancelled (likely expired).', old_intent)
+    return deposit
+
+
+def _renewal_failed(deposit: Deposit, error: str) -> Deposit:
+    """A renewal was declined. The earlier hold stays on the card until the bank lets it lapse, so it is kept
+    (a claim can still be decided against it). The renter is asked for another card, admins are alerted, and the
+    owner is told only before pickup (after it, "do not hand over the car" is meaningless)."""
+    deposit.last_error = f'Renewal declined, earlier hold kept: {error}'[:2000]
+    deposit.save(update_fields=['last_error', 'attempts', 'updated_at'])
+    _deposit_declined(deposit)
     return deposit
 
 
@@ -1259,14 +1318,15 @@ def _deposit_declined(deposit: Deposit) -> None:
     _notify(booking.user, 'deposit_declined', booking_id=booking.id, amount=str(deposit.amount),
             currency=deposit.currency)
     org = booking.vehicle.organization
-    if org and org.owner_id:
+    if org and org.owner_id and booking.status == Booking.Status.CONFIRMED:
         _notify(org.owner, 'owner_deposit_declined', booking_id=booking.id)
     what = 'Deposit re-authorization failed' if reauth else 'Deposit hold declined'
     alert_admins(
         what,
         f'Booking {booking.id} ({booking.status}): the {deposit.amount} {deposit.currency} deposit hold could not be '
         f'{"renewed" if reauth else "placed"}: {deposit.last_error or "declined"}. '
-        f'{"The car may be out without a valid hold. " if reauth else ""}Contact the renter and owner.',
+        f'{"The earlier hold stays until the bank lets it lapse; then the car may be out without one. " if reauth else ""}'
+        f'Contact the renter and owner.',
         deposit_id=deposit.id, booking_id=booking.id,
     )
 
@@ -1297,6 +1357,41 @@ def release_deposit_for_booking(booking: Booking) -> None:
     deposit = Deposit.objects.filter(booking=booking).first()
     if deposit and deposit.status in (Deposit.Status.SCHEDULED, Deposit.Status.AUTHORIZED, Deposit.Status.FAILED):
         release_deposit(deposit)
+
+
+def replace_deposit_card(booking: Booking, *, user, payment_method_id: str) -> Deposit:
+    """The renter gives another card after a failed deposit hold. The hold is tried again at once, up to the
+    pickup time."""
+    if booking.user_id != getattr(user, 'id', None):
+        raise PaymentError('Only the renter can change the card for the deposit.')
+    if not payment_method_id:
+        raise PaymentError('Choose a card.')
+    with transaction.atomic():
+        deposit = Deposit.objects.select_for_update(of=('self',)).select_related('booking', 'payment').filter(
+            booking=booking).first()
+        if deposit is None or deposit.status not in (Deposit.Status.FAILED, Deposit.Status.SCHEDULED):
+            raise PaymentError('The deposit does not need another card.')
+        if booking.status != Booking.Status.CONFIRMED or timezone.now() >= booking.start_at:
+            raise PaymentError('The pickup time has passed. Contact the owner or support.')
+        if deposit.payment is None:
+            raise PaymentError('There is no payment to attach the card to.')
+        Payment.objects.filter(pk=deposit.payment_id).update(payment_method_id=payment_method_id,
+                                                             updated_at=timezone.now())
+        deposit.payment.payment_method_id = payment_method_id
+        deposit.status = Deposit.Status.SCHEDULED
+        deposit.authorize_after = timezone.now()
+        deposit.last_error = ''
+        deposit.save(update_fields=['status', 'authorize_after', 'last_error', 'updated_at'])
+    return place_deposit_now(deposit.pk)
+
+
+def deposit_missing_at_pickup(booking: Booking) -> bool:
+    """The pickup time came and the deposit hold is still not in place: the owner may cancel without penalty."""
+    if not booking.deposit_amount or booking.deposit_amount <= 0:
+        return False
+    deposit = Deposit.objects.filter(booking=booking).first()
+    held = deposit is not None and deposit.status == Deposit.Status.AUTHORIZED
+    return booking.status == Booking.Status.CONFIRMED and timezone.now() >= booking.start_at and not held
 
 
 def capture_deposit(deposit: Deposit, *, amount: Decimal, approved_by) -> Deposit:
@@ -1550,7 +1645,9 @@ def reverse_owner_transfer_for_dispute(dispute: Dispute, *, actor, note: str = '
             dispute.owner_reversed_by = actor
             dispute.save(update_fields=['owner_reversal_amount', 'owner_reversal_id', 'owner_reversed_at',
                                         'owner_reversed_by', 'updated_at'])
-            AuditLog.objects.create(actor=actor, action='dispute: owner transfer reversed', metadata={
+            AuditLog.objects.create(actor=actor, action='dispute: owner transfer reversed', object_type='booking',
+                                    object_id=str(payment.booking_id), after={'reversed': str(amount)},
+                                    reason=note[:4000], metadata={
                 'dispute_id': dispute.id, 'payment_id': payment.id, 'booking_id': payment.booking_id,
                 'disputed_amount': str(disputed), 'amount': str(amount), 'currency': payment.transfer_currency,
                 'reversal_id': dispute.owner_reversal_id, 'note': note[:2000],

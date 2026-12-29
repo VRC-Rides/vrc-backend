@@ -125,6 +125,28 @@ class SampleCommandTests(TestCase):
         self.assertIn('Hi Sam,', confirmed['text'])
         self.assertNotIn('Hi Robin', ' '.join(s['text'] for s in samples))
 
+    def test_sample_amounts_agree_with_the_booking_they_show(self):
+        import re
+
+        from assets.models import VehicleImage
+
+        owner, _org, car = owner_with_car(daily_rate='285.00')
+        owner.email = 'owner-amounts@example.com'
+        owner.save(update_fields=['email'])
+        VehicleImage.objects.create(vehicle=car, image='vehicles/1/a.jpg')
+        renter = make_user('renter-amounts@example.com')
+        booking = create_booking(user=renter, vehicle=car, start_at=days_from_now(4), end_at=days_from_now(6))
+        total = f'${booking.total_amount:,.2f}'.replace('.00', '')
+        by_number = {s['event'] + ':' + s['audience']: s['text'] for s in build_samples()}
+        for key in ('booking_created:Renter', 'booking_cancelled:Renter', 'refund_issued:Renter'):
+            amounts = set(re.findall(r'\$[0-9,]+(?:\.[0-9]{2})?', by_number[key]))
+            amounts -= {a for a in amounts if a not in (total,) and key == 'booking_cancelled:Renter'
+                        and a in by_number[key].split('free on the same dates')[-1]}
+            self.assertEqual(amounts, {total}, f'{key}: {amounts} vs booking total {total}')
+        owner_amounts = set(re.findall(r'\$[0-9,.]+[0-9]', by_number['owner_booking_confirmed:Owner']))
+        self.assertEqual(len(owner_amounts), 1)
+        self.assertLess(float(owner_amounts.pop()[1:].replace(',', '')), float(booking.total_amount))
+
     def test_sends_numbered_samples_to_an_allowed_address(self):
         self.run_command('--to', 'QA@example.com', '--only', '3', '--no-check')
         self.assertEqual(len(mail.outbox), 1)
@@ -264,9 +286,17 @@ class NewTriggersTests(StripeMixin, APITestCase):
         booking = create_booking(user=self.renter, vehicle=self.vehicle, start_at=start, end_at=start + timedelta(days=2))
         Booking.objects.filter(pk=booking.pk).update(status=Booking.Status.CONFIRMED)
         booking.refresh_from_db()
-        record_check(booking=booking, user=self.renter, kind=TripCheck.Kind.CHECK_IN, odometer=1000, fuel_level=50)
+        from trips.tests import png
+
+        def three():
+            return dict(photos=[png('a.png'), png('b.png'), png('c.png')], photo_kinds=['car', 'car', 'odometer'])
+
+        record_check(booking=booking, user=self.renter, kind=TripCheck.Kind.CHECK_IN, odometer=1000, fuel_level=50,
+                     **three())
+        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_IN, confirm=True)
         booking.refresh_from_db()
-        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_OUT, odometer=1200, fuel_level=40)
+        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_OUT, odometer=1200, fuel_level=40,
+                     early_return_ok=True, **three())
         events = self.events()
         self.assertIn(('check_in_done', self.owner.email), events)
         self.assertIn(('return_done', self.renter.email), events)

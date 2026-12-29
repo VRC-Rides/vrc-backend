@@ -13,6 +13,7 @@ from .services import (
     SETTLEMENT_HOLD_REASON,
     alert_admins,
     authorize_deposit,
+    place_deposit_now,
     claim_payout,
     execute_payout,
     payout_eligible_q,
@@ -71,7 +72,8 @@ def manage_deposits() -> dict:
     for deposit in Deposit.objects.filter(
         status=Deposit.Status.SCHEDULED, authorize_after__lte=now, booking__status__in=active, attempts__lt=5
     ).select_related('booking', 'payment'):
-        if _safely(authorize_deposit, deposit, 'place'):
+        if _safely(lambda d: place_deposit_now(d.pk), deposit, 'place'):
+            deposit.refresh_from_db()
             stats['authorized'] += deposit.status == Deposit.Status.AUTHORIZED
 
     reauth_before = now - timedelta(hours=settings.DEPOSIT_REAUTH_AFTER_HOURS)
@@ -82,7 +84,8 @@ def manage_deposits() -> dict:
         still_needed = booking and (
             booking.status in active or (deposit.release_after and deposit.release_after > now)
         )
-        if still_needed and not _claim_open(booking):
+        # A hold is renewed through the trip and the claim period, and while a claim is open.
+        if still_needed or (booking and _claim_open(booking)):
             if _safely(authorize_deposit, deposit, 're-authorize'):
                 stats['reauthorized'] += 1
 

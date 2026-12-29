@@ -88,13 +88,22 @@ class StrangerCannotTouchOthersThingsTests(E2EBase):
         self.add_licence(renter)
         booking = self.book(renter, car['id'], start_days=10, nights=2)
         self.pay(renter, booking['id'])
-        self.move_start(booking['id'], hours_from_now=2)
+        self.move_start(booking['id'], hours_from_now=1)
+        url = f"/api/bookings/{booking['id']}/checks/"
+        def three():
+            return {'photos': [png('front.png'), png('back.png'), png('odometer.png')],
+                    'photo_kinds': ['car', 'car', 'odometer'], 'early_return_ok': 'true'}
         self.as_user(renter)
-        self.ok(self.client.post(f"/api/bookings/{booking['id']}/checks/", {
-            'kind': 'check_in', 'odometer': 100, 'fuel_level': 100, 'photos': [png('front.png')]}, format='multipart'), 201)
+        self.ok(self.client.post(url, {'kind': 'check_in', 'odometer': 100, 'fuel_level': 100, **three()},
+                                 format='multipart'), 201)
         self.as_user(owner)
-        self.ok(self.client.post(f"/api/bookings/{booking['id']}/checks/", {
-            'kind': 'check_out', 'odometer': 180, 'fuel_level': 75, 'photos': [png('back.png')]}, format='multipart'), 201)
+        self.ok(self.client.post(url, {'kind': 'check_in', 'confirm': 'true'}, format='multipart'), 201)
+        self.ok(self.client.post(url, {'kind': 'check_out', 'odometer': 180, 'fuel_level': 75, **three()},
+                                 format='multipart'), 201)
+        self.as_user(renter)
+        self.ok(self.client.post(url, {'kind': 'check_out', 'confirm': 'true', 'early_return_ok': 'true'},
+                                 format='multipart'), 201)
+        self.as_user(owner)
         self.ok(self.client.post(f"/api/bookings/{booking['id']}/damage_claim/", {
             'description': 'Scratch on the door.', 'amount_requested': '120.00', 'photos': [png('door.png')]},
             format='multipart'), 201)

@@ -22,7 +22,7 @@ from payments.services import PaymentError, create_booking_payment, mark_payment
 from payments.tasks import manage_deposits, release_due_payouts
 from trips.models import DamageClaim, Review
 from users.models import DriverLicense, KYCProfile
-from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car
+from vrcrides.testing import StripeMixin, days_from_now, make_car, make_org, make_user, owner_with_car, open_documents
 
 D = Decimal
 from vrcrides.testing import REAL_PNG as PNG  # noqa: E402
@@ -132,6 +132,7 @@ class OwnerVerificationTests(TrustBase):
         self.assertEqual(res.status_code, 400)
 
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'kyc', profile.id)
         self.assertEqual(self.client.post(reverse('kycprofile-approve', args=[profile.id])).status_code, 200)
         org.refresh_from_db()
         newbie.refresh_from_db()
@@ -236,6 +237,7 @@ class InsuranceTests(TrustBase):
 
         record = BookingInsurance.objects.get(booking=booking)
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'booking-insurance', record.id)
         res = self.client.post(reverse('booking-insurance-verify', args=[record.id]))
         self.assertEqual(res.status_code, 200)
         self.assertEqual(renter_blockers(booking), [])
@@ -280,6 +282,7 @@ class InsuranceTests(TrustBase):
         self.client.force_authenticate(self.renter)
         self.assertFalse(self.client.get(reverse('booking-requirements', args=[booking.id])).data['insurance_ok'])
         self.client.force_authenticate(self.admin)
+        open_documents(self.client, 'policies', res.data['id'])
         verified = self.client.post(reverse('policy-verify', args=[res.data['id']]))
         self.assertEqual(verified.status_code, 200, verified.data)
         self.assertEqual(verified.data['status'], 'verified')
@@ -297,39 +300,43 @@ class InsuranceTests(TrustBase):
 
 
 class CheckInOutTests(TrustBase):
-    def test_check_in_starts_trip_owner_check_out_completes_and_photos_private(self):
+    def test_both_sides_record_pickup_and_return_and_photos_stay_private(self):
         booking = self.book(start_days=1)
-        Booking.objects.filter(pk=booking.pk).update(start_at=timezone.now() + timedelta(hours=2),
+        Booking.objects.filter(pk=booking.pk).update(start_at=timezone.now() + timedelta(hours=1),
                                                      end_at=timezone.now() + timedelta(days=2))
         self.pay(booking)
+        url = reverse('booking-checks', args=[booking.id])
+        photos = {'photos': [png('a.png'), png('b.png'), png('c.png')], 'photo_kinds': ['car', 'car', 'odometer']}
         self.client.force_authenticate(self.renter)
-        res = self.client.post(reverse('booking-checks', args=[booking.id]), {
-            'kind': 'check_in', 'odometer': 45210, 'fuel_level': 80, 'notes': 'Small chip on bumper',
-            'photos': [png('a.png'), png('b.png')],
-        }, format='multipart')
+        res = self.client.post(url, {'kind': 'check_in', 'odometer': 45210, 'fuel_level': 80,
+                                     'notes': 'Small chip on bumper', **photos}, format='multipart')
         self.assertEqual(res.status_code, 201, res.data)
-        self.assertEqual(len(res.data['photo_ids']), 2)
+        self.assertEqual([p['kind'] for p in res.data['photos']], ['car', 'car', 'odometer'])
         booking.refresh_from_db()
-        self.assertEqual(booking.status, Booking.Status.IN_PROGRESS)
-        # Same party cannot record the same check twice.
-        res2 = self.client.post(reverse('booking-checks', args=[booking.id]),
-                                {'kind': 'check_in', 'odometer': 1, 'fuel_level': 1}, format='multipart')
-        self.assertEqual(res2.status_code, 400)
+        self.assertEqual(booking.status, Booking.Status.CONFIRMED)  # the renter alone never starts the trip
+        res2 = self.client.post(url, {'kind': 'check_in', 'confirm': 'true'}, format='multipart')
+        self.assertEqual(res2.status_code, 400)  # nothing from the owner to confirm, and already recorded
 
         photo_url = reverse('trip_photo', args=['check', res.data['photo_ids'][0]])
         self.client.force_authenticate(make_user())
         self.assertEqual(self.client.get(photo_url).status_code, 404)
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.get(photo_url).status_code, 200)
+        self.assertEqual(self.client.post(url, {'kind': 'check_in', 'confirm': 'true'}, format='multipart')
+                         .status_code, 201)
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.IN_PROGRESS)
 
         self.client.force_authenticate(self.renter)
-        self.client.post(reverse('booking-checks', args=[booking.id]),
-                         {'kind': 'check_out', 'odometer': 45400, 'fuel_level': 60}, format='multipart')
+        res = self.client.post(url, {'kind': 'check_out', 'odometer': 45400, 'fuel_level': 60, **photos,
+                                     'photos': [png('d.png'), png('e.png'), png('f.png')], 'early_return_ok': 'true'},
+                               format='multipart')
+        self.assertEqual(res.status_code, 201, res.data)
         booking.refresh_from_db()
-        self.assertEqual(booking.status, Booking.Status.IN_PROGRESS)  # renter's check-out alone does not end it
+        self.assertEqual(booking.status, Booking.Status.IN_PROGRESS)  # the renter's return alone does not end it
         self.client.force_authenticate(self.owner)
-        res = self.client.post(reverse('booking-checks', args=[booking.id]),
-                               {'kind': 'check_out', 'odometer': 45400, 'fuel_level': 60}, format='multipart')
+        res = self.client.post(url, {'kind': 'check_out', 'confirm': 'true', 'early_return_ok': 'true'},
+                               format='multipart')
         self.assertEqual(res.status_code, 201, res.data)
         booking.refresh_from_db()
         self.assertEqual(booking.status, Booking.Status.COMPLETED)
@@ -381,10 +388,11 @@ class DamageClaimTests(TrustBase):
         claim = DamageClaim.objects.get(booking=booking)
         self.client.force_authenticate(self.owner)
         self.assertEqual(self.client.post(reverse('damage-claim-decide', args=[claim.id]),
-                                          {'approve': True}).status_code, 403)
+                                          {'outcome': 'full', 'reason': 'x'}).status_code, 403)
+        DamageClaim.objects.filter(pk=claim.pk).update(answer_due_at=timezone.now() - timedelta(minutes=1))
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('damage-claim-decide', args=[claim.id]),
-                               {'approve': True, 'capture_amount': '120.00', 'note': 'Agreed'})
+                               {'outcome': 'part', 'amount': '120.00', 'reason': 'Agreed'})
         self.assertEqual(res.status_code, 200, res.data)
         deposit = Deposit.objects.get(booking=booking)
         self.assertEqual(deposit.status, Deposit.Status.CAPTURED)
@@ -413,13 +421,17 @@ class DamageClaimTests(TrustBase):
         booking, _ = self.completed_with_deposit(deposit='100')
         self.client.force_authenticate(self.owner)
         self.client.post(reverse('booking-damage-claim', args=[booking.id]),
-                         {'description': 'x', 'amount_requested': '500'}, format='multipart')
+                         {'description': 'x', 'amount_requested': '500', 'photos': [png()]}, format='multipart')
         claim = DamageClaim.objects.get(booking=booking)
+        DamageClaim.objects.filter(pk=claim.pk).update(answer_due_at=timezone.now() - timedelta(minutes=1))
         self.client.force_authenticate(self.admin)
         res = self.client.post(reverse('damage-claim-decide', args=[claim.id]),
-                               {'approve': True, 'capture_amount': '500'})
+                               {'outcome': 'part', 'amount': '300', 'reason': 'x'})
         self.assertEqual(res.status_code, 400)
         self.assertEqual(Deposit.objects.get(booking=booking).status, Deposit.Status.AUTHORIZED)
+        res = self.client.post(reverse('damage-claim-decide', args=[claim.id]), {'outcome': 'full', 'reason': 'x'})
+        self.assertEqual(res.status_code, 200, res.data)
+        self.assertEqual(Deposit.objects.get(booking=booking).captured_amount, D('100'))
 
 
 class ReviewTests(TrustBase):

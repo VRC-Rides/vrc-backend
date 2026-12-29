@@ -140,6 +140,9 @@ class TestPaymentsGateway(PaymentGateway):
                    idempotency_key: str, metadata: dict) -> dict:
         from payments.models import TestPaymentIntent
 
+        if payment_method_id == 'pm_test_decline':
+            # QA: the "Decline (test)" card refuses holds the way a real card can.
+            raise RuntimeError('Your card was declined.')
         intent, _ = TestPaymentIntent.objects.get_or_create(
             id=_key_id('pi_hold', idempotency_key),
             defaults={'amount': Decimal(amount), 'currency': currency.upper(), 'capture_method': 'manual',

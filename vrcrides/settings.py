@@ -308,10 +308,6 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'bookings.tasks.expire_bookings',
         'schedule': _seconds('BOOKING_EXPIRY_SWEEP_SECONDS', '120'),
     },
-    'advance-trips': {
-        'task': 'bookings.tasks.advance_trips',
-        'schedule': _seconds('TRIP_ADVANCE_SWEEP_SECONDS', '300'),
-    },
     'release-due-payouts': {
         'task': 'payments.tasks.release_due_payouts',
         'schedule': _seconds('PAYOUT_SWEEP_SECONDS', '600'),
@@ -340,6 +336,11 @@ CELERY_BEAT_SCHEDULE = {
     'saved-search-alerts': {
         'task': 'marketplace.tasks.send_saved_search_alerts',
         'schedule': _seconds('SAVED_SEARCH_SWEEP_SECONDS', '3600'),
+    },
+    'trip-follow-ups': {
+        # Pickup/return recorded by one side only, claims waiting for the renter's answer.
+        'task': 'trips.tasks.trip_follow_ups',
+        'schedule': _seconds('TRIP_FOLLOW_UP_SWEEP_SECONDS', '300'),
     },
     'send-trip-reminders': {
         'task': 'bookings.tasks.send_trip_reminders',
@@ -379,6 +380,20 @@ DAMAGE_CLAIM_WINDOW_HOURS = int(os.getenv('DAMAGE_CLAIM_WINDOW_HOURS', '48'))
 DEPOSIT_AUTH_LEAD_HOURS = int(os.getenv('DEPOSIT_AUTH_LEAD_HOURS', '24'))
 # Card authorizations usually last ~7 days online; re-authorize before that.
 DEPOSIT_REAUTH_AFTER_HOURS = int(os.getenv('DEPOSIT_REAUTH_AFTER_HOURS', '144'))
+# Pickup and return (both sides record or confirm; the trip never starts by itself).
+PICKUP_CHECK_OPEN_HOURS = float(os.getenv('PICKUP_CHECK_OPEN_HOURS', '2'))
+PICKUP_REMINDER_MINUTES = int(os.getenv('PICKUP_REMINDER_MINUTES', '30'))
+PICKUP_ADMIN_ALERT_MINUTES = int(os.getenv('PICKUP_ADMIN_ALERT_MINUTES', '60'))
+TRIP_CAR_PHOTOS_MIN = int(os.getenv('TRIP_CAR_PHOTOS_MIN', '2'))
+TRIP_ODOMETER_PHOTOS_MIN = int(os.getenv('TRIP_ODOMETER_PHOTOS_MIN', '1'))
+# Readings that differ by more than this are shown to both sides to confirm.
+ODOMETER_TOLERANCE = int(os.getenv('ODOMETER_TOLERANCE', '5'))
+FUEL_TOLERANCE_PERCENT = int(os.getenv('FUEL_TOLERANCE_PERCENT', '13'))
+# A return this long before the planned time needs a clear confirmation.
+EARLY_RETURN_MINUTES = int(os.getenv('EARLY_RETURN_MINUTES', '60'))
+# Damage claims: the renter answers within this time (reminder halfway); then an admin may decide without it.
+CLAIM_ANSWER_HOURS = int(os.getenv('CLAIM_ANSWER_HOURS', '48'))
+CLAIM_REMINDER_HOURS = int(os.getenv('CLAIM_REMINDER_HOURS', '24'))
 PICKUP_HOUR_LOCAL = int(os.getenv('PICKUP_HOUR_LOCAL', '10'))
 OFFER_EXPIRY_HOURS = int(os.getenv('OFFER_EXPIRY_HOURS', '72'))
 

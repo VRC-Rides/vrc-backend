@@ -142,13 +142,15 @@ class OfferSerializer(serializers.ModelSerializer):
     can_respond = serializers.SerializerMethodField()
     contacts = serializers.SerializerMethodField()
     buyer_name = serializers.SerializerMethodField()
+    asking_price = serializers.DecimalField(source='listing.asking_price', max_digits=12, decimal_places=2,
+                                            read_only=True)
 
     class Meta:
         model = Offer
         fields = [
             'id', 'listing', 'listing_title', 'listing_status', 'made_by', 'parent', 'amount', 'currency', 'message',
             'status', 'expires_at', 'responded_at', 'created_at', 'viewer_party', 'can_respond', 'contacts',
-            'buyer_name',
+            'buyer_name', 'closed_reason', 'asking_price',
         ]
         read_only_fields = fields
 

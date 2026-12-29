@@ -98,24 +98,9 @@ def _owners(booking):
 
 @shared_task
 def advance_trips() -> dict:
-    """confirmed -> in_progress at pickup time; in_progress -> completed after return time."""
-    now = timezone.now()
-    stats = {'started': 0, 'completed': 0}
-    for booking_id in list(
-        Booking.objects.filter(status=Booking.Status.CONFIRMED, start_at__lte=now).values_list('id', flat=True)
-    ):
-        try:
-            transition(booking_id, Booking.Status.IN_PROGRESS, actor_role='system', reason='pickup time reached')
-            stats['started'] += 1
-        except BookingError:
-            continue
-    for booking in Booking.objects.filter(status=Booking.Status.IN_PROGRESS, end_at__lte=now):
-        try:
-            mark_completed(booking)
-            stats['completed'] += 1
-        except BookingError:
-            continue
-    return stats
+    """Kept for old schedules only. Trips never start or end by themselves: pickup and return are recorded by both
+    sides (trips.services.record_check), and trips.tasks.trip_follow_ups reminds them and alerts admins."""
+    return {'started': 0, 'completed': 0}
 
 
 @shared_task

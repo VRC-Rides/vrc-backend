@@ -37,7 +37,8 @@ aws sns set-topic-attributes --region "$REGION" --topic-arn "$topic_arn" --attri
   \"Version\": \"2012-10-17\",
   \"Statement\": [{\"Effect\": \"Allow\", \"Principal\": {\"Service\": \"ses.amazonaws.com\"}, \"Action\": \"sns:Publish\",
     \"Resource\": \"$topic_arn\", \"Condition\": {\"StringEquals\": {\"AWS:SourceAccount\": \"$account\"}}}]}"
-dest='{"Enabled": true, "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "REJECT"], "SnsDestination": {"TopicArn": "'"$topic_arn"'"}}'
+# Delivery and delay too: the API records what happened to each real email (notifications.EmailDelivery).
+dest='{"Enabled": true, "MatchingEventTypes": ["BOUNCE", "COMPLAINT", "REJECT", "DELIVERY", "DELIVERY_DELAY", "RENDERING_FAILURE"], "SnsDestination": {"TopicArn": "'"$topic_arn"'"}}'
 # Create it; when it already exists, update it.
 ses create-configuration-set-event-destination --configuration-set-name "$SET" \
     --event-destination-name bounces --event-destination "$dest" 2>/dev/null \
@@ -89,6 +90,22 @@ echo "== SES status ($REGION)"
 ses get-email-identity --email-identity "$DOMAIN" \
   --query '{verified:VerifiedForSendingStatus,dkim:DkimAttributes.Status,mail_from:MailFromAttributes.MailFromDomainStatus}' --output text
 ses get-account --query '{production_access:ProductionAccessEnabled,sending:SendingEnabled,max_24h:SendQuota.Max24HourSend}' --output text
+# Counts only (never addresses): what SES did with the mail of the last two weeks, per 15 minutes, for rows
+# with any bounce, complaint or reject; and whether an allowed address is on the account suppression list.
+echo "== SES sending, last 14 days (15-minute rows with problems; time UTC: attempts bounces complaints rejects)"
+aws ses get-send-statistics --region "$REGION" \
+  --query 'sort_by(SendDataPoints,&Timestamp)[?Bounces>`0`||Complaints>`0`||Rejects>`0`].[Timestamp,DeliveryAttempts,Bounces,Complaints,Rejects]' \
+  --output text || true
+aws ses get-send-statistics --region "$REGION" \
+  --query 'sum(SendDataPoints[].DeliveryAttempts)' --output text | sed 's/^/total delivery attempts: /' || true
+i=0
+for a in $VERIFY_ADDRESSES; do
+  i=$((i + 1))
+  if ses get-suppressed-destination --email-address "$a" >/dev/null 2>&1; then
+    echo "address #$i is on the SES suppression list: $(ses get-suppressed-destination --email-address "$a" \
+           --query 'SuppressedDestination.Reason' --output text)"
+  fi
+done
 i=0
 for a in $VERIFY_ADDRESSES; do
   i=$((i + 1))

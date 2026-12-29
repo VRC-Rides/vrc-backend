@@ -107,8 +107,12 @@ class TodoTests(APITestCase):
         Booking.objects.filter(pk=booking.pk).update(status='confirmed')
         res = self.get(self.renter)
         self.assertIn('trip_starting', kinds(res))
-        self.assertIn('check_in_needed', kinds(res))
+        self.assertNotIn('check_in_needed', kinds(res))  # the pickup check opens 2 hours before
         self.assertIn('trip_starting', kinds(self.get(self.owner)))
+        Booking.objects.filter(pk=booking.pk).update(start_at=timezone.now() + timedelta(hours=1),
+                                                     end_at=booking.end_at)
+        self.assertIn('check_in_needed', kinds(self.get(self.renter)))
+        self.assertIn('check_in_needed', kinds(self.get(self.owner)))
 
     def test_claim_license_and_payouts(self):
         booking = self.book()
@@ -158,6 +162,22 @@ class TodoTests(APITestCase):
         row = item(self.get(self.owner), 'listing_incomplete')
         self.assertEqual(row['web_path'], f'/dashboard/selling/{sale.pk}')
 
+
+    def test_answered_claim_leaves_the_list_and_a_failed_deposit_asks_for_a_card(self):
+        from payments.models import Deposit
+
+        booking = self.book()
+        Booking.objects.filter(pk=booking.pk).update(status='completed', completed_at=timezone.now())
+        claim = DamageClaim.objects.create(booking=booking, opened_by=self.owner, description='Dent',
+                                           amount_requested='50')
+        self.assertIn('claim_to_answer', kinds(self.get(self.renter)))
+        DamageClaim.objects.filter(pk=claim.pk).update(renter_answer='Not me', renter_answered_at=timezone.now())
+        self.assertNotIn('claim_to_answer', kinds(self.get(self.renter)))
+        other = self.book(start=days_from_now(20))
+        Booking.objects.filter(pk=other.pk).update(status='confirmed')
+        Deposit.objects.create(user=self.renter, booking=other, amount='300', status=Deposit.Status.FAILED)
+        self.assertEqual(item(self.get(self.renter), 'deposit_card_needed')['ids'], [other.pk])
+        self.assertNotIn('deposit_card_needed', kinds(self.get(self.owner)))
 
 class OwnerCalendarTests(APITestCase):
     def setUp(self):

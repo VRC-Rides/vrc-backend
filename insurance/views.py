@@ -63,11 +63,21 @@ class InsurancePolicyViewSet(ModelViewSet):
         if not is_admin(request.user):
             raise PermissionDenied()
         reason = _reason(request, required=not verified)
+        from adminops.audit import record, unopened
+
         with transaction.atomic():
             policy = InsurancePolicy.objects.select_for_update().get(pk=pk)
+            target = InsurancePolicy.Status.VERIFIED if verified else InsurancePolicy.Status.REJECTED
+            if policy.status == target:  # the same decision twice happens once; a change is a correction
+                raise ValidationError(f'Already {policy.get_status_display().lower()}.')
+            if verified and policy.document and unopened(request.user, 'policy', policy.pk, ['document']):
+                raise ValidationError({'documents': 'Open the document before approving.', 'unopened': ['document']})
+            before = policy.status
             policy.status = InsurancePolicy.Status.VERIFIED if verified else InsurancePolicy.Status.REJECTED
             policy.rejection_reason = '' if verified else reason
             policy.save(update_fields=['status', 'rejection_reason'])
+            record(actor=request.user, action=f'policy.{"verify" if verified else "reject"}', obj=policy,
+                   before=before, after=policy.status, reason=reason)
         return Response(self.get_serializer(policy).data)
 
     @action(detail=True, methods=['post'])
@@ -80,7 +90,13 @@ class InsurancePolicyViewSet(ModelViewSet):
 
     @action(detail=True, methods=['get'])
     def document(self, request, pk=None):
-        return private_file_response(self.get_object().document)
+        policy = self.get_object()
+        response = private_file_response(policy.document)
+        if is_admin(request.user) and response.status_code < 400:
+            from adminops.audit import mark_opened
+
+            mark_opened(request.user, 'policy', policy.pk, 'document')
+        return response
 
 
 class BookingInsuranceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericViewSet):
@@ -108,11 +124,23 @@ class BookingInsuranceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, 
         from notifications.services import notify
         from payments.services import on_insurance_decided
 
+        from adminops.audit import record as audit, unopened
+
         with transaction.atomic():
             record = BookingInsurance.objects.select_for_update().get(pk=pk)
+            target = BookingInsurance.Status.VERIFIED if verified else BookingInsurance.Status.REJECTED
+            if record.status == target:  # the same decision twice happens once; a change is a correction
+                raise ValidationError(f'Already {record.get_status_display().lower()}.')
+            if verified and record.proof_document and unopened(request.user, 'booking_insurance', record.pk,
+                                                                ['proof_document']):
+                raise ValidationError({'documents': 'Open the document before approving.',
+                                       'unopened': ['proof_document']})
+            before = record.status
             record.status = BookingInsurance.Status.VERIFIED if verified else BookingInsurance.Status.REJECTED
             record.rejection_reason = '' if verified else reason
             record.save(update_fields=['status', 'rejection_reason'])
+            audit(actor=request.user, action=f'booking_insurance.{"verify" if verified else "reject"}', obj=record,
+                  before=before, after=record.status, reason=reason)
             booking = Booking.objects.get(pk=record.booking_id)
         # Card hold: a verified proof may complete the approval (charge); a refused one releases the hold.
         hold_released = not verified and booking.status == Booking.Status.HELD
@@ -132,7 +160,13 @@ class BookingInsuranceViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, 
 
     @action(detail=True, methods=['get'])
     def document(self, request, pk=None):
-        return private_file_response(self.get_object().proof_document)
+        record = self.get_object()
+        response = private_file_response(record.proof_document)
+        if is_admin(request.user) and response.status_code < 400:
+            from adminops.audit import mark_opened
+
+            mark_opened(request.user, 'booking_insurance', record.pk, 'proof_document')
+        return response
 
 
 def submit_renter_proof(booking, user, data) -> tuple[dict, int]:

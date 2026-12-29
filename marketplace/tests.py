@@ -235,8 +235,35 @@ class OfferTests(MarketBase):
         accept_offer(offer, self.seller)
         self.client.force_authenticate(self.seller)
         res = self.client.post(reverse('sale-listing-reopen', args=[listing.id]))
+        self.assertEqual(res.status_code, 400)  # the buyer must be told why
+        res = self.client.post(reverse('sale-listing-reopen', args=[listing.id]),
+                               {'reason': 'The buyer stopped answering'})
         self.assertEqual(res.data['status'], 'active')
-        self.assertEqual(Offer.objects.get(pk=offer.pk).status, 'cancelled')
+        offer = Offer.objects.get(pk=offer.pk)
+        self.assertEqual((offer.status, offer.closed_reason), ('cancelled', 'The buyer stopped answering'))
+        self.client.force_authenticate(self.buyer)
+        mine = self.client.get(reverse('offer-detail', args=[offer.id])).data
+        self.assertEqual(mine['closed_reason'], 'The buyer stopped answering')
+        self.assertEqual(mine['asking_price'], str(listing.asking_price))
+
+
+class HiddenListingOfferTests(MarketBase):
+    """Review, Dec 2026: a buyer with an earlier offer could still offer on a hidden listing or a suspended seller."""
+
+    def test_no_new_offer_on_a_hidden_listing_or_from_a_suspended_seller(self):
+        from django.utils import timezone
+
+        listing = self.listing(price='30000')
+        first = make_offer(listing, self.buyer, D('25000'))
+        type(first).objects.filter(pk=first.pk).update(status='withdrawn')  # free to offer again
+        make_offer(SaleListing.objects.get(pk=listing.pk), self.other_buyer, D('25500'))
+        SaleListing.objects.filter(pk=listing.pk).update(hidden_at=timezone.now(), hidden_reason='Check')
+        with self.assertRaises(MarketplaceError):
+            make_offer(SaleListing.objects.get(pk=listing.pk), self.buyer, D('26000'))
+        SaleListing.objects.filter(pk=listing.pk).update(hidden_at=None)
+        type(self.seller).objects.filter(pk=self.seller.pk).update(suspended_at=timezone.now())
+        with self.assertRaises(MarketplaceError):
+            make_offer(SaleListing.objects.get(pk=listing.pk), self.buyer, D('26000'))
 
 
 class RentAndSellTests(MarketBase):

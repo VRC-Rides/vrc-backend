@@ -24,6 +24,8 @@ CHECKS = [
     ('active', 'Listing switched on', 'Turn the listing on'),
     ('not_under_offer', 'Not under offer or sold',
      'This car is under offer or sold, so it can\'t be rented. Rentals restart if the offer falls through.'),
+    ('not_hidden', 'Shown on VRC Rides',
+     'VRC Rides has hidden this car. See the reason on the car page or write to vrcrides@gmail.com.'),
 ]
 
 
@@ -45,6 +47,7 @@ def listing_checklist(vehicle: Vehicle) -> list[dict]:
         'photo': vehicle.images.exists() if vehicle.pk else False,
         'active': bool(vehicle.is_active),
         'not_under_offer': not (vehicle.pk and Vehicle.objects.filter(pk=vehicle.pk, pk__in=_sale_blocked_vehicle_ids()).exists()),
+        'not_hidden': not vehicle.hidden_at and not bool(org and org.owner_id and org.owner.suspended_at),
     }
     return [{'code': code, 'label': label, 'todo': todo, 'done': state[code]} for code, label, todo in CHECKS]
 
@@ -84,4 +87,5 @@ def publicly_listed(queryset=None):
         & ~Q(organization__payment_settings__stripe_account_id='')
     ).filter(
         Exists(VehicleImage.objects.filter(vehicle=OuterRef('pk')))
-    ).exclude(pk__in=_sale_blocked_vehicle_ids())
+    ).filter(hidden_at__isnull=True, organization__owner__suspended_at__isnull=True
+             ).exclude(pk__in=_sale_blocked_vehicle_ids())

@@ -1,3 +1,4 @@
+from django.utils import timezone
 from rest_framework import serializers
 
 from vrcrides.access import is_admin, owns_vehicle
@@ -7,6 +8,12 @@ from .models import BlockedDate, Booking, BookingEvent
 
 RENTER_HIDDEN = ('commission_percent', 'commission_amount', 'owner_payout_amount')
 CONFIRMED_STATES = (Booking.Status.CONFIRMED, Booking.Status.IN_PROGRESS, Booking.Status.COMPLETED)
+
+
+def timedelta_minutes(minutes):
+    from datetime import timedelta
+
+    return timedelta(minutes=minutes)
 
 
 class BookingSerializer(serializers.ModelSerializer):
@@ -27,9 +34,18 @@ class BookingSerializer(serializers.ModelSerializer):
     approved_by = serializers.SerializerMethodField()
     deposit_state = serializers.SerializerMethodField()
     deposit_text = serializers.SerializerMethodField()
+    test_payments = serializers.SerializerMethodField()
+    outcome_text = serializers.SerializerMethodField()
+    money_state = serializers.SerializerMethodField()
+    expires_text = serializers.SerializerMethodField()
+    renter_profile = serializers.SerializerMethodField()
     start_time_text = serializers.SerializerMethodField()
     end_time_text = serializers.SerializerMethodField()
     is_guest = serializers.BooleanField(source='user.is_guest', read_only=True)
+    trip_steps = serializers.SerializerMethodField()
+    claim = serializers.SerializerMethodField()
+    can_open_claim = serializers.SerializerMethodField()
+    deposit_missing_at_pickup = serializers.SerializerMethodField()
 
     class Meta:
         model = Booking
@@ -43,8 +59,8 @@ class BookingSerializer(serializers.ModelSerializer):
             'completed_at', 'cancelled_at', 'cancelled_by', 'cancellation_reason', 'refund_amount',
             'renter_message', 'created_at', 'viewer_role', 'pickup', 'can_pay',
             'owner_approved_at', 'held_at', 'awaiting', 'can_accept', 'hold_text', 'pickup_text', 'return_text',
-            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'start_time_text',
-            'end_time_text',
+            'timezone_label', 'is_guest', 'approved_by', 'deposit_state', 'deposit_text', 'test_payments', 'outcome_text', 'money_state', 'expires_text', 'renter_profile', 'start_time_text',
+            'end_time_text', 'trip_steps', 'claim', 'can_open_claim', 'deposit_missing_at_pickup',
         ]
         read_only_fields = fields
 
@@ -181,13 +197,19 @@ class BookingSerializer(serializers.ModelSerializer):
         mine = self.get_viewer_role(obj) in (None, 'renter')
         card = 'your card' if mine else "the renter's card"
         bank = 'Your bank' if mine else "The renter's bank"
+        when = self._hold_date(obj)
         if deposit is None:
             if obj.status in ended:
                 return 'none', 'No deposit is held.'
-            return 'will_hold', (f'We hold the {text} deposit on {card} {lead} hours before pickup and release '
-                                 f'it after the car is returned. It is not charged unless there is damage.')
+            return 'will_hold', (f'We will hold the {text} deposit on {card} on {when} ({lead} hours before pickup) '
+                                 'and release it after the car is returned. It is not charged unless there is damage.')
         status = deposit.status
         if status == Deposit.Status.AUTHORIZED:
+            from trips.models import DamageClaim
+
+            if DamageClaim.objects.filter(booking=obj, status=DamageClaim.Status.OPEN).exists():
+                return 'held', (f'The {text} deposit is held on {card} until our team decides the damage claim. '
+                                'Only up to this amount can be taken through VRC Rides.')
             return 'held', f'The {text} deposit is held on {card}. We release it after the car is returned.'
         if status == Deposit.Status.CAPTURED:
             return 'captured', (f'{money_text(obj.currency, deposit.captured_amount)} of the {text} deposit was charged '
@@ -197,9 +219,158 @@ class BookingSerializer(serializers.ModelSerializer):
         if obj.status in ended or status == Deposit.Status.CANCELED:
             return 'none', 'No deposit is held.'
         if status == Deposit.Status.FAILED:
-            return 'failed', f'We could not hold the {text} deposit on {card}. Please contact the owner or support.'
-        return 'will_hold', (f'We hold the {text} deposit on {card} {lead} hours before pickup and release it '
-                             f'after the car is returned. It is not charged unless there is damage.')
+            if mine:
+                return 'failed', (f'We could not hold the {text} deposit on your card. Add another card before '
+                                  'pickup: the trip cannot start without the deposit hold.')
+            return 'failed', (f'We could not hold the {text} deposit on the renter\'s card. Do not hand over the car '
+                              'until the hold is in place. We asked the renter for another card.')
+        if deposit.authorize_after and deposit.authorize_after <= timezone.now():
+            return 'will_hold', f'We are placing the {text} deposit hold on {card} now.'
+        return 'will_hold', (f'We will hold the {text} deposit on {card} on {when} ({lead} hours before pickup) '
+                             'and release it after the car is returned. It is not charged unless there is damage.')
+
+    def _hold_date(self, obj):
+        from datetime import timedelta
+
+        from django.conf import settings
+
+        from .services import local_time_text
+
+        return local_time_text(obj.vehicle, obj.start_at - timedelta(hours=settings.DEPOSIT_AUTH_LEAD_HOURS))
+
+    def _check_data(self, check):
+        if check is None:
+            return None
+        return {'id': check.id, 'odometer': check.odometer, 'fuel_level': check.fuel_level,
+                'confirms_other': check.confirms_other, 'original_odometer': check.original_odometer,
+                'correction_note': check.correction_note, 'difference_accepted': bool(check.difference_accepted_at),
+                'created_at': check.created_at, 'photos': [{'id': p.id, 'kind': p.kind} for p in check.photos.all()]}
+
+    def _end_reason(self, obj) -> str:
+        event = obj.events.filter(to_status=obj.status).order_by('-id').first()
+        reason = (getattr(event, 'reason', '') or obj.cancellation_reason or '').strip()
+        return '' if reason.lower().rstrip('.') in ('declined by the owner', 'canceled by the renter',
+                                                    'not approved in time') else reason
+
+    def get_outcome_text(self, obj):
+        """One plain sentence for a booking that ended, worded for the person reading it."""
+        role = self.get_viewer_role(obj)
+        S = Booking.Status
+        if obj.status not in (S.DECLINED, S.CANCELLED, S.EXPIRED):
+            return ''
+        reason = self._end_reason(obj)
+        said = f' Reason: {reason.rstrip(".")}.' if reason else ''
+        paid = obj.payments.filter(status__in=('succeeded', 'refunded')).exists()
+        if obj.status == S.DECLINED:
+            if role == 'owner':
+                return f'You declined this request.{said} The renter was not charged.'
+            return (f'The owner did not approve this booking.{said} You were not charged: the hold on your card '
+                    'is released (your bank may take a few days to show it).')
+        if obj.status == S.EXPIRED:
+            return ('This request was not answered in time. Nothing was charged.' if role != 'owner'
+                    else 'This request expired before it was answered. The dates are free again.')
+        who = {'renter': 'the renter', 'owner': 'the owner', 'admin': 'VRC Rides'}.get(obj.cancelled_by or '', '')
+        refund = obj.refund_amount or 0
+        if role == 'owner':
+            return f'This booking was canceled{" by " + who if who else ""}.{said} No payout for this booking.' \
+                if not paid or refund >= obj.total_amount else \
+                f'This booking was canceled{" by " + who if who else ""}.{said} See Earnings for what is still paid out.'
+        if not paid:
+            return f'This booking was canceled{" by " + who if who else ""}.{said} You were not charged.'
+        return (f'This booking was canceled{" by " + who if who else ""}.{said} Refund: '
+                f'{self._money(obj, refund)} to your original payment method.')
+
+    @staticmethod
+    def _money(obj, amount) -> str:
+        from notifications.emails import money_text
+
+        return money_text(obj.currency, amount)
+
+    def get_money_state(self, obj):
+        """due: amounts still to pay or to be paid out; ended: show what happened, never "You pay" or "Your payout"."""
+        S = Booking.Status
+        return 'ended' if obj.status in (S.DECLINED, S.CANCELLED, S.EXPIRED) else 'due'
+
+    def get_expires_text(self, obj):
+        """The answer or payment deadline with the car's time zone, the same text the emails use."""
+        from .services import local_time_text
+
+        if not obj.expires_at or obj.status not in (Booking.Status.REQUESTED, Booking.Status.HELD,
+                                                    Booking.Status.AWAITING_PAYMENT):
+            return ''
+        return local_time_text(obj.vehicle, obj.expires_at)
+
+    def get_renter_profile(self, obj):
+        """What the owner may know before answering: first name, license approved, past trips, rating.
+        Never the license itself, the email, the phone or the address."""
+        if self.get_viewer_role(obj) not in ('owner', 'admin'):
+            return None
+        from trips.services import rating_summary
+        from users.models import DriverLicense
+
+        renter = obj.user
+        lic = DriverLicense.objects.filter(user=renter).only('status').first()
+        avg, count = rating_summary(renter)
+        return {'first_name': renter.first_name or 'Guest', 'is_guest': renter.is_guest,
+                'license_approved': bool(lic and lic.status == 'approved'),
+                'past_trips': Booking.objects.filter(user=renter, status=Booking.Status.COMPLETED).count(),
+                'rating': avg, 'reviews': count, 'member_since': renter.created_at.year}
+
+    def get_test_payments(self, obj):
+        """QA without Stripe keys: cards are test buttons (approve or decline), never real."""
+        from payments.services import test_payments_active
+
+        return test_payments_active()
+
+    def get_trip_steps(self, obj):
+        """Pickup and return: who recorded what, whether the readings differ and what is still missing."""
+        from django.conf import settings
+
+        from trips.models import TripCheck
+        from trips.services import pickup_opens_at, step_state
+
+        from .services import local_time_text
+
+        if obj.status not in CONFIRMED_STATES and obj.status != Booking.Status.CANCELLED:
+            return None
+        out = {}
+        for key, kind in (('pickup', TripCheck.Kind.CHECK_IN), ('return', TripCheck.Kind.CHECK_OUT)):
+            state = step_state(obj, kind)
+            out[key] = {'renter': self._check_data(state['renter']), 'owner': self._check_data(state['owner']),
+                        'differ': state['differ'], 'missing': state['missing']}
+        opens = pickup_opens_at(obj)
+        out['pickup']['opens_at'] = opens
+        out['pickup']['opens_text'] = local_time_text(obj.vehicle, opens)
+        out['pickup']['open'] = obj.status == Booking.Status.CONFIRMED and timezone.now() >= opens
+        out['return']['open'] = obj.status == Booking.Status.IN_PROGRESS
+        out['return']['early'] = (obj.status == Booking.Status.IN_PROGRESS and obj.end_at - timezone.now()
+                                  > timedelta_minutes(settings.EARLY_RETURN_MINUTES))
+        out['photos_needed'] = {'car': settings.TRIP_CAR_PHOTOS_MIN, 'odometer': settings.TRIP_ODOMETER_PHOTOS_MIN}
+        return out
+
+    def get_claim(self, obj):
+        from trips.models import DamageClaim
+        from trips.serializers import DamageClaimSerializer
+
+        if self.get_viewer_role(obj) not in ('renter', 'owner', 'admin'):
+            return None
+        claim = DamageClaim.objects.filter(booking=obj).prefetch_related('photos').order_by('-id').first()
+        return DamageClaimSerializer(claim).data if claim else None
+
+    def get_can_open_claim(self, obj):
+        from trips.models import DamageClaim
+        from trips.services import claim_window_ends
+
+        if self.get_viewer_role(obj) != 'owner' or obj.status != Booking.Status.COMPLETED:
+            return False
+        if DamageClaim.objects.filter(booking=obj, status=DamageClaim.Status.OPEN).exists():
+            return False
+        return timezone.now() <= claim_window_ends(obj)
+
+    def get_deposit_missing_at_pickup(self, obj):
+        from payments.services import deposit_missing_at_pickup
+
+        return self.get_viewer_role(obj) in ('owner', 'admin') and deposit_missing_at_pickup(obj)
 
     def _clock(self, obj, moment):
         from .availability import tz_of

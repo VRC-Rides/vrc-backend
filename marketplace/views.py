@@ -14,7 +14,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle
 from rest_framework.viewsets import GenericViewSet, ModelViewSet
 
-from vrcrides.access import is_admin, org_ids_for, personal_organization_for
+from vrcrides.access import ensure_can_trade, is_admin, org_ids_for, personal_organization_for
 from vrcrides.imaging import build_versions, delete_versions
 from vrcrides.pagination import ResultsPagination
 from vrcrides.storage import private_file_response, validate_image_upload, clean_photo, PUBLIC_PHOTO_MAX_SIDE
@@ -61,7 +61,8 @@ class SaleListingViewSet(ModelViewSet):
             return apply_listing_distance(
                 search_listings(public_listings(base), self.request.query_params), self.request.query_params)
         if self.action == 'retrieve':
-            visible = Q(status__in=['active', 'under_offer', 'sold'])
+            visible = Q(status__in=['active', 'under_offer', 'sold'], hidden_at__isnull=True,
+                        organization__owner__suspended_at__isnull=True)
             if user.is_authenticated:
                 if is_admin(user):
                     return base
@@ -80,8 +81,13 @@ class SaleListingViewSet(ModelViewSet):
                 return SaleListingOwnerSerializer
         return SaleListingSerializer
 
+    def create(self, request, *args, **kwargs):
+        ensure_can_trade(request.user)  # before checking the form, so the answer says why
+        return super().create(request, *args, **kwargs)
+
     def perform_create(self, serializer):
         user = self.request.user
+        ensure_can_trade(user)
         require_verified_email(user)
         vehicle = serializer.validated_data.get('vehicle')
         if vehicle is not None:
@@ -94,6 +100,8 @@ class SaleListingViewSet(ModelViewSet):
 
     def perform_update(self, serializer):
         listing = serializer.instance
+        if not is_admin(self.request.user):
+            ensure_can_trade(self.request.user)
         if listing.status in (SaleListing.Status.SOLD,):
             raise ValidationError('A sold listing cannot be edited.')
         vehicle = serializer.validated_data.get('vehicle')
@@ -144,6 +152,7 @@ class SaleListingViewSet(ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def publish(self, request, pk=None):
+        ensure_can_trade(request.user)
         require_verified_email(request.user)
         try:
             listing = services.publish(self._owned(pk), request.user)
@@ -162,7 +171,7 @@ class SaleListingViewSet(ModelViewSet):
     @action(detail=True, methods=['post'])
     def reopen(self, request, pk=None):
         try:
-            listing = services.reopen(self._owned(pk), request.user)
+            listing = services.reopen(self._owned(pk), request.user, request.data.get('reason', ''))
         except services.MarketplaceError as exc:
             raise _err(exc) from exc
         return self._owner_response(listing)
@@ -255,6 +264,7 @@ class SaleListingViewSet(ModelViewSet):
                 or listing.offers.filter(buyer=request.user).exists()):
             raise Http404
         if request.method == 'POST':
+            ensure_can_trade(request.user)
             require_verified_email(request.user)
             serializer = OfferCreateSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -309,6 +319,7 @@ class OfferViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericView
 
     @action(detail=True, methods=['post'])
     def accept(self, request, pk=None):
+        ensure_can_trade(request.user)
         return self._run(services.accept_offer)
 
     @action(detail=True, methods=['post'])
@@ -321,6 +332,7 @@ class OfferViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, GenericView
 
     @action(detail=True, methods=['post'])
     def counter(self, request, pk=None):
+        ensure_can_trade(request.user)
         require_verified_email(request.user)
         serializer = OfferCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)

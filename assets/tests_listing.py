@@ -86,7 +86,7 @@ class ListMyCarTests(StripeMixin, APITestCase):
         self.assertFalse(res.data['can_publish'])
         checklist = {c['code']: c['done'] for c in res.data['checklist']}
         self.assertEqual(checklist, {'owner_approved': False, 'payouts_enabled': False, 'daily_rate': True,
-                                     'photo': False, 'not_under_offer': True})
+                                     'photo': False, 'not_under_offer': True, 'not_hidden': True})
         self.client.force_authenticate(None)
         self.assertEqual(self.client.get(reverse('vehicle-list')).data['results'], [])
         self.assertEqual(self.client.get(reverse('vehicle-detail', args=[res.data['id']])).status_code, 404)
