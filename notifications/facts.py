@@ -237,6 +237,12 @@ def enrich(user, event: str, ctx: dict) -> dict:
     out['distance_unit'] = getattr(vehicle, 'distance_unit', 'mi') or 'mi'
     if not out.get('deadline') and booking.expires_at:
         out['deadline'] = local_time_text(vehicle, booking.expires_at)
+    if ctx.get('answer_due'):
+        from django.utils.dateparse import parse_datetime
+
+        due = parse_datetime(str(ctx['answer_due']))
+        if due is not None:
+            out['answer_due_text'] = local_time_text(vehicle, due)
     if not out.get('amount'):
         out['amount'] = str(booking.total_amount)
         out['currency'] = booking.currency

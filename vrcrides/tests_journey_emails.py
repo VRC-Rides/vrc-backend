@@ -250,18 +250,28 @@ class DamageClaimEmailTests(TrustBase):
         self.assertEqual(len(sent_to(self.admin)), 1)  # the admin queue is told
         self.assertIn('$150', sent_to(self.admin)[0].body)
 
+        self.assertIn('Only up to $150 can be taken through VRC Rides', opened.body)
+        self.assertIn('Answer it on the booking page by ', opened.body)
+
         claim = DamageClaim.objects.get(booking=booking)
+        mail.outbox.clear()
+        self.client.force_authenticate(self.renter)
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(reverse('damage-claim-answer', args=[claim.id]), {'text': 'It was already there.'},
+                                   format='multipart')
+        self.assertEqual(res.status_code, 200, res.data)
+        one(self, self.owner, 'The renter answered your damage claim')
         mail.outbox.clear()
         self.client.force_authenticate(self.admin)
         with self.captureOnCommitCallbacks(execute=True):
             res = self.client.post(reverse('damage-claim-decide', args=[claim.id]),
-                                   {'approve': True, 'capture_amount': '120.00', 'note': 'Agreed'})
+                                   {'outcome': 'part', 'amount': '120.00', 'reason': 'Agreed'})
         self.assertEqual(res.status_code, 200, res.data)
         to_owner = one(self, self.owner, 'Damage claim decided')
         to_renter = one(self, self.renter, 'Damage claim decided')
         for msg in (to_owner, to_renter):
-            self.assertIn('approved', msg.body)
-            self.assertIn('$120 will be taken from the deposit', msg.body)
+            self.assertIn('approved in part', msg.body)
+            self.assertIn('$120 will be taken from the deposit and the rest is released', msg.body)
             self.assertIn('Agreed', msg.body)
         self.assertEqual(sent_to(self.admin), [])  # the admin who decided is not emailed
 

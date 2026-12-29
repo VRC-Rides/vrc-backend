@@ -326,8 +326,11 @@ def cancellation_preview(booking: Booking, *, user, as_role: str | None = None) 
     if role is None:
         raise BookingError('You cannot cancel this booking.')
     _check_cancellable(booking, role)
-    preview = preview_refund(booking, cancelled_by=role)
-    return {**preview.as_dict(), 'cancelled_by': role, 'status': booking.status}
+    from payments.services import deposit_missing_at_pickup
+
+    missing = role == 'owner' and deposit_missing_at_pickup(booking)
+    preview = preview_refund(booking, cancelled_by='renter' if missing else role)
+    return {**preview.as_dict(), 'cancelled_by': role, 'status': booking.status, 'deposit_missing': missing}
 
 
 def _check_cancellable(booking: Booking, role: str):
@@ -367,7 +370,11 @@ def cancel_booking(booking: Booking, *, user, reason: str = '', as_role: str | N
                 cancelled_by=role, cancellation_reason=reason,
             )
         else:
-            preview = preview_refund(booking, cancelled_by=role)
+            from payments.services import deposit_missing_at_pickup
+
+            # No deposit hold at pickup: the owner cancels without penalty; the renter's normal refund rules apply.
+            refund_rules = 'renter' if role == 'owner' and deposit_missing_at_pickup(booking) else role
+            preview = preview_refund(booking, cancelled_by=refund_rules)
             booking = transition(
                 booking.id, S.CANCELLED, actor=user, actor_role=role, reason=reason,
                 cancelled_by=role, cancellation_reason=reason,
@@ -392,10 +399,11 @@ def cancel_booking(booking: Booking, *, user, reason: str = '', as_role: str | N
     return booking
 
 
-def mark_completed(booking: Booking, *, actor=None) -> Booking:
+def mark_completed(booking: Booking, *, actor=None, actor_role: str | None = None) -> Booking:
     from payments.services import schedule_payout_after_completion
 
-    booking = transition(booking.id, S.COMPLETED, actor=actor, actor_role='system' if actor is None else 'admin')
+    role = actor_role or ('system' if actor is None else 'admin')
+    booking = transition(booking.id, S.COMPLETED, actor=actor, actor_role=role)
     schedule_payout_after_completion(booking)
     return booking
 

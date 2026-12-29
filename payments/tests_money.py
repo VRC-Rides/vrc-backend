@@ -16,7 +16,7 @@ from rest_framework.test import APITestCase
 from bookings.models import Booking, BookingEvent
 from bookings.policy import refund_percent
 from bookings.services import cancel_booking, create_booking, mark_completed, transition
-from bookings.tasks import advance_trips, expire_bookings
+from bookings.tasks import expire_bookings
 from payments.models import Deposit, Payment, PaymentWebhookEvent, Refund
 from payments.services import (
     create_booking_payment,
@@ -60,8 +60,15 @@ class MoneyBase(StripeMixin, APITestCase):
         Booking.objects.filter(pk=booking.pk).update(
             start_at=timezone.now() - timedelta(days=3), end_at=timezone.now() - timedelta(hours=1)
         )
-        advance_trips()  # confirmed -> in_progress
-        advance_trips()  # in_progress -> completed
+        # Both sides recorded pickup and return (trips.tests_stage1 covers those records themselves).
+        from bookings.services import mark_completed, transition
+
+        booking.refresh_from_db()
+        if booking.status == Booking.Status.CONFIRMED:
+            transition(booking.id, Booking.Status.IN_PROGRESS, actor_role='system', reason='pickup recorded')
+        booking.refresh_from_db()
+        if booking.status == Booking.Status.IN_PROGRESS:
+            mark_completed(booking)
         booking.refresh_from_db()
         return booking
 
@@ -425,11 +432,20 @@ class StatusMachineTests(MoneyBase):
         with self.assertRaises(BookingError):
             transition(booking.id, Booking.Status.COMPLETED)
 
-    def test_trip_job_completes_after_end(self):
+    def test_trip_never_ends_by_itself_after_the_return_time(self):
+        """The return is recorded by both sides; the old job no longer completes trips on its own."""
+        from bookings.services import transition
+        from bookings.tasks import advance_trips
+
         booking = self.book()
         self.pay(booking)
+        transition(booking.id, Booking.Status.IN_PROGRESS, actor_role='system', reason='pickup recorded')
+        Booking.objects.filter(pk=booking.pk).update(start_at=timezone.now() - timedelta(days=3),
+                                                     end_at=timezone.now() - timedelta(hours=3))
+        advance_trips()
+        booking.refresh_from_db()
+        self.assertEqual(booking.status, Booking.Status.IN_PROGRESS)
         booking = self.finish_trip(booking)
-        self.assertEqual(booking.status, Booking.Status.COMPLETED)
         self.assertIsNotNone(booking.completed_at)
 
     def test_cannot_book_own_car(self):

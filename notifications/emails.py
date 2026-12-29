@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from django.conf import settings
 
 MONEY_KEYS = ('amount', 'total_amount', 'refund_amount', 'claim_amount', 'capture_amount', 'asking_price',
-              'offer_amount')
+              'offer_amount', 'takeable')
 DATE_KEYS = ('start_date', 'end_date')
 _ISO_DAY = re.compile(r'^\d{4}-\d{2}-\d{2}$')
 _MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
@@ -212,12 +212,15 @@ SIMPLE = {
     "guest_trip_link": ("Your trip link: {car_when}", "Here is the private link to your trip. Use it to see the booking, message the owner, add documents, check in or cancel. Keep it private: anyone with the link can open this trip. Older links no longer work.", _BOOKING),
     "guest_keep_trip": ("Keep your VRC Rides trips in one place", "{keep_text}", _BOOKING),
     "trip_reminder": ("Trip starts soon: {car_when}", "Your trip starts soon. The pickup time, address and notes are below. Bring your driver's license.", _BOOKING),
-    "check_in_done": ("Check-in recorded: {car_when}", "{who} recorded the check-in{mileage_line}. The notes and photos are on the booking.", _BOOKING),
-    "return_done": ("{return_subject}: {car_when}", "{return_line}", _BOOKING),
+    "check_in_done": ("Pickup to confirm: {car_when}", "{who} recorded the pickup{mileage_line}. Open the booking to check the photos and confirm the pickup, or record your own. The trip starts when both of you have done this.", _BOOKING),
+    "return_done": ("Return to confirm: {car_when}", "{who} recorded the return{mileage_line}. Open the booking to check the photos and confirm the return, or record your own. The trip ends when both of you have done this.", _BOOKING),
+    "pickup_reminder": ("Confirm the pickup: {car_when}", "{reminder_line} The trip starts only when both of you have recorded or confirmed the pickup. If something is wrong, write to " + SUPPORT + ".", _BOOKING),
+    "return_reminder": ("Confirm the return: {car_when}", "{return_reminder_line} The trip ends only when both of you have recorded or confirmed the return. If something is wrong, write to " + SUPPORT + ".", _BOOKING),
     "deposit_held": ("Deposit held: {car_when}", "We placed a hold of {amount} on your card for the security deposit. It is not a charge. We release it after the trip unless the owner opens a damage claim.", _BOOKING),
     "deposit_released": ("Deposit released: {car_when}", "We released the {amount} security deposit hold on your card. Your bank may take a few days to show it.", _BOOKING),
-    "deposit_declined": ("Deposit hold declined: {car_when}", "We could not place the {amount} security deposit hold on your card. Please message the owner or write to " + SUPPORT + " before pickup.", _BOOKING),
-    "damage_claim_opened": ("Damage claim: {car_when}", "The owner opened a damage claim of {claim_amount}.{description_line}\n\nThe deposit release is paused while our team reviews it. You can answer by messaging the owner or writing to " + SUPPORT + ".", _BOOKING),
+    "deposit_declined": ("Add another card for the deposit: {car_when}", "We could not place the {amount} security deposit hold on your card. Add another card on the booking page before pickup: the trip cannot start without the deposit hold. Questions? Write to " + SUPPORT + ".", _BOOKING),
+    "damage_claim_opened": ("Damage claim: {car_when}", "The owner opened a damage claim of {claim_amount}.{description_line}{takeable_line}\n\nAnswer it on the booking page by {answer_due_text}, with your side and any photos. Our team decides after your answer. The deposit stays on hold until then.", _BOOKING),
+    "damage_claim_reminder": ("Answer the damage claim: {car_when}", "The owner's damage claim of {claim_amount} is waiting for your answer. Answer it on the booking page by {answer_due_text}. After that, our team may decide without it.", _BOOKING),
     "damage_claim_decided_renter": ("Damage claim decided: {car_when}", "Our team {decision_text} the owner's damage claim of {claim_amount}.{capture_line}{note_line}", _BOOKING),
     "insurance_received": ("Insurance proof received: {car_when}", "Thanks. Our team will check your insurance proof. We will email you when it is accepted or if we need a new document.", _BOOKING),
     "insurance_verified": ("Insurance accepted: {car_when}", "Your insurance proof was accepted.\n\n" + INSURANCE_NOTE, _BOOKING),
@@ -230,8 +233,9 @@ SIMPLE = {
     "owner_booking_confirmed": ("Confirmed: {car_when}", "A renter paid, so this booking is confirmed. Your payout of {amount} is sent {payout_hours} hours after the trip ends.", _BOOKING),
     "owner_booking_cancelled": ("Canceled: {car_when}", "{cancelled_by_text}.{reason_line} The dates are free again.", _BOOKING),
     "owner_trip_reminder": ("Trip starts soon: {car_when}", "This trip starts soon. Get the car ready for check-in.", _BOOKING),
-    "owner_deposit_declined": ("Renter's deposit hold declined: {car_when}", "The security deposit hold for this booking was declined or could not be renewed. Our team will contact you. Before pickup you may cancel with a full refund to the renter.", _BOOKING),
+    "owner_deposit_declined": ("Do not hand over the car yet: {car_when}", "The renter's security deposit hold was declined or could not be renewed. Do not hand over the car until the booking page shows the deposit as held. We asked the renter for another card. If it is still missing at the pickup time, you can cancel without penalty.", _BOOKING),
     "damage_claim_decided_owner": ("Damage claim decided: {car_when}", "Our team {decision_text} your damage claim of {claim_amount}.{capture_line}{note_line}", _BOOKING),
+    "damage_claim_answered": ("The renter answered your damage claim: {car_when}", "The renter answered your damage claim of {claim_amount}. You can read the answer on the booking page. Our team decides next; your payout waits until then.", _BOOKING),
     "payout_sent": ("Payout sent: {amount}", "We sent {amount} for this trip to your Stripe account.", "/dashboard/payouts"),
     "owner_transfer_reversed": ("Payout reversed: {car_when}", "The renter's bank ruled against this booking in a card dispute, so {amount} was taken back from your payout. Write to " + SUPPORT + " if you have questions.", _BOOKING),
     "owner_payout_failed": ("Your bank payout failed", "Stripe could not pay out to your bank.{reason_line} Update your bank details in Stripe.", "/dashboard/payouts"),
@@ -312,10 +316,24 @@ def _with_lines(ctx: dict) -> dict:
     else:
         out['return_subject'] = 'Return to confirm'
         out['return_line'] = "The renter recorded the return. Open the booking to check the car and confirm the return."
-    out['decision_text'] = 'approved' if ctx.get('decision') == 'approved' else 'did not approve'
+    decision = ctx.get('decision') or ''
+    out['decision_text'] = {'approved': 'approved', 'partly_approved': 'approved in part',
+                            'rejected': 'rejected'}.get(decision, 'decided')
     capture = ctx.get('capture_amount')
-    out['capture_line'] = f" {capture} will be taken from the deposit." if ctx.get('decision') == 'approved' and capture and _positive(capture) else (
-        ' Nothing is taken from the deposit.' if ctx.get('decision') else '')
+    taken = decision in ('approved', 'partly_approved') and capture and _positive(capture)
+    out['capture_line'] = (f" {capture} will be taken from the deposit and the rest is released." if taken else
+                           ' Nothing is taken from the deposit.' if decision else '')
+    out['reminder_line'] = ({'renter': 'The renter recorded the pickup and is waiting for you to confirm it.',
+                             'owner': 'The owner recorded the pickup and is waiting for you to confirm it.'}
+                            .get(ctx.get('by') or '', 'The pickup time has passed and the pickup is not recorded yet.'))
+    out['return_reminder_line'] = ({'renter': 'The renter recorded the return and is waiting for you to confirm it.',
+                                    'owner': 'The owner recorded the return and is waiting for you to confirm it.'}
+                                   .get(ctx.get('by') or '', 'The return time has passed and the return is not '
+                                        'recorded yet.'))
+    out['answer_due_text'] = ctx.get('answer_due_text') or 'the time shown on the booking page'
+    out['takeable_line'] = (f" Only up to {ctx['takeable']} can be taken through VRC Rides: the deposit held on your "
+                            "card." if ctx.get('takeable') not in (None, '') and _positive(ctx.get('takeable'))
+                            else '')
     out['kind_text'] = _kind(ctx)
     out['kind_next'] = {"driver's license": ' You can book cars that you drive yourself.',
                         'owner verification': ' You can now list cars and get paid.'}.get(ctx.get('kind') or '', '')

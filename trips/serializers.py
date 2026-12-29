@@ -2,7 +2,7 @@ from rest_framework import serializers
 
 from users.serializers import _check_file
 
-from .models import DamageClaim, Review, TripCheck
+from .models import DamageClaim, Review, TripCheck, TripPhoto
 
 
 def _validate_photos(files):
@@ -13,41 +13,74 @@ def _validate_photos(files):
 
 class TripCheckSerializer(serializers.ModelSerializer):
     photo_ids = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
 
     class Meta:
         model = TripCheck
-        fields = ['id', 'booking', 'kind', 'party', 'odometer', 'fuel_level', 'notes', 'photo_ids', 'created_at']
-        read_only_fields = ['id', 'booking', 'party', 'photo_ids', 'created_at']
+        fields = ['id', 'booking', 'kind', 'party', 'odometer', 'fuel_level', 'notes', 'photo_ids', 'photos',
+                  'confirms_other', 'original_odometer', 'correction_note', 'corrected_at', 'difference_accepted_at',
+                  'created_at']
+        read_only_fields = fields
 
     def get_photo_ids(self, obj):
         return [p.id for p in obj.photos.all()]
 
+    def get_photos(self, obj):
+        return [{'id': p.id, 'kind': p.kind} for p in obj.photos.all()]
+
 
 class TripCheckInputSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=TripCheck.Kind.choices)
-    odometer = serializers.IntegerField(min_value=0)
-    fuel_level = serializers.IntegerField(min_value=0, max_value=100)
+    odometer = serializers.IntegerField(min_value=0, required=False)
+    fuel_level = serializers.IntegerField(min_value=0, max_value=100, required=False)
     notes = serializers.CharField(required=False, allow_blank=True, max_length=4000)
     photos = serializers.ListField(child=serializers.FileField(), required=False)
+    photo_kinds = serializers.ListField(child=serializers.ChoiceField(choices=TripPhoto.Kind.choices),
+                                        required=False)
+    confirm = serializers.BooleanField(required=False, default=False)
+    early_return_ok = serializers.BooleanField(required=False, default=False)
 
     def validate_photos(self, value):
         return _validate_photos(value)
 
 
+class ReadingCorrectionSerializer(serializers.Serializer):
+    odometer = serializers.IntegerField(min_value=0)
+    note = serializers.CharField(max_length=500)
+
+
 class DamageClaimSerializer(serializers.ModelSerializer):
     photo_ids = serializers.SerializerMethodField()
+    photos = serializers.SerializerMethodField()
     currency = serializers.CharField(source='booking.currency', read_only=True)
+    deposit_takeable = serializers.SerializerMethodField()
+    can_decide = serializers.SerializerMethodField()
+    status_text = serializers.CharField(source='get_status_display', read_only=True)
 
     class Meta:
         model = DamageClaim
         fields = [
-            'id', 'booking', 'description', 'amount_requested', 'currency', 'status', 'capture_amount',
-            'decision_note', 'decided_at', 'created_at', 'photo_ids',
+            'id', 'booking', 'description', 'amount_requested', 'currency', 'status', 'status_text', 'capture_amount',
+            'decision_note', 'decided_at', 'created_at', 'photo_ids', 'photos', 'answer_due_at', 'renter_answer',
+            'renter_answered_at', 'deposit_takeable', 'can_decide',
         ]
         read_only_fields = fields
 
     def get_photo_ids(self, obj):
         return [p.id for p in obj.photos.all()]
+
+    def get_photos(self, obj):
+        return [{'id': p.id, 'by': p.by} for p in obj.photos.all()]
+
+    def get_deposit_takeable(self, obj):
+        from .services import deposit_takeable
+
+        return str(min(obj.amount_requested, deposit_takeable(obj.booking)))
+
+    def get_can_decide(self, obj):
+        from .services import can_decide
+
+        return obj.status == DamageClaim.Status.OPEN and can_decide(obj)
 
 
 class DamageClaimInputSerializer(serializers.Serializer):
@@ -59,10 +92,19 @@ class DamageClaimInputSerializer(serializers.Serializer):
         return _validate_photos(value)
 
 
+class DamageAnswerSerializer(serializers.Serializer):
+    text = serializers.CharField(max_length=4000)
+    photos = serializers.ListField(child=serializers.FileField(), required=False)
+
+    def validate_photos(self, value):
+        return _validate_photos(value)
+
+
 class DamageDecisionSerializer(serializers.Serializer):
-    approve = serializers.BooleanField()
-    capture_amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
-    note = serializers.CharField(required=False, allow_blank=True, max_length=2000)
+    outcome = serializers.ChoiceField(choices=[('full', 'Approve in full'), ('part', 'Approve in part'),
+                                               ('reject', 'Reject')])
+    amount = serializers.DecimalField(max_digits=10, decimal_places=2, min_value=0, required=False)
+    reason = serializers.CharField(max_length=2000)
 
 
 class ReviewSerializer(serializers.ModelSerializer):

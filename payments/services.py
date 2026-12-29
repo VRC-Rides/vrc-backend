@@ -1185,9 +1185,11 @@ def release_payout_hold(payment: Payment) -> None:
 # Deposits (separate manual-capture hold)
 # ---------------------------------------------------------------------------
 def _schedule_deposit(booking: Booking, payment: Payment) -> None:
+    """Record the deposit hold for a confirmed booking. Inside the lead window (pickup within
+    DEPOSIT_AUTH_LEAD_HOURS) the hold is placed at once, after the booking is saved; manage_deposits is the backup."""
     if not booking.deposit_amount or booking.deposit_amount <= 0:
         return
-    Deposit.objects.get_or_create(
+    deposit, _created = Deposit.objects.get_or_create(
         booking=booking,
         defaults={
             'user': booking.user,
@@ -1198,6 +1200,26 @@ def _schedule_deposit(booking: Booking, payment: Payment) -> None:
             'authorize_after': booking.start_at - timedelta(hours=settings.DEPOSIT_AUTH_LEAD_HOURS),
         },
     )
+    if deposit.status == Deposit.Status.SCHEDULED and deposit.authorize_after <= timezone.now():
+        transaction.on_commit(lambda: place_deposit_now(deposit.pk))
+
+
+def place_deposit_now(deposit_id) -> Deposit | None:
+    """Place a scheduled hold now (locked, so a sweep running at the same moment cannot place it twice)."""
+    with transaction.atomic():
+        deposit = Deposit.objects.select_for_update(of=('self',)).select_related('booking', 'payment').filter(
+            pk=deposit_id).first()
+        if deposit is None or deposit.status != Deposit.Status.SCHEDULED or deposit.booking is None:
+            return deposit
+        if deposit.booking.status not in (Booking.Status.CONFIRMED, Booking.Status.IN_PROGRESS):
+            return deposit
+        try:
+            return authorize_deposit(deposit)
+        except Exception as exc:  # noqa: BLE001 - never break the payment that confirmed the booking
+            logger.exception('Deposit %s: could not place the hold at once', deposit_id)
+            alert_admins('Deposit hold error (place)', f'Deposit {deposit_id} for booking {deposit.booking_id}: '
+                         f'{exc}. The sweep will try again.', deposit_id=deposit_id)
+            return deposit
 
 
 def authorize_deposit(deposit: Deposit) -> Deposit:
@@ -1207,6 +1229,8 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
     if booking is None or payment is None:
         return deposit
     customer_id = booking.user.stripe_customer_id
+    if not customer_id and test_payments_active():
+        customer_id = _get_gateway_adapter(payment.gateway).ensure_customer(user=booking.user)
     if not (customer_id and payment.payment_method_id):
         deposit.status = Deposit.Status.FAILED
         deposit.last_error = 'No saved card for the deposit hold.'
@@ -1244,6 +1268,10 @@ def authorize_deposit(deposit: Deposit) -> Deposit:
     deposit.save()
     if first_hold:
         _notify(booking.user, 'deposit_held', booking_id=booking.id, amount=str(deposit.amount), currency=deposit.currency)
+    if booking.status == Booking.Status.CONFIRMED:
+        from trips.services import start_trip_if_ready
+
+        start_trip_if_ready(booking)  # both sides may already have recorded the pickup
     if old_intent and old_intent != intent['id']:
         try:
             adapter.cancel_intent(old_intent, idempotency_key=f'deposit-{deposit.id}-release-{old_intent}')
@@ -1297,6 +1325,41 @@ def release_deposit_for_booking(booking: Booking) -> None:
     deposit = Deposit.objects.filter(booking=booking).first()
     if deposit and deposit.status in (Deposit.Status.SCHEDULED, Deposit.Status.AUTHORIZED, Deposit.Status.FAILED):
         release_deposit(deposit)
+
+
+def replace_deposit_card(booking: Booking, *, user, payment_method_id: str) -> Deposit:
+    """The renter gives another card after a failed deposit hold. The hold is tried again at once, up to the
+    pickup time."""
+    if booking.user_id != getattr(user, 'id', None):
+        raise PaymentError('Only the renter can change the card for the deposit.')
+    if not payment_method_id:
+        raise PaymentError('Choose a card.')
+    with transaction.atomic():
+        deposit = Deposit.objects.select_for_update(of=('self',)).select_related('booking', 'payment').filter(
+            booking=booking).first()
+        if deposit is None or deposit.status not in (Deposit.Status.FAILED, Deposit.Status.SCHEDULED):
+            raise PaymentError('The deposit does not need another card.')
+        if booking.status != Booking.Status.CONFIRMED or timezone.now() >= booking.start_at:
+            raise PaymentError('The pickup time has passed. Contact the owner or support.')
+        if deposit.payment is None:
+            raise PaymentError('There is no payment to attach the card to.')
+        Payment.objects.filter(pk=deposit.payment_id).update(payment_method_id=payment_method_id,
+                                                             updated_at=timezone.now())
+        deposit.payment.payment_method_id = payment_method_id
+        deposit.status = Deposit.Status.SCHEDULED
+        deposit.authorize_after = timezone.now()
+        deposit.last_error = ''
+        deposit.save(update_fields=['status', 'authorize_after', 'last_error', 'updated_at'])
+    return place_deposit_now(deposit.pk)
+
+
+def deposit_missing_at_pickup(booking: Booking) -> bool:
+    """The pickup time came and the deposit hold is still not in place: the owner may cancel without penalty."""
+    if not booking.deposit_amount or booking.deposit_amount <= 0:
+        return False
+    deposit = Deposit.objects.filter(booking=booking).first()
+    held = deposit is not None and deposit.status == Deposit.Status.AUTHORIZED
+    return booking.status == Booking.Status.CONFIRMED and timezone.now() >= booking.start_at and not held
 
 
 def capture_deposit(deposit: Deposit, *, amount: Decimal, approved_by) -> Deposit:

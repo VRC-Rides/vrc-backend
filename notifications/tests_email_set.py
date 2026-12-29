@@ -264,9 +264,17 @@ class NewTriggersTests(StripeMixin, APITestCase):
         booking = create_booking(user=self.renter, vehicle=self.vehicle, start_at=start, end_at=start + timedelta(days=2))
         Booking.objects.filter(pk=booking.pk).update(status=Booking.Status.CONFIRMED)
         booking.refresh_from_db()
-        record_check(booking=booking, user=self.renter, kind=TripCheck.Kind.CHECK_IN, odometer=1000, fuel_level=50)
+        from trips.tests import png
+
+        def three():
+            return dict(photos=[png('a.png'), png('b.png'), png('c.png')], photo_kinds=['car', 'car', 'odometer'])
+
+        record_check(booking=booking, user=self.renter, kind=TripCheck.Kind.CHECK_IN, odometer=1000, fuel_level=50,
+                     **three())
+        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_IN, confirm=True)
         booking.refresh_from_db()
-        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_OUT, odometer=1200, fuel_level=40)
+        record_check(booking=booking, user=self.owner, kind=TripCheck.Kind.CHECK_OUT, odometer=1200, fuel_level=40,
+                     early_return_ok=True, **three())
         events = self.events()
         self.assertIn(('check_in_done', self.owner.email), events)
         self.assertIn(('return_done', self.renter.email), events)

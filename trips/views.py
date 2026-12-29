@@ -32,18 +32,50 @@ class DamageClaimViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, Gener
         return queryset.filter(Q(booking__user=user) | Q(booking__vehicle__organization_id__in=org_ids_for(user)))
 
     @action(detail=True, methods=['post'])
+    def answer(self, request, pk=None):
+        """The renter answers the claim with text and photos."""
+        from .serializers import DamageAnswerSerializer
+        from .services import answer_damage_claim
+
+        claim = self.get_object()
+        payload = {'text': request.data.get('text'), 'photos': request.FILES.getlist('photos')}
+        data = DamageAnswerSerializer(data=payload)
+        data.is_valid(raise_exception=True)
+        try:
+            claim = answer_damage_claim(claim=claim, user=request.user, text=data.validated_data['text'],
+                                        photos=data.validated_data.get('photos', []))
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(self.get_serializer(claim).data)
+
+    @action(detail=True, methods=['get'])
+    def preview(self, request, pk=None):
+        """What a decision means in money, before an admin confirms it."""
+        from .services import claim_outcome
+
+        if not is_admin(request.user):
+            raise PermissionDenied()
+        claim = self.get_object()
+        try:
+            result = claim_outcome(claim, request.query_params.get('outcome', ''), request.query_params.get('amount'))
+        except (BookingError, ArithmeticError, ValueError) as exc:
+            raise ValidationError(str(exc)) from exc
+        from decimal import Decimal
+
+        return Response({k: f'{v.quantize(Decimal("0.01"))}' if isinstance(v, Decimal) else str(v)
+                         for k, v in result.items()})
+
+    @action(detail=True, methods=['post'])
     def decide(self, request, pk=None):
         if not is_admin(request.user):
             raise PermissionDenied()
         claim = self.get_object()
         data = DamageDecisionSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        v = data.validated_data
         try:
-            claim = decide_damage_claim(
-                claim=claim, admin=request.user, approve=data.validated_data['approve'],
-                capture_amount=data.validated_data.get('capture_amount') or 0,
-                note=data.validated_data.get('note', ''),
-            )
+            claim = decide_damage_claim(claim=claim, admin=request.user, outcome=v['outcome'], amount=v.get('amount'),
+                                        reason=v['reason'])
         except BookingError as exc:
             raise ValidationError(str(exc)) from exc
         return Response(self.get_serializer(claim).data)

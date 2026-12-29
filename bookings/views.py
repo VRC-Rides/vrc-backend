@@ -4,7 +4,7 @@ from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date, parse_datetime
 from rest_framework import mixins, status
 from rest_framework.decorators import action
-from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
@@ -246,14 +246,20 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
 
     @action(detail=True, methods=['get', 'post'])
     def checks(self, request, pk=None):
+        """Pickup and return records. POST: record yours (photos of the car and the odometer), or confirm the other
+        side's record with confirm=true."""
         from trips.serializers import TripCheckInputSerializer, TripCheckSerializer
         from trips.services import record_check
 
         booking = self._get_for_action(pk)
         if request.method == 'POST':
-            data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
-            payload = {k: data.get(k) for k in ('kind', 'odometer', 'fuel_level', 'notes') if data.get(k) is not None}
+            data = request.data
+            payload = {k: data.get(k) for k in ('kind', 'odometer', 'fuel_level', 'notes', 'confirm',
+                                                'early_return_ok') if data.get(k) not in (None, '')}
             payload['photos'] = request.FILES.getlist('photos')
+            kinds = data.getlist('photo_kinds') if hasattr(data, 'getlist') else data.get('photo_kinds')
+            if kinds:
+                payload['photo_kinds'] = kinds
             serializer = TripCheckInputSerializer(data=payload)
             serializer.is_valid(raise_exception=True)
             try:
@@ -262,6 +268,54 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
                 raise ValidationError(str(exc)) from exc
             return Response(TripCheckSerializer(check).data, status=status.HTTP_201_CREATED)
         return Response(TripCheckSerializer(booking.checks.prefetch_related('photos'), many=True).data)
+
+    @action(detail=True, methods=['post'], url_path='accept_difference')
+    def accept_difference(self, request, pk=None):
+        from trips.serializers import TripCheckSerializer
+        from trips.services import accept_difference
+
+        booking = self._get_for_action(pk)
+        try:
+            check = accept_difference(booking=booking, user=request.user, kind=request.data.get('kind', ''))
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(TripCheckSerializer(check).data)
+
+    @action(detail=True, methods=['post'], url_path=r'checks/(?P<check_id>\d+)/correct')
+    def correct_check(self, request, pk=None, check_id=None):
+        from trips.models import TripCheck
+        from trips.serializers import ReadingCorrectionSerializer, TripCheckSerializer
+        from trips.services import correct_reading
+
+        booking = self._get_for_action(pk)
+        check = TripCheck.objects.filter(booking=booking, pk=check_id).first()
+        if check is None:
+            raise NotFound()
+        data = ReadingCorrectionSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        try:
+            check = correct_reading(check=check, user=request.user, **data.validated_data)
+        except BookingError as exc:
+            raise ValidationError(str(exc)) from exc
+        return Response(TripCheckSerializer(check).data)
+
+    @action(detail=True, methods=['post'], url_path='deposit_card')
+    def deposit_card(self, request, pk=None):
+        """After a failed deposit hold, the renter gives another card and the hold is tried again at once."""
+        from payments.services import PaymentError, replace_deposit_card, test_payments_active
+
+        booking = self._get_for_action(pk)
+        method = request.data.get('payment_method_id') or ''
+        if test_payments_active() and request.data.get('test_outcome') in ('approve', 'decline'):
+            # QA only: "Test payment, no real money" stands in for a card form.
+            method = 'pm_test_card' if request.data['test_outcome'] == 'approve' else 'pm_test_decline'
+        try:
+            deposit = replace_deposit_card(booking, user=request.user, payment_method_id=method)
+        except PaymentError as exc:
+            raise ValidationError(str(exc)) from exc
+        booking.refresh_from_db()
+        return Response({'deposit_status': deposit.status if deposit else None,
+                         'booking': BookingSerializer(booking, context=self.get_serializer_context()).data})
 
     @action(detail=True, methods=['post'], url_path='damage_claim')
     def damage_claim(self, request, pk=None):

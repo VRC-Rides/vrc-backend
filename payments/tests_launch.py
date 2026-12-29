@@ -400,8 +400,8 @@ class DepositReauthFailureTests(MoneyBase):
                 raise RuntimeError('unexpected')
             return real(deposit)
 
-        with patch('payments.tasks.authorize_deposit', side_effect=flaky), \
-                patch('payments.tasks.alert_admins') as alert:
+        with patch('payments.services.authorize_deposit', side_effect=flaky), \
+                patch('payments.services.alert_admins') as alert:
             manage_deposits()
         self.assertEqual(Deposit.objects.get(booking=second).status, Deposit.Status.AUTHORIZED)
         alert.assert_called_once()
