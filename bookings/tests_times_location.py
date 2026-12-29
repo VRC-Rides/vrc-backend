@@ -202,7 +202,7 @@ class SuggestionTests(Base):
         self.assertNotIn(self.car.id, ids)
         first = r.data['alternatives'][0]
         self.assertEqual(first['total'], '240.00')
-        self.assertTrue(first['distance_text'].endswith('away'))
+        self.assertTrue(first['distance_text'].endswith('from this car'))
         self.assertNotIn('address_line', first)
 
     def test_a_fully_booked_car_costs_a_few_queries_not_hundreds(self):

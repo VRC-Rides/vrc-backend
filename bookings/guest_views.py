@@ -76,7 +76,7 @@ def suggestions(request, vehicle, start_at, end_at) -> dict:
     from .availability import free_alternatives, nearest_windows
 
     cars = free_alternatives(vehicle, start_at, end_at)
-    data = VehiclePublicSerializer(cars, many=True, context={'request': request, 'distance_suffix': 'away'}).data
+    data = VehiclePublicSerializer(cars, many=True, context={'request': request, 'distance_suffix': 'from this car'}).data
     for row, car in zip(data, cars):
         row['total'] = car.quote_total
     return {'nearest': nearest_windows(vehicle, start_at, end_at), 'alternatives': data}
@@ -135,6 +135,10 @@ class CheckoutView(APIView):
         }
         image = vehicle.images.first()
         preview = SimpleNamespace(currency=quote.currency, total_amount=quote.total)
+        # What a booking made now would wait for: the owner (request cars), the license, the renter's insurance.
+        doc_waits = ((['license'] if self_drive and (licence is None or licence.status != DriverLicense.Status.APPROVED)
+                      else []) + (['insurance'] if needs['insurance'] else []))
+        waits = ([] if vehicle.instant_book else ['owner']) + doc_waits
         return Response({
             'vehicle': {'id': vehicle.id, 'name': vehicle.name, 'city': vehicle.city, 'instant_book': vehicle.instant_book,
                         'drive_mode': vehicle.drive_mode, 'min_renter_age': vehicle.min_renter_age,
@@ -150,10 +154,12 @@ class CheckoutView(APIView):
             'pickup_hours': {'start': vehicle.pickup_hours_start.strftime('%H:%M'),
                              'end': vehicle.pickup_hours_end.strftime('%H:%M')},
             'needs': needs, 'have': have,
-            'hold_text': hold_text(preview),
-            'approval_text': ('The owner approves each request. We charge your card only after they accept and your '
-                              'documents are approved.') if not vehicle.instant_book else
-                             'Booked instantly once your documents are approved.',
+            'hold_text': hold_text(preview, waits),
+            'approval_text': ('The owner approves each request. We charge your card only after they accept'
+                              + (' and your documents are approved.' if doc_waits else '.'))
+                             if not vehicle.instant_book else
+                             ('Instant booking: no owner approval.'
+                              + (' Confirmed once your documents are approved.' if doc_waits else '')),
             'payment_window_minutes': settings.BOOKING_PAYMENT_WINDOW_MINUTES,
             'qa_tools': guest.qa_tools_on(),
         })

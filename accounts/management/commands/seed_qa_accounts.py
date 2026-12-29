@@ -27,6 +27,20 @@ ROLES = ('admin', 'owner', 'renter')
 QA_REG_PREFIX = 'QA-OWNER-'
 
 
+def retire_copied_demo_cars() -> int:
+    """The QA owner's garage holds copies of three demo cars; the demo originals come off the site so no car is
+    listed twice. They are only hidden (is_active False): their bookings, payments and messages stay as they are.
+    Returns how many were hidden."""
+    from assets.models import Vehicle
+
+    hidden = 0
+    for copy in Vehicle.objects.filter(registration_number__startswith=QA_REG_PREFIX):
+        hidden += Vehicle.objects.filter(
+            registration_number__startswith='DEMO-', is_active=True, year=copy.year, make=copy.make,
+            model=copy.model, city=copy.city, country=copy.country).update(is_active=False)
+    return hidden
+
+
 def refuse_reason() -> str | None:
     if not qa_accounts_allowed():
         return f'Refusing to make QA accounts on {settings.ENVIRONMENT!r}: QA site and development only.'
@@ -62,6 +76,7 @@ class Command(BaseCommand):
             org = demo.verified_org(owner, 'VRC Rides QA garage', 'US', admin)
             demo.licence(renter, admin)
             cars = self.owner_cars(org)
+            retire_copied_demo_cars()
             self.owner_listings(org, cars)
         # Activity runs through the real booking and payment code, outside the seeding transaction.
         with muted():

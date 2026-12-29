@@ -58,14 +58,14 @@ class BookingEmailTests(TrustBase):
             booking = create_booking(user=self.renter, vehicle=self.request_car, start_at=start,
                                      end_at=start + timedelta(days=2))
         step = one(self, self.renter, 'add your card')
-        self.assertIn('charge it only when your booking is approved', step.body)
+        self.assertIn('You are charged only when the owner approves', step.body)
         self.assertEqual(sent_to(self.owner), [])  # the owner is not bothered before the card is held
 
         mail.outbox.clear()
         with self.run_commit():
             self.hold(booking)
         held = one(self, self.renter, 'Card held')
-        self.assertIn('You are charged only when your booking is approved', held.body)
+        self.assertIn("You are charged only after the owner's approval", held.body)
         self.assertIn("the owner's approval", held.body)
         asked = one(self, self.owner, 'New booking request')
         self.assertIn("card is held", asked.body)

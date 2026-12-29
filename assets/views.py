@@ -344,7 +344,7 @@ class VehicleViewSet(ModelViewSet):
     @action(detail=True, methods=['get'])
     def similar(self, request, pk=None):
         """Public: up to 4 other listed cars, nearest first (within 160 km), then the same era, then the rest."""
-        from vrcrides.geocoding import order_similar
+        from vrcrides.geocoding import haversine_km, order_similar
 
         car = get_object_or_404(publicly_listed(self._base()), pk=pk)
         source = (float(car.approx_latitude), float(car.approx_longitude)) if car.approx_latitude is not None else None
@@ -354,12 +354,24 @@ class VehicleViewSet(ModelViewSet):
         picked = order_similar(source, car.era, [
             (pk, (float(lat), float(lng)) if lat is not None else None, era) for pk, lat, lng, era in others])
         by_id = self._base().in_bulk([pk for pk, _ in picked])
+        # "From you" only when the visitor gave a place; otherwise the distance is from the car being viewed.
+        from .search import person_country, person_position
+
+        visitor = person_position(request.query_params)
         rows = []
         for pk, km in picked:
             o = by_id[pk]
+            if visitor is not None:
+                km = (haversine_km(*visitor, float(o.approx_latitude), float(o.approx_longitude))
+                      if o.approx_latitude is not None else None)
             o.distance_km = km
             rows.append(o)
-        return Response(VehiclePublicSerializer(rows, many=True, context={'request': request}).data)
+        context = {'request': request}
+        if visitor is None:
+            context['distance_suffix'] = 'from this car'
+        else:
+            context['distance_country'] = person_country(request.query_params)
+        return Response(VehiclePublicSerializer(rows, many=True, context=context).data)
 
     @action(detail=True, methods=['get'])
     def availability(self, request, pk=None):
