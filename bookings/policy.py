@@ -78,3 +78,27 @@ def preview_refund(booking, *, cancelled_by: str, now=None) -> RefundPreview:
     if payment is None:
         rule = 'Nothing has been charged yet: no refund needed.'
     return RefundPreview(percent=percent, amount=amount, paid=paid, currency=booking.currency, rule=rule)
+
+
+def late_pickup_text(*, policy: str, start_at, currency: str, deposit, now=None) -> str:
+    """For a pickup closer than the deposit lead time: the deposit is held now and what canceling returns, from
+    the real policy. Empty for a pickup further away (or already past)."""
+    from datetime import timedelta as _td
+
+    from django.conf import settings
+
+    from notifications.emails import money_text
+
+    now = now or timezone.now()
+    lead = settings.DEPOSIT_AUTH_LEAD_HOURS
+    if not (now < start_at < now + _td(hours=lead)):
+        return ''
+    percent, _rule = refund_percent(policy=policy, start_at=start_at, cancelled_by='renter', now=now)
+    if percent <= 0:
+        cancel = 'canceling returns no refund'
+    else:
+        cancel = f'canceling returns {percent.quantize(Decimal("1")) if percent == percent.to_integral_value() else percent}% of what you paid'
+    if deposit and Decimal(str(deposit)) > 0:
+        return (f'Pickup is less than {lead} hours away. We hold the {money_text(currency, deposit)} deposit on your '
+                f'card now, and {cancel}.')
+    return f'Pickup is less than {lead} hours away, so {cancel}.'

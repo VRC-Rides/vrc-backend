@@ -24,6 +24,7 @@ from zoneinfo import ZoneInfo
 
 from django.conf import settings
 
+from .policy import late_pickup_text
 from .tax import compute_tax
 
 CENTS = Decimal('0.01')
@@ -86,6 +87,8 @@ class Quote:
     timezone: str
     start_at: str
     end_at: str
+    # Set when pickup is under the deposit lead time: the deposit is held now and what canceling returns.
+    late_pickup_text: str = ''
     # Legacy keys kept for older clients.
     base_price: str = ''
     day_rule_text: str = DAY_RULE_TEXT
@@ -167,6 +170,8 @@ def compute_quote(*, vehicle, start_at, end_at, package=None) -> Quote:
         start_at=start_at.isoformat(),
         end_at=end_at.isoformat(),
         base_price=str(_q(daily)),
+        late_pickup_text=late_pickup_text(policy=vehicle.cancellation_policy, start_at=start_at,
+                                          currency=vehicle.currency, deposit=vehicle.security_deposit or 0),
     )
 
 
