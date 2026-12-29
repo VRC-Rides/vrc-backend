@@ -2,6 +2,7 @@
 
 QA site and development only; the address must be on the QA_EMAIL_ALLOW list. Sample data is made up."""
 
+import time
 from pathlib import Path
 
 from django.conf import settings
@@ -17,6 +18,8 @@ class Command(BaseCommand):
         parser.add_argument('--to', required=True, help='Recipient; must be in QA_EMAIL_ALLOW.')
         parser.add_argument('--only', type=int, help='Send only sample number N.')
         parser.add_argument('--dry-run', action='store_true', help='Render and list; send nothing.')
+        parser.add_argument('--pause', type=float, default=4.0,
+                            help='Seconds to wait between emails, so they go out slowly (default 4).')
         parser.add_argument('--out', help='Folder to write each email as HTML (and text) for preview.')
         parser.add_argument('--image-url', help='Car photo to show in the samples (default: a QA car in this database).')
 
@@ -41,6 +44,8 @@ class Command(BaseCommand):
                 (out_dir / f'{stem}.html').write_text(s['html'], encoding='utf-8')
                 (out_dir / f'{stem}.txt').write_text(f"{s['subject']}\n\n{s['text']}", encoding='utf-8')
             if not opts['dry_run']:
+                if sent and opts['pause'] > 0:
+                    time.sleep(opts['pause'])
                 send_sample(s, to)
                 sent += 1
             self.stdout.write(f"{s['subject']}  ({s['audience']}, {s['status']})")

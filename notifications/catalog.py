@@ -26,7 +26,9 @@ CATALOG = [
     ('Any account', 'account_deleted', NEW, 'Account deletion finished. Goes to the address the account had.', {}),
     ('Guest', 'guest_trip_link', EXISTS, 'A guest booking is made, or the guest asks for the link again.', {'vehicle_name': CAR}),
     ('Guest', 'guest_keep_trip', EXISTS, 'After a guest trip, offers to keep the trip in an account.', {'has_account': False}),
-    ('Renter', 'booking_created', EXISTS, 'Booking started: add a card within the payment window.', {}),
+    ('Renter', 'booking_created', EXISTS, 'Booking started: add a card within the payment window.',
+     {'charge_note': "We hold $612.40 now and charge it once your driver's license is checked. "
+                     'No owner approval is needed.'}),
     ('Renter', 'booking_held', EXISTS, 'Card held; waiting for the owner and/or document checks.', {'waiting_for': "the owner's approval and your driver's license check"}),
     ('Renter', 'booking_owner_approved', EXISTS, 'The owner approved; documents still pending.', {}),
     ('Renter', 'booking_accepted', EXISTS, 'Owner accepted a request; pay within the window.', {'payment_minutes': 30}),

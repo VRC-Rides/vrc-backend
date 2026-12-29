@@ -89,7 +89,7 @@ def payment_succeeded(ctx: dict) -> tuple[str, str]:
     subject = f"Booking #{ctx['booking_id']} is confirmed"
     body = (
         f"{_greeting(ctx)}\n\n"
-        f"Your booking #{ctx['booking_id']} is approved and confirmed. We charged the {ctx.get('amount')} "
+        f"Your booking #{ctx['booking_id']} is confirmed. We charged the {ctx.get('amount')} "
         f"held on your card.\n\n"
         f"{INSURANCE_NOTE}\n\n"
         f"{_frontend('/dashboard/bookings/' + str(ctx['booking_id']))}\n\n"
@@ -202,9 +202,9 @@ SIMPLE = {
     "guest_keep_trip": ("Keep your VRC Rides trips", "{keep_text}", "/dashboard/bookings/{booking_id}"),
     "booking_held": ("Card held for booking #{booking_id}", "We hold {amount} on your card for {vehicle_name}, {start_date} to {end_date}. You are charged only after {waiting_for}. If that is not done by {deadline}, the hold is released and nothing is charged.", "/dashboard/bookings/{booking_id}"),
     "booking_owner_approved": ("The owner approved booking #{booking_id}", "The owner approved your booking for {vehicle_name}. We charge the held amount once your documents are approved.", "/dashboard/bookings/{booking_id}"),
-    "booking_hold_expired": ("Booking not approved in time: {vehicle_name}", "Your booking for {vehicle_name} ({start_date} to {end_date}) was not approved in time. You were not charged: the hold on your card is released (your bank may take a few days to show it).", "/vehicles"),
+    "booking_hold_expired": ("Booking not confirmed in time: {vehicle_name}", "Your booking for {vehicle_name} ({start_date} to {end_date}) was not confirmed in time. You were not charged: the hold on your card is released (your bank may take a few days to show it).", "/vehicles"),
     "owner_booking_held": ("New booking: {vehicle_name}", "A renter booked {vehicle_name} for {start_date} to {end_date} and the card is held. It is confirmed once their documents are approved (by {deadline}).", "/dashboard/bookings/{booking_id}"),
-    "owner_booking_expired": ("Booking request expired: {vehicle_name}", "The booking for {vehicle_name} ({start_date} to {end_date}) was not approved in time, so the renter's card hold was released and the dates are free again.", "/dashboard/bookings/{booking_id}"),
+    "owner_booking_expired": ("Booking request expired: {vehicle_name}", "The booking for {vehicle_name} ({start_date} to {end_date}) was not confirmed in time, so the renter's card hold was released and the dates are free again.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_confirmed": ("Booking #{booking_id} confirmed", "A renter paid for booking #{booking_id}: {vehicle_name}, {start_date} to {end_date}. Your payout of {amount} will be sent {payout_hours} hours after the trip ends.", "/dashboard/bookings/{booking_id}"),
     "owner_booking_cancelled": ("Booking #{booking_id} canceled", "{cancelled_by_text} booking #{booking_id} for {vehicle_name} ({start_date} to {end_date}).{reason_line}", "/dashboard/bookings/{booking_id}"),
     "payout_sent": ("Payout sent: {amount}", "We sent {amount} for booking #{booking_id} to your Stripe account.", "/dashboard/payouts"),
