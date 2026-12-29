@@ -77,6 +77,8 @@ set_line .env API_DOMAIN "$API_DOMAIN"
 set_line backend.env ALLOWED_HOSTS "$API_DOMAIN"
 set_line backend.env CORS_ALLOWED_ORIGINS "https://$WEB_DOMAIN"
 set_line backend.env FRONTEND_BASE_URL "https://$WEB_DOMAIN"
+# Photos (media) are served by the API: emails link car photos there.
+set_line backend.env PUBLIC_API_URL "https://$API_DOMAIN"
 set_line backend.env COOKIE_DOMAIN ".$WEB_DOMAIN"
 set_line backend.env DEFAULT_FROM_EMAIL "VRC Rides QA <no-reply@vrcrides.com>"
 # Real email through Amazon SES (the VM's role), ONLY to the QA allow list (SSM qa-email-allow); every other
