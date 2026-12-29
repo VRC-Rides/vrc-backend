@@ -15,7 +15,10 @@ class Command(BaseCommand):
     help = 'Send a numbered sample of every email to an allowed QA address.'
 
     def add_arguments(self, parser):
-        parser.add_argument('--to', required=True, help='Recipient; must be in QA_EMAIL_ALLOW.')
+        who = parser.add_mutually_exclusive_group(required=True)
+        who.add_argument('--to', help='Recipient; must be in QA_EMAIL_ALLOW.')
+        who.add_argument('--to-allowed', type=int, metavar='N',
+                         help='Send to address number N of QA_EMAIL_ALLOW, so no address shows in a public log.')
         parser.add_argument('--only', type=int, help='Send only sample number N.')
         parser.add_argument('--dry-run', action='store_true', help='Render and list; send nothing.')
         parser.add_argument('--pause', type=float, default=4.0,
@@ -27,6 +30,12 @@ class Command(BaseCommand):
         if settings.ENVIRONMENT not in ('staging', 'development'):
             raise CommandError('Sample emails can only be sent from the QA site or a development machine.')
         to = (opts['to'] or '').strip().lower()
+        if opts.get('to_allowed'):
+            n = opts['to_allowed']
+            if not 1 <= n <= len(settings.QA_EMAIL_ALLOW):
+                raise CommandError(f'There is no address #{n} on the QA email allow list.')
+            to = settings.QA_EMAIL_ALLOW[n - 1]
+            self.stdout.write(f"Sending to address #{n} ({to.rsplit('@', 1)[-1]})")
         if not opts['dry_run'] and to not in settings.QA_EMAIL_ALLOW:
             raise CommandError(f'{to} is not on the QA email allow list (QA_EMAIL_ALLOW).')
         samples = build_samples(opts.get('image_url'))
