@@ -6,6 +6,7 @@ from adminops.audit import record
 from adminops.history_text import action_label, change_text
 from adminops.models import AuditLog
 from trips.tests import TrustBase
+from vrcrides.testing import make_user
 
 
 class HistoryWordsTests(TrustBase):
@@ -113,3 +114,40 @@ class AlertListTests(TrustBase):
         self.client.force_authenticate(self.renter)
         self.assertEqual(self.client.get(reverse('admin_alerts')).status_code, 403)
         self.assertEqual(self.client.post(reverse('admin_alert_action', args=[a.id, 'done'])).status_code, 403)
+
+
+class BookingCaseTests(TrustBase):
+    def test_case_has_conversation_records_claims_and_a_timeline(self):
+        from django.core.files.base import ContentFile
+
+        from messaging.models import Message
+        from messaging.services import conversation_for_booking
+        from trips.models import DamageClaim, TripCheck, TripPhoto
+
+        booking = self.book()
+        conv = conversation_for_booking(booking, self.renter)
+        Message.objects.create(conversation=conv, sender=self.renter, body='Can I pick up early?')
+        Message.objects.create(conversation=conv, sender=self.owner, body='Yes, at nine.')
+        check = TripCheck.objects.create(booking=booking, kind='check_in', party='owner', recorded_by=self.owner,
+                                         odometer=1000, fuel_level=80)
+        photo = TripPhoto(check_record=check, kind='car')
+        photo.image.save('a.png', ContentFile(b'x'), save=True)
+        DamageClaim.objects.create(booking=booking, opened_by=self.owner, description='Dent',
+                                   amount_requested='50.00')
+        record(actor=self.admin, action='booking.cancel', obj=booking, before='confirmed', after='canceled')
+        self.client.force_authenticate(self.admin)
+        data = self.client.get(reverse('admin_booking_case', args=[booking.pk])).json()
+        self.assertEqual([m['body'] for m in data['conversation']], ['Can I pick up early?', 'Yes, at nine.'])
+        self.assertEqual([m['role'] for m in data['conversation']], ['renter', 'owner'])
+        self.assertEqual(data['records'][0]['photos'], [{'id': photo.pk, 'kind': 'car'}])
+        self.assertEqual(data['claims'][0]['status'], 'open')
+        texts = [t['text'] for t in data['timeline']]
+        self.assertTrue(any(t.startswith('Canceled a booking') for t in texts))
+        self.assertTrue(any('Pickup record added' in t for t in texts))
+        self.assertTrue(any('Damage claim' in t for t in texts))
+        # The private photo still opens only for the two parties and admins.
+        self.client.force_authenticate(self.admin)
+        self.assertEqual(self.client.get(f'/api/trip-photos/check/{photo.pk}/').status_code, 200)
+        self.client.force_authenticate(make_user())
+        self.assertEqual(self.client.get(f'/api/trip-photos/check/{photo.pk}/').status_code, 404)
+        self.assertEqual(self.client.get(reverse('admin_booking_case', args=[booking.pk])).status_code, 403)

@@ -579,6 +579,20 @@ class HistoryView(APIView):
         return Response(_page(request, qs, _history_row, rows=_history_rows))
 
 
+# ---------------------------------------------------------------- one booking (admin view)
+
+class BookingCaseView(APIView):
+    permission_classes = [IsConsoleAdmin]
+
+    def get(self, request, pk):
+        from bookings.models import Booking
+
+        from .booking_case import booking_case
+
+        booking = get_object_or_404(Booking.objects.select_related('vehicle__organization__owner', 'user'), pk=pk)
+        return Response(booking_case(booking))
+
+
 # ---------------------------------------------------------------- alerts
 
 class AlertsView(APIView):
