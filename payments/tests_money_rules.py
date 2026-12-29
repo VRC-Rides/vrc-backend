@@ -123,6 +123,25 @@ class MoneyRuleTests(TrustBase):
         data = self.client.get(reverse('booking-detail', args=[payment.booking_id])).data
         self.assertEqual(D(data['owner_payout_amount']), D('89.25'))
 
+    def test_refunded_comes_from_the_payments_not_a_stale_booking_field(self):
+        """Live QA: booking 32 had $420 paid and nothing refunded, yet the app said "Refunded $50" beside a $357
+        payout, because the booking row kept an old number. Everyone reads the refund from the payments."""
+        from bookings.models import Booking
+
+        payment = self.booking_86()
+        Booking.objects.filter(pk=payment.booking_id).update(refund_amount=D('50.00'))
+        for user in (self.renter, self.owner, self.admin):
+            self.client.force_authenticate(user)
+            data = self.client.get(reverse('booking-detail', args=[payment.booking_id])).data
+            self.assertEqual(D(data['refund_amount']), D('0.00'), user)
+            receipt = self.client.get(reverse('booking-receipt', args=[payment.booking_id])).data
+            self.assertEqual(D(receipt['refunded']), D('0.00'), user)
+        refund_payment(payment=payment, amount=D('105.00'), actor=self.admin)
+        Booking.objects.filter(pk=payment.booking_id).update(refund_amount=D('50.00'))
+        self.client.force_authenticate(self.renter)
+        data = self.client.get(reverse('booking-detail', args=[payment.booking_id])).data
+        self.assertEqual(D(data['refund_amount']), D('105.00'))
+
     def test_payout_totals_are_per_currency(self):
         self.booking_86()
         self.client.force_authenticate(self.owner)
