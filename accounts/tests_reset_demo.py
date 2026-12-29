@@ -44,6 +44,10 @@ class ResetDemoDataTests(TestCase):
         self.assertEqual(statuses, ['cancelled', 'completed', 'confirmed', 'requested'])
         self.assertEqual(Offer.objects.filter(made_by='seller').count(), 1)
         self.assertEqual(Conversation.objects.count(), 2)
+        # The saved-search email samples need one real saved search of a test account.
+        from marketplace.models import SavedSearch
+        saved = SavedSearch.objects.get()
+        self.assertEqual((saved.user.email, saved.kind, saved.alerts_enabled), ('renter@example.com', 'rent', True))
         bodies = list(Message.objects.values_list('body', flat=True))
         self.assertEqual(len(bodies), len(set(bodies)), 'no duplicate messages')
 
