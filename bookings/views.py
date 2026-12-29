@@ -243,6 +243,8 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
     @action(detail=True, methods=['get'])
     def receipt(self, request, pk=None):
         """Itemized receipt (renter view; owners also see commission and payout)."""
+        from payments.money import refunded
+
         booking = self._get_for_action(pk)
         role = BookingSerializer(context={'viewer': request.user}).get_viewer_role(booking)
         lines = [
@@ -261,7 +263,7 @@ class BookingViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Cr
             'currency': booking.currency,
             'lines': lines,
             'total': str(booking.total_amount),
-            'refunded': str(booking.refund_amount),
+            'refunded': str(refunded(booking)),
             'security_deposit_hold': str(booking.deposit_amount),
             'status': booking.status,
         }

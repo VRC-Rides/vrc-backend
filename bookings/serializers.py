@@ -283,7 +283,9 @@ class BookingSerializer(serializers.ModelSerializer):
         # The person who canceled reads "You canceled"; the other side reads who did.
         ended = ('You canceled this booking.' if obj.cancelled_by and obj.cancelled_by == role else
                  f'This booking was canceled{" by " + who if who else ""}.')
-        refund = obj.refund_amount or 0
+        from payments.money import refunded
+
+        refund = refunded(obj)
         if role == 'owner':
             return f'{ended}{said} No payout for this booking.' if not paid or refund >= obj.total_amount else \
                 f'{ended}{said} See Earnings for what is still paid out.'
@@ -435,6 +437,10 @@ class BookingSerializer(serializers.ModelSerializer):
     def to_representation(self, instance):
         data = super().to_representation(instance)
         role = self.get_viewer_role(instance)
+        if 'refund_amount' in data:
+            from payments.money import refunded
+
+            data['refund_amount'] = str(refunded(instance))
         if role == 'renter':
             for key in RENTER_HIDDEN:
                 data.pop(key, None)

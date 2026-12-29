@@ -97,6 +97,15 @@ def booking_split(booking) -> dict:
     return total
 
 
+def refunded(booking) -> Decimal:
+    """What was refunded to the renter, read from the payments. The booking row's own refund_amount is only a
+    copy and can be out of date; it is used only for a booking that has no payment at all."""
+    payments = list(booking.payments.all())
+    if not payments:
+        return q(booking.refund_amount or 0)
+    return sum((payment_split(p)['refunded'] for p in payments), ZERO)
+
+
 def as_text(split: dict) -> dict:
     """The same numbers as strings for an API response."""
     out = {}
