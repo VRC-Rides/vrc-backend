@@ -270,15 +270,16 @@ class BookingSerializer(serializers.ModelSerializer):
             return ('This request was not answered in time. Nothing was charged.' if role != 'owner'
                     else 'This request expired before it was answered. The dates are free again.')
         who = {'renter': 'the renter', 'owner': 'the owner', 'admin': 'VRC Rides'}.get(obj.cancelled_by or '', '')
+        # The person who canceled reads "You canceled"; the other side reads who did.
+        ended = ('You canceled this booking.' if obj.cancelled_by and obj.cancelled_by == role else
+                 f'This booking was canceled{" by " + who if who else ""}.')
         refund = obj.refund_amount or 0
         if role == 'owner':
-            return f'This booking was canceled{" by " + who if who else ""}.{said} No payout for this booking.' \
-                if not paid or refund >= obj.total_amount else \
-                f'This booking was canceled{" by " + who if who else ""}.{said} See Earnings for what is still paid out.'
+            return f'{ended}{said} No payout for this booking.' if not paid or refund >= obj.total_amount else \
+                f'{ended}{said} See Earnings for what is still paid out.'
         if not paid:
-            return f'This booking was canceled{" by " + who if who else ""}.{said} You were not charged.'
-        return (f'This booking was canceled{" by " + who if who else ""}.{said} Refund: '
-                f'{self._money(obj, refund)} to your original payment method.')
+            return f'{ended}{said} You were not charged.'
+        return f'{ended}{said} Refund: {self._money(obj, refund)} to your original payment method.'
 
     @staticmethod
     def _money(obj, amount) -> str:
