@@ -19,6 +19,8 @@ from .html_email import FOOTER_ACCOUNT, build_html
 
 TEST_DOMAINS = ('@example.com', '@vrcrides.test', '@guest.vrcrides.invalid')
 SAMPLE_NAME = 'Sam'
+# Emails about the seller's counter-offer: filled from a real counter-offer, not the buyer's first offer.
+COUNTER_EVENTS = {('Buyer', 'offer_countered'), ('Seller', 'offer_declined'), ('Seller', 'offer_expired')}
 # Events that, in the product, carry no booking: no car, times or amounts box.
 NO_BOOKING = frozenset({'welcome', 'account_deletion_requested', 'verification_submitted', 'verification_approved',
                         'verification_rejected', 'new_message', 'owner_payout_failed', 'saved_search_match'})
@@ -44,16 +46,18 @@ class Records:
         self.member = booked.filter(user__is_guest=False, status__in=(S.CONFIRMED, S.IN_PROGRESS)).first() or \
             booked.filter(user__is_guest=False).first()
         self.guest = booked.filter(user__is_guest=True).first()
-        self.offer, self.saved = self._offer(), self._saved()
+        self.offer, self.counter = self._offer('buyer'), self._offer('seller')
+        self.saved = self._saved()
 
     @staticmethod
-    def _offer():
+    def _offer(made_by: str):
+        """The newest offer of a test buyer on a test seller's listing, made by the buyer or by the seller."""
         try:
             from marketplace.models import Offer
 
             return (Offer.objects.select_related('listing', 'buyer')
-                    .filter(_test_users_q('buyer__'), _test_users_q('listing__organization__owner__'))
-                    .order_by('-created_at')
+                    .filter(_test_users_q('buyer__'), _test_users_q('listing__organization__owner__'), made_by=made_by)
+                    .order_by('-created_at', '-id')
                     .first())
         except Exception:  # noqa: BLE001
             return None
@@ -102,8 +106,8 @@ def _context_for(audience: str, event: str, extra: dict, rec: Records):
     if event.startswith('offer_') and rec.offer is not None:
         from marketplace.services import seller_user
 
-        offer = rec.offer
         seller = audience == 'Seller'
+        offer = (rec.counter or rec.offer) if (audience, event) in COUNTER_EVENTS else rec.offer
         user = seller_user(offer.listing) if seller else offer.buyer
         ctx.update(listing_title=offer.listing.title, listing_id=offer.listing_id, offer_id=offer.id,
                    amount=str(offer.amount), currency=offer.currency, side='seller' if seller else 'buyer',

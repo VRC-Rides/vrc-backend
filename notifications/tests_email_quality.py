@@ -264,6 +264,28 @@ class RealRecordTests(TestCase):
                                      expires_at=timezone.now() + timedelta(days=2))
         self.assertEqual(Records().offer, offer)
 
+    def test_counter_offer_samples_use_the_sellers_counter_offer(self):
+        """Emails about the seller's counter-offer show that counter-offer, not the buyer's first offer."""
+        from marketplace.models import Offer
+
+        from .samples import Records, _context_for
+
+        listing = self._listing()
+        first = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('16000'), currency='USD',
+                                     status=Offer.Status.COUNTERED, expires_at=timezone.now() + timedelta(days=2))
+        counter = Offer.objects.create(listing=listing, buyer=self.buyer, amount=Decimal('17500'), currency='USD',
+                                       made_by=Offer.Party.SELLER, parent=first,
+                                       expires_at=timezone.now() + timedelta(days=2))
+        rec = Records()
+        for audience, event in (('Buyer', 'offer_countered'), ('Seller', 'offer_declined'), ('Seller', 'offer_expired')):
+            user, ctx, _ = _context_for(audience, event, {}, rec)
+            self.assertEqual(ctx['offer_id'], counter.id, (audience, event))
+            self.assertEqual(ctx['amount'], '17500.00')
+        user, ctx, _ = _context_for('Seller', 'offer_received', {}, rec)
+        self.assertEqual(ctx['offer_id'], first.id)
+        parts = compose_parts('offer_expired', _context_for('Seller', 'offer_expired', {}, rec)[1], user=self.seller)
+        self.assertIn('$17,500, your counter-offer', parts['text'])
+
     def test_saved_search_lists_cars_opens_the_search_and_can_be_stopped_without_login(self):
         from marketplace.models import SavedSearch
 
