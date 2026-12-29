@@ -26,7 +26,10 @@ def compose_parts(event: str, ctx: dict, *, user=None, link_fix=None, enrich_fac
     if unsubscribe:
         # One-click unsubscribe (RFC 8058) for saved-search emails only; booking and security emails never get it.
         headers = {'List-Unsubscribe': f'<{unsubscribe}>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click'}
-    return {'subject': subject, 'text': insert_facts_text(body, facts, cars), 'html': html, 'headers': headers}
+    text = insert_facts_text(body, facts, cars)
+    if unsubscribe:
+        text += f'\n\nStop emails for this saved search: {unsubscribe}'
+    return {'subject': subject, 'text': text, 'html': html, 'headers': headers}
 
 
 def compose(event: str, ctx: dict, *, user=None, link_fix=None, enrich_facts: bool = True) -> tuple[str, str, str]:

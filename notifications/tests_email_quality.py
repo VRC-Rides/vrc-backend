@@ -265,6 +265,9 @@ class RealRecordTests(TestCase):
         self.assertIn('1979 Mercury Cougar', parts['html'])
         self.assertIn('$18,500', parts['html'])
         self.assertIn('List-Unsubscribe', parts['headers'])
+        # The plain-text part has the stop link too (mail apps that show text only).
+        self.assertIn('Stop emails for this saved search: https://api.qa.example.test/api/saved-searches/stop/?t=',
+                      parts['text'])
         url = re.search(r'href="(https://api\.qa\.example\.test/api/saved-searches/stop/[^"]+)"', parts['html']).group(1)
         path = unescape(url)[len(API):]
         self.assertEqual(self.client.get(path).status_code, 200)
