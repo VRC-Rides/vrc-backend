@@ -148,8 +148,8 @@ def is_free(vehicle, start_at, end_at, *, now=None) -> bool:
 
 
 def day_states(vehicle, first: date, last: date) -> tuple[list, dict]:
-    """(busy, {date: 'taken' | 'partial'}) for the calendar. A free day is left out. 'taken': no pickup or return
-    is possible that day (all of its pickup hours are busy or past)."""
+    """(busy, {date: 'taken' | 'partial' | 'closed'}) for the calendar. A free day is left out. 'taken': booked or
+    blocked, no pickup or return possible. 'closed': today after its pickup hours (not booked, just over)."""
     tz = tz_of(vehicle)
     start = datetime.combine(first, time.min, tzinfo=tz)
     end = datetime.combine(last + timedelta(days=1), time.min, tzinfo=tz)
@@ -163,7 +163,7 @@ def day_states(vehicle, first: date, last: date) -> tuple[list, dict]:
         free_from = max(open_at, now)
         covered = [(max(s, free_from), min(e, close_at)) for s, e in busy if s < close_at and e > free_from]
         if free_from >= close_at:
-            states[day.isoformat()] = 'taken'
+            states[day.isoformat()] = 'closed'
         elif covered:
             total = sum((e - s).total_seconds() for s, e in _merge(covered))
             states[day.isoformat()] = 'taken' if total >= (close_at - free_from).total_seconds() else 'partial'

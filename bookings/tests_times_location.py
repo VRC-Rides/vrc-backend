@@ -151,6 +151,16 @@ class TurnaroundAndTakenTests(Base):
         self.assertEqual(set(r.data['busy'][0]), {'start', 'end'})
         self.assertEqual(r.data['days'][self.day.isoformat()], 'partial')
 
+    def test_a_day_whose_pickup_hours_are_over_is_closed_not_booked(self):
+        """After today's pickup hours a free car must not show today as booked: it is closed, not taken."""
+        from unittest import mock
+
+        evening = local(self.day, 20)  # after the 18:00 close, nothing booked
+        with mock.patch('django.utils.timezone.now', return_value=evening):
+            _, states = day_states(self.car, self.day, self.day + timedelta(days=1))
+        self.assertEqual(states[self.day.isoformat()], 'closed')
+        self.assertNotIn((self.day + timedelta(days=1)).isoformat(), states)
+
     def test_owner_block_takes_whole_days(self):
         from bookings.models import BlockedDate
 
