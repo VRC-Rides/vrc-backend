@@ -18,7 +18,9 @@ from rest_framework.views import APIView
 
 from vrcrides.access import is_admin, is_super_admin
 
+from . import alerts as alert_list
 from .audit import record
+from .history_text import ObjectNames, action_label, change_text, details_text
 
 User = get_user_model()
 PAGE_SIZE = 25
@@ -43,14 +45,15 @@ def _reason(request) -> str:
     return reason[:2000]
 
 
-def _page(request, queryset, row):
+def _page(request, queryset, row, rows=None):
     try:
         page = max(1, int(request.query_params.get('page') or 1))
     except ValueError:
         page = 1
     total = queryset.count()
     items = queryset[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
-    return {'count': total, 'page': page, 'pages': max(1, -(-total // PAGE_SIZE)), 'results': [row(i) for i in items]}
+    results = rows(items) if rows else [row(i) for i in items]
+    return {'count': total, 'page': page, 'pages': max(1, -(-total // PAGE_SIZE)), 'results': results}
 
 
 def _sort(request, queryset, allowed: dict, default: str):
@@ -92,13 +95,14 @@ def menu_counts() -> dict:
              + Deposit.objects.filter(status=Deposit.Status.FAILED).count())
     return {
         'approvals': approvals,
-        'bookings': Booking.objects.filter(status__in=('requested', 'held')).count() + len(suspended_trips()),
+        'bookings': len(bookings_needing_action()),
         'claims': DamageClaim.objects.filter(status=DamageClaim.Status.OPEN).count(),
         'reports': Report.objects.filter(status=Report.Status.OPEN).count(),
         'people': User.objects.filter(suspended_at__isnull=False, is_guest=False).count(),
         'cars': _vehicles().filter(hidden_at__isnull=False).count(),
         'listings': SaleListing.objects.filter(hidden_at__isnull=False).count(),
         'money': money,
+        'alerts': alert_list.open_count(),
     }
 
 
@@ -109,6 +113,15 @@ def suspended_trips():
     return list(Booking.objects.filter(status__in=UPCOMING).filter(
         Q(user__suspended_at__isnull=False) | Q(vehicle__organization__owner__suspended_at__isnull=False)
     ).select_related('user', 'vehicle', 'vehicle__organization__owner').order_by('start_at'))
+
+
+def bookings_needing_action() -> set:
+    """Booking numbers waiting for an admin: asked for or held, plus trips of a suspended person. One booking is
+    counted once. The Bookings menu number and the "Needs action" view of the list both use this."""
+    from bookings.models import Booking
+
+    ids = set(Booking.objects.filter(status__in=('requested', 'held')).values_list('id', flat=True))
+    return ids | {b.id for b in suspended_trips()}
 
 
 class CountsView(APIView):
@@ -276,7 +289,7 @@ class PersonView(APIView):
             'claims': [{'id': c.id, 'booking': c.booking_id, 'status': c.status,
                         'amount_requested': str(c.amount_requested)} for c in claims],
             'reports_made': [{'id': r.id, 'kind': r.kind, 'status': r.status} for r in reports],
-            'history': [_history_row(a) for a in _history_for('user', user.pk)[:30]],
+            'history': _history_rows(_history_for('user', user.pk)[:30]),
         })
 
 
@@ -527,10 +540,19 @@ def _history_for(object_type, object_id):
     return AuditLog.objects.filter(object_type=object_type, object_id=str(object_id)).select_related('actor')
 
 
-def _history_row(a):
+def _history_row(a, names=None):
+    names = names or ObjectNames([a])
     return {'id': a.id, 'when': a.created_at, 'actor': _name(a.actor) if a.actor else 'System',
-            'actor_id': str(a.actor_id) if a.actor_id else None, 'action': a.action, 'object_type': a.object_type,
-            'object_id': a.object_id, 'before': a.before, 'after': a.after, 'reason': a.reason}
+            'actor_id': str(a.actor_id) if a.actor_id else None, 'action': a.action,
+            'action_text': action_label(a.action), 'object_type': a.object_type, 'object_id': a.object_id,
+            'object': names.get(a.object_type, a.object_id), 'before': a.before, 'after': a.after,
+            'change': change_text(a.before, a.after), 'details': details_text(a.metadata), 'reason': a.reason}
+
+
+def _history_rows(entries):
+    entries = list(entries)
+    names = ObjectNames(entries)
+    return [_history_row(a, names) for a in entries]
 
 
 class HistoryView(APIView):
@@ -551,7 +573,50 @@ class HistoryView(APIView):
         if p.get('actor'):
             qs = qs.filter(Q(actor__email__icontains=p['actor']) | Q(actor__first_name__icontains=p['actor']))
         qs = _sort(request, qs, {'when': 'created_at'}, '-when')
-        return Response(_page(request, qs, _history_row))
+        return Response(_page(request, qs, _history_row, rows=_history_rows))
+
+
+# ---------------------------------------------------------------- one booking (admin view)
+
+class BookingCaseView(APIView):
+    permission_classes = [IsConsoleAdmin]
+
+    def get(self, request, pk):
+        from bookings.models import Booking
+
+        from .booking_case import booking_case
+
+        booking = get_object_or_404(Booking.objects.select_related('vehicle__organization__owner', 'user'), pk=pk)
+        return Response(booking_case(booking))
+
+
+# ---------------------------------------------------------------- alerts
+
+class AlertsView(APIView):
+    permission_classes = [IsConsoleAdmin]
+
+    def get(self, request):
+        state = request.query_params.get('state') or 'open'
+        qs = alert_list.alert_queryset().select_related('state')
+        if state == 'open':
+            qs = qs.exclude(state__done_at__isnull=False)
+        elif state == 'done':
+            qs = qs.filter(state__done_at__isnull=False)
+        data = _page(request, qs, alert_list.alert_row)
+        data['open_count'] = alert_list.open_count()
+        return Response(data)
+
+
+class AlertActionView(APIView):
+    permission_classes = [IsConsoleAdmin]
+
+    def post(self, request, pk, verb):
+        if verb not in ('read', 'done', 'reopen'):
+            raise ValidationError('Unknown action.')
+        alert = get_object_or_404(alert_list.alert_queryset(), pk=pk)
+        alert_list.mark(alert, verb, request.user)
+        alert = alert_list.alert_queryset().select_related('state').get(pk=pk)
+        return Response({**alert_list.alert_row(alert), 'open_count': alert_list.open_count()})
 
 
 # ---------------------------------------------------------------- admin team (super admins only)

@@ -84,9 +84,18 @@ def _admin_filters(queryset, params):
                 queryset = queryset.filter(**{lookup: date.fromisoformat(value)})
             except ValueError:
                 raise ValidationError({key: 'Use a date like 2027-01-31.'})
+    view = params.get('view')
+    if view == 'attention':
+        from adminops.console import bookings_needing_action
+
+        queryset = queryset.filter(pk__in=bookings_needing_action())
+    elif view == 'current':
+        queryset = queryset.filter(status__in=('requested', 'awaiting_payment', 'held', 'confirmed', 'in_progress'))
     sort = params.get('sort')
     if sort in ADMIN_SORTS:
         queryset = queryset.order_by(*ADMIN_SORTS[sort])
+    elif view in ('current', 'attention'):
+        queryset = queryset.order_by('start_at', 'id')  # what is happening now and next comes first
     return queryset
 
 

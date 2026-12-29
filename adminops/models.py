@@ -89,3 +89,13 @@ class DocumentView(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=['admin', 'kind', 'object_id', 'field'],
                                                name='one_document_view_per_admin')]
+
+
+class AlertState(models.Model):
+    """Read and done marks for an admin alert (an AuditLog row whose action starts with "alert: "). The alert row
+    itself is never changed; this row says whether an admin has seen it and whether it is dealt with."""
+
+    alert = models.OneToOneField(AuditLog, on_delete=models.PROTECT, related_name='state')
+    read_at = models.DateTimeField(null=True, blank=True)
+    done_at = models.DateTimeField(null=True, blank=True)
+    done_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
