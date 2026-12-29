@@ -304,3 +304,20 @@ class DamageClaimFlowTests(Stage1Base):
                                {'outcome': 'full', 'reason': 'Clear photos'})
         self.assertEqual(res.status_code, 200, res.data)
         self.assertEqual(res.data['status'], 'approved')
+
+    def test_admin_sees_the_whole_case_and_the_parties_do_not(self):
+        booking = self.completed()
+        claim = open_damage_claim(booking=booking, user=self.owner, description='Dent', amount=D('300'),
+                                  photos=[png()])
+        self.client.force_authenticate(self.owner)
+        res = self.client.get(reverse('damage-claim-detail', args=[claim.id]))
+        self.assertEqual(res.status_code, 200)
+        self.assertIsNone(res.data['case'])
+        self.assertTrue(res.data['answer_due_text'])
+        self.client.force_authenticate(self.admin)
+        case = self.client.get(reverse('damage-claim-detail', args=[claim.id])).data['case']
+        self.assertEqual(case['renter']['id'], self.renter.id)
+        self.assertEqual(case['owner']['id'], self.owner.id)
+        self.assertEqual(case['deposit']['amount'], '500.00')
+        self.assertEqual(set(case['checks']['pickup']), {'renter', 'owner'})
+        self.assertEqual(case['checks']['return']['renter']['odometer'], 1200)
