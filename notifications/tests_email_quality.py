@@ -286,6 +286,26 @@ class RealRecordTests(TestCase):
         parts = compose_parts('offer_expired', _context_for('Seller', 'offer_expired', {}, rec)[1], user=self.seller)
         self.assertIn('$17,500, your counter-offer', parts['text'])
 
+    def test_admin_email_names_the_renter_and_the_deadline(self):
+        from types import SimpleNamespace
+
+        from bookings.models import Booking
+        from vrcrides.testing import days_from_now, owner_with_car
+
+        _owner, _org, car = owner_with_car()
+        start = days_from_now(10)
+        booking = Booking.objects.create(user=self.buyer, vehicle=car, start_at=start, end_at=start + timedelta(days=2),
+                                         status=Booking.Status.HELD, total_amount=Decimal('400'), currency='USD',
+                                         expires_at=timezone.now() + timedelta(hours=20))
+        parts = compose_parts('admin_alert', {'subject': 'Documents to review before a card hold expires',
+                                              'body': 'The renter\'s driver\'s license waits for review.',
+                                              'booking_id': booking.id,
+                                              'admin_path': f'/admin/approvals?tab=licenses&booking={booking.id}'},
+                              user=SimpleNamespace(pk=None, role='admin'))
+        self.assertIn('Renter: Jordan', parts['text'])
+        self.assertIn('Decide by: ', parts['text'])
+        self.assertIn(f'{SITE}/admin/approvals?tab=licenses&amp;booking={booking.id}', parts['html'])
+
     def test_saved_search_lists_cars_opens_the_search_and_can_be_stopped_without_login(self):
         from marketplace.models import SavedSearch
 
