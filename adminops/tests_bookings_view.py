@@ -1,0 +1,43 @@
+"""Admin bookings list: the default view is what is current and next; the menu number equals the filter."""
+
+from django.urls import reverse
+from django.utils import timezone
+
+from bookings.models import Booking
+from trips.tests import TrustBase
+
+
+class AdminBookingsViewTests(TrustBase):
+    def setUp(self):
+        super().setUp()
+        self.client.force_authenticate(self.admin)
+
+    def ids(self, **params):
+        data = self.client.get('/api/bookings/', {'scope': 'all', **params}).json()
+        return [b['id'] for b in (data['results'] if isinstance(data, dict) else data)]
+
+    def test_default_current_view_is_nearest_first_and_skips_finished(self):
+        far = self.book(start_days=200)
+        near = self.book(start_days=3)
+        mid = self.book(start_days=40)
+        done = self.book(start_days=60)
+        Booking.objects.filter(pk=done.pk).update(status='completed')
+        Booking.objects.filter(pk__in=[far.pk, near.pk, mid.pk]).update(status='confirmed')
+        self.assertEqual(self.ids(view='current'), [near.pk, mid.pk, far.pk])
+        self.assertIn(done.pk, self.ids(view='all'))
+
+    def test_needs_action_matches_menu_number_even_with_a_suspended_person(self):
+        a = self.book(start_days=5)
+        b = self.book(start_days=9)
+        c = self.book(start_days=12)
+        Booking.objects.filter(pk=a.pk).update(status='requested')
+        Booking.objects.filter(pk=b.pk).update(status='held')
+        Booking.objects.filter(pk=c.pk).update(status='confirmed')
+        # The renter of b is suspended: b is both held and a suspended trip, counted once.
+        # c is confirmed, and its owner is suspended: counted too.
+        self.renter.suspended_at = timezone.now()
+        self.renter.save(update_fields=['suspended_at'])
+        shown = self.ids(view='attention')
+        number = self.client.get(reverse('admin_counts')).json()['bookings']
+        self.assertEqual(number, len(shown))
+        self.assertEqual(set(shown), {a.pk, b.pk, c.pk})

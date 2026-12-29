@@ -17,6 +17,8 @@ urlpatterns = [
     path('bookings/<int:pk>/decide/', c.TripDecisionView.as_view(), name='admin_trip_decision'),
     path('payments/<int:pk>/release-payout/', c.ReleasePayoutView.as_view(), name='admin_release_payout'),
     path('history/', c.HistoryView.as_view(), name='admin_history'),
+    path('alerts/', c.AlertsView.as_view(), name='admin_alerts'),
+    path('alerts/<int:pk>/<str:verb>/', c.AlertActionView.as_view(), name='admin_alert_action'),
     path('team/', c.TeamView.as_view(), name='admin_team'),
     path('team/<uuid:pk>/<str:verb>/', c.TeamMemberView.as_view(), name='admin_team_member'),
 ]

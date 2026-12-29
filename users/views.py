@@ -173,11 +173,14 @@ class DriverLicenseViewSet(_ReviewableViewSet):
 
         from bookings.models import Booking
 
-        queryset = super().get_queryset().annotate(hold_deadline=Min(
-            'user__bookings__expires_at', filter=Q(user__bookings__status=Booking.Status.HELD,
-                                                   user__bookings__vehicle__drive_mode='self_drive')))
+        live = ('awaiting_payment', 'held', 'confirmed', 'requested')
+        queryset = super().get_queryset().annotate(
+            hold_deadline=Min('user__bookings__expires_at', filter=Q(
+                user__bookings__status=Booking.Status.HELD, user__bookings__vehicle__drive_mode='self_drive')),
+            next_pickup=Min('user__bookings__start_at', filter=Q(user__bookings__status__in=live)))
         if is_admin(self.request.user):
-            queryset = queryset.order_by(F('hold_deadline').asc(nulls_last=True), '-id')
+            queryset = queryset.order_by(F('hold_deadline').asc(nulls_last=True), F('next_pickup').asc(nulls_last=True),
+                                         '-id')
         return queryset
 
     def after_decision(self, instance, approve: bool):
