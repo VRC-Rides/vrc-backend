@@ -41,3 +41,29 @@ class AdminBookingsViewTests(TrustBase):
         number = self.client.get(reverse('admin_counts')).json()['bookings']
         self.assertEqual(number, len(shown))
         self.assertEqual(set(shown), {a.pk, b.pk, c.pk})
+
+    def test_owner_only_request_is_not_admin_work_and_overview_agrees_with_bookings(self):
+        a = self.book(start_days=5)
+        b = self.book(start_days=9)
+        Booking.objects.filter(pk=a.pk).update(status='requested')
+        Booking.objects.filter(pk=b.pk).update(status='held')
+        counts = self.client.get(reverse('admin_counts')).json()
+        self.assertEqual((counts['bookings'], counts['waiting_owner']), (1, 1))
+        self.assertEqual(self.ids(view='attention'), [b.pk])
+        self.assertEqual(self.ids(view='owner'), [a.pk])
+        overview = self.client.get(reverse('admin_overview')).json()
+        counts.pop('is_super_admin')
+        self.assertEqual(overview['counts'], counts)
+        self.assertEqual([r['id'] for r in overview['waiting_for_owner']], [a.pk])
+        self.assertIn(b.pk, [u['booking'] for u in overview['urgent']])
+        self.assertNotIn(a.pk, [u['booking'] for u in overview['urgent']])
+
+
+class AdminCurrencyTests(TrustBase):
+    def test_car_and_listing_rows_carry_their_currency(self):
+        from assets.models import Vehicle
+
+        Vehicle.objects.filter(pk=self.car.pk).update(currency='CAD')
+        self.client.force_authenticate(self.admin)
+        rows = self.client.get(reverse('admin_cars')).json()['results']
+        self.assertEqual({r['id']: r['currency'] for r in rows}[self.car.pk], 'CAD')
