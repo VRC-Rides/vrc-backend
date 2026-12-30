@@ -86,3 +86,16 @@ class SimulatorAddressTests(TestCase):
         self.assertFalse(may_use_ses('bounce@simulator.amazonses.com.example.com'))
         with mock.patch('notifications.mail.is_production', return_value=True):
             self.assertTrue(may_use_ses('someone@example.com'))
+
+
+class LateDeliveryEventTests(TestCase):
+    """A delivery notice that arrives after the complaint never hides the complaint."""
+
+    def test_delivered_after_complaint_keeps_complained(self):
+        from notifications.models import EmailDelivery
+
+        row = EmailDelivery.objects.create(message_id='m-1', recipient='x@example.com', subject='Hi')
+        ses_events.record_delivery({'mail': {'messageId': 'm-1'}, 'complaint': {}}, 'Complaint')
+        ses_events.record_delivery({'mail': {'messageId': 'm-1'}, 'delivery': {}}, 'Delivery')
+        row.refresh_from_db()
+        self.assertEqual(row.status, 'complained')

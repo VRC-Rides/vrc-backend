@@ -173,6 +173,7 @@ def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
             if 'capture_amount' in ctx:
                 ctx['capture_amount'] = str(deposit)
                 ctx['decision'] = 'approved'
+                ctx['deposit_all_taken'] = True
         else:
             if 'takeable' in ctx:
                 ctx['takeable'] = '0'

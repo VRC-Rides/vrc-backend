@@ -140,6 +140,9 @@ def record_delivery(event: dict, kind: str) -> None:
     rows = EmailDelivery.objects.filter(message_id=message_id)
     if status == 'delayed':
         rows = rows.exclude(status__in=('delivered', 'bounced', 'complained', 'rejected'))
+    elif status == 'delivered':
+        # SES may report the delivery after a complaint about the same email: keep the complaint.
+        rows = rows.exclude(status='complained')
     changed = rows.update(status=status, detail=json.dumps(detail)[:2000])
     _record_times(message_id, event, status, detail)
     row = EmailDelivery.objects.filter(message_id=message_id).first()

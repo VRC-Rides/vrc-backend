@@ -32,7 +32,8 @@ p { margin: 0 0 1em; }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4rem; }
 .brand { display: block; width: var(--badge); margin-bottom: calc(var(--badge) * -0.45); flex: none; }
 .brand img { width: 100%; filter: drop-shadow(0 4px 10px rgba(27, 23, 21, 0.25)); }
-.top nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem clamp(0.75rem, 2.5vw, 1.75rem); }
+.top nav { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.25rem clamp(0.7rem, 2.5vw, 1.75rem);
+  font-size: clamp(0.9rem, 0.85rem + 0.3vw, 1.05rem); }
 .top nav a { color: var(--text); text-decoration: none; padding: 0.5rem 0; font-weight: 500; }
 .top nav a:hover, .top nav a[aria-current="page"] { color: var(--primary); text-decoration: underline; }
 
@@ -53,6 +54,7 @@ p { margin: 0 0 1em; }
 .steps li { counter-increment: step; border-top: 2px solid var(--gold); padding-top: 1rem; }
 .steps li::before { content: counter(step); font-family: Besley, Georgia, serif; font-size: 1.5rem; color: var(--primary); display: block; margin-bottom: 0.25rem; }
 .steps p { color: var(--muted); margin: 0; }
+.steps + p { margin-top: clamp(2rem, 4vw, 3rem); }
 
 /* Legal and contact pages */
 .page { padding: calc(var(--step) + var(--badge) * 0.3) 0 var(--step); }
