@@ -75,6 +75,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
     user_email = serializers.EmailField(source='user.contact_email', read_only=True)
     # The soonest deadline of the renter's held self-drive bookings (admin list order), or null.
     hold_deadline = serializers.DateTimeField(read_only=True, default=None)
+    hold_timezone = serializers.SerializerMethodField()
     license_number = serializers.CharField(write_only=True, max_length=40)
     license_number_masked = serializers.CharField(source='masked_number', read_only=True)
     front_image = serializers.FileField(write_only=True, required=False)
@@ -90,12 +91,17 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             'id', 'user', 'user_email', 'legal_name', 'license_number', 'license_number_masked', 'issuing_country',
             'issuing_region', 'expiry_date', 'date_of_birth', 'front_image', 'back_image', 'has_front_image',
             'status', 'rejection_reason', 'submission_count', 'submitted_at', 'resubmitted_at', 'reviewed_at',
-            'hold_deadline', 'warnings', 'booking', 'duplicate_accounts',
+            'hold_deadline', 'hold_timezone', 'warnings', 'booking', 'duplicate_accounts',
         ]
         read_only_fields = [
             'id', 'user', 'user_email', 'hold_deadline', 'status', 'rejection_reason', 'submission_count', 'submitted_at',
             'resubmitted_at', 'reviewed_at',
         ]
+
+    def get_hold_timezone(self, obj):
+        """The car's zone of the held booking whose deadline `hold_deadline` is, so admin reads it in car time."""
+        held = obj.user.bookings.filter(status='held').select_related('vehicle').order_by('expires_at').first()
+        return held.vehicle.timezone if held else None
 
     def get_has_front_image(self, obj):
         return bool(obj.front_image)
@@ -117,7 +123,7 @@ class DriverLicenseSerializer(serializers.ModelSerializer):
             return None
         car = booking.vehicle
         return {'id': booking.id, 'status': booking.status, 'start_at': booking.start_at, 'end_at': booking.end_at,
-                'vehicle': f'{car.year} {car.make} {car.model}'.strip()}
+                'timezone': car.timezone, 'vehicle': f'{car.year} {car.make} {car.model}'.strip()}
 
     def get_duplicate_accounts(self, obj):
         """For admins: other accounts holding the same license number, as links to those accounts."""

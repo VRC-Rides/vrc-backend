@@ -33,6 +33,14 @@ class ApprovalsListTests(TrustBase):
         self.assertIsNotNone(by[so.id]['booking'])
         self.assertIsNone(by[no.id]['booking'])
 
+    def test_rows_carry_the_cars_time_zone(self):
+        user = make_user()
+        booking = self.book(user=user, start_days=5)
+        lic = self.make_license(user, 'ZZZ9')
+        row = {r['id']: r for r in self.rows()}[lic.id]
+        self.assertEqual(row['booking']['timezone'], booking.vehicle.timezone)
+        self.assertTrue(row['booking']['timezone'])
+
     def test_same_number_on_another_account_links_to_it(self):
         a, b = make_user(first_name='Alex', last_name='One'), make_user(first_name='Bo', last_name='Two')
         la = self.make_license(a, 'SAME123')
