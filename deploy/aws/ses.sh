@@ -89,7 +89,7 @@ echo
 echo "== SES status ($REGION)"
 ses get-email-identity --email-identity "$DOMAIN" \
   --query '{verified:VerifiedForSendingStatus,dkim:DkimAttributes.Status,mail_from:MailFromAttributes.MailFromDomainStatus}' --output text
-ses get-account --query '{production_access:ProductionAccessEnabled,sending:SendingEnabled,max_24h:SendQuota.Max24HourSend}' --output text
+ses get-account --query '{production_access:ProductionAccessEnabled,sending:SendingEnabled,max_24h:SendQuota.Max24HourSend,sent_24h:SendQuota.SentLast24Hours}' --output text
 # Counts only (never addresses): what SES did with the mail of the last two weeks, per 15 minutes, for rows
 # with any bounce, complaint or reject; and whether an allowed address is on the account suppression list.
 echo "== SES sending, last 14 days (15-minute rows with problems; time UTC: attempts bounces complaints rejects)"
@@ -126,6 +126,7 @@ echo "(keep the existing _dmarc record as it is)"
 if [ "${SES_REQUEST:-}" = 1 ]; then
   echo
   echo "== Production access request"
+  echo "Review now: $(ses get-account --query '[ProductionAccessEnabled,Details.ReviewDetails.Status,Details.ReviewDetails.CaseId]' --output text 2>&1 | tr '\t' ' ')"
   status="$(ses get-account --query 'Details.ReviewDetails.Status' --output text 2>/dev/null || echo None)"
   granted="$(ses get-account --query 'ProductionAccessEnabled' --output text)"
   if [ "$granted" = True ] || [ "$status" = PENDING ] || [ "$status" = GRANTED ]; then
@@ -134,8 +135,8 @@ if [ "${SES_REQUEST:-}" = 1 ]; then
     ses put-account-details --production-access-enabled --mail-type TRANSACTIONAL \
       --website-url "https://$DOMAIN" --contact-language EN \
       --additional-contact-email-addresses vrcrides@gmail.com \
-      --use-case-description "$(cat "$(dirname "$0")/ses-use-case.txt")"
-    echo "Request sent."
+      --use-case-description "$(cat "$(dirname "$0")/ses-use-case.txt")" \
+      && echo "Request sent." || echo "Amazon already holds a request for this account; not sent again."
   fi
   ses get-account --query '{production_access:ProductionAccessEnabled,review:Details.ReviewDetails.Status,case:Details.ReviewDetails.CaseId,mail_type:Details.MailType}' --output text
 fi

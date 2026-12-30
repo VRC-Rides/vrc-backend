@@ -335,7 +335,9 @@ def room_for_samples() -> int:
 
 
 def ses_quota():
-    """(max per 24 hours, sent in the last 24 hours) from SES, or None when email does not go through SES."""
+    """(max per 24 hours, sent in the last 24 hours), or None when email does not go through SES. Read from SES
+    when the server may (ses:GetAccount); otherwise from our own records: every email handed to SES is an
+    EmailDelivery row, and the limit is SES_DAILY_LIMIT (the sandbox allows 200)."""
     if getattr(settings, 'EMAIL_BACKEND', '') != 'notifications.mail.RoutingEmailBackend':
         return None
     try:
@@ -343,9 +345,16 @@ def ses_quota():
 
         quota = _ses_client().get_account().get('SendQuota') or {}
         return float(quota.get('Max24HourSend', 0)), float(quota.get('SentLast24Hours', 0))
-    except Exception:  # noqa: BLE001 - unknown: be careful and send no samples
-        logger.exception('Could not read the SES sending quota')
-        return (0.0, 0.0)
+    except Exception:  # noqa: BLE001 - no permission or no answer: count our own sends
+        return own_quota()
+
+
+def own_quota():
+    from .models import EmailDelivery
+
+    since = timezone.now() - timedelta(hours=24)
+    sent = EmailDelivery.objects.filter(created_at__gte=since).exclude(status=EmailDelivery.Status.FAILED).count()
+    return float(getattr(settings, 'SES_DAILY_LIMIT', 200)), float(sent)
 
 
 # ---------------------------------------------------------------- admin alerts

@@ -152,6 +152,7 @@ class OverviewView(APIView):
             held = Booking.objects.filter(user=lic.user, status='held').order_by('expires_at').first()
             urgent.append({'kind': 'license', 'id': lic.id, 'title': f"Driver's license: {_name(lic.user)}",
                            'since': lic.submitted_at, 'deadline': held.expires_at if held else None,
+                           'deadline_text': _car_time(held.vehicle, held.expires_at) if held else '',
                            'booking': held.id if held else None, 'link': f'/admin/approvals?license={lic.id}'})
         for kyc in KYCProfile.objects.filter(status='pending').select_related('user').order_by('submitted_at')[:20]:
             urgent.append({'kind': 'owner_verification', 'id': kyc.id, 'title': f'Owner verification: {_name(kyc.user)}',
@@ -160,11 +161,13 @@ class OverviewView(APIView):
         for claim in DamageClaim.objects.filter(status='open').select_related('booking__vehicle')[:20]:
             urgent.append({'kind': 'claim', 'id': claim.id, 'title': f'Damage claim: {claim.booking.vehicle.name}',
                            'since': claim.created_at, 'deadline': claim.answer_due_at, 'booking': claim.booking_id,
+                           'deadline_text': _car_time(claim.booking.vehicle, claim.answer_due_at),
                            'link': f'/admin/claims/{claim.id}'})
         for booking in suspended_trips():
             urgent.append({'kind': 'suspended_trip', 'id': booking.id,
                            'title': f'Trip with a suspended person: {booking.vehicle.name}', 'since': None,
-                           'deadline': booking.start_at, 'booking': booking.id, 'link': f'/admin/bookings/{booking.id}'})
+                           'deadline': booking.start_at, 'booking': booking.id, 'link': f'/admin/bookings/{booking.id}',
+                           'deadline_text': _car_time(booking.vehicle, booking.start_at)})
         urgent.sort(key=lambda u: (u['deadline'] is None, u['deadline'] or u['since'] or now))
 
         def trip(b):
@@ -530,6 +533,15 @@ class ReleasePayoutView(APIView):
         record(actor=request.user, action='payout.release', obj=payment, before=before, after='released',
                reason=reason)
         return Response({'id': payment.id, 'payout_hold': False})
+
+
+def _car_time(vehicle, moment) -> str:
+    """A deadline in the car's own time with the zone named (the one rule for every deadline)."""
+    if vehicle is None or moment is None:
+        return ''
+    from bookings.services import local_time_text
+
+    return local_time_text(vehicle, moment)
 
 
 # ---------------------------------------------------------------- history
