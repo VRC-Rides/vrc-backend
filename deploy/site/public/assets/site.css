@@ -8,7 +8,7 @@
   --text: #1b1715; --muted: #5d5551; --line: #d9d3cd; --soft: #f3f3f4; --primary: #7d1a20;
   --panel: #5a1217; --panel-text: #f3e4df; --gold: #d9b36c; --bg: #fff;
   --gutter: clamp(1rem, 4vw, 3rem); --step: clamp(2.5rem, 7vw, 5.5rem);
-  --badge: clamp(5.5rem, 12vw, 8.5rem);
+  --badge: clamp(4.5rem, min(12vw, 20svh), 8.5rem);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -38,14 +38,30 @@ p { margin: 0 0 1em; }
 .top nav a:hover, .top nav a[aria-current="page"] { color: var(--primary); text-decoration: underline; }
 
 /* Home */
-.hero { position: relative; background: var(--soft); }
-.hero img { width: 100%; aspect-ratio: 2.2 / 1; object-fit: cover; min-height: 14rem; max-height: 72vh; }
-.intro { background: var(--panel); color: var(--panel-text); padding: var(--step) 0; }
-.intro h1 { color: #fff; max-width: 22ch; }
-.intro p { max-width: 40rem; font-size: clamp(1.05rem, 1rem + 0.4vw, 1.3rem); }
+/* First screen: the car, "Opening soon", the headline and the first sentence always fit together. Narrow or upright
+   windows stack the car above the text, its height following the window's width and height; wide windows put the
+   text beside the car. The photo is cropped at most to 1.6:1 or 3.1:1 so the whole car stays in view. */
+.intro { background: var(--panel); color: var(--panel-text); }
+.intro-grid { display: grid; }
+.intro-car { display: block; container-type: inline-size; background: var(--soft); }
+.intro-car img { width: 100%; object-fit: cover; object-position: 48% 55%;
+  height: clamp(calc(100cqw / 3.1), 26svh, calc(100cqw / 1.6)); }
+.intro-text { width: 100%; max-width: 72rem; margin: 0 auto;
+  padding: clamp(0.9rem, 3.5svh, 3rem) var(--gutter) clamp(1.75rem, 6svh, 4.5rem); }
+.intro h1 { color: #fff; max-width: 22ch; font-size: clamp(1.4rem, min(1.4rem + 3vw, 0.2rem + 5.2svh), 3.75rem); }
+.intro p { max-width: 40rem; font-size: clamp(1rem, min(1rem + 0.4vw, 0.75rem + 1.6svh), 1.3rem); }
 .soon { display: inline-block; font-family: Besley, Georgia, serif; font-size: clamp(1rem, 0.95rem + 0.3vw, 1.2rem);
-  color: var(--gold); border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold); padding: 0.2rem 0; margin-bottom: 1.25rem;
-  letter-spacing: 0.08em; text-transform: uppercase; }
+  color: var(--gold); border-top: 1px solid var(--gold); border-bottom: 1px solid var(--gold); padding: 0.15rem 0;
+  margin-bottom: clamp(0.5rem, 2.5svh, 1.25rem); }
+@media (min-aspect-ratio: 5/4) and (min-width: 33rem) {
+  .intro-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); align-items: start; max-width: 72rem;
+    margin: 0 auto; gap: clamp(1.5rem, 4vw, 3.5rem); padding: 0 var(--gutter); }
+  .intro-car { order: 2; background: none; margin: calc(var(--badge) * 0.45 + clamp(1rem, 4svh, 2.5rem)) 0 clamp(1.5rem, 5svh, 4rem); }
+  .intro-car img { height: auto; aspect-ratio: 2.2 / 1; margin-left: auto;
+    width: min(100%, calc((100svh - var(--badge) * 0.45 - clamp(1rem, 4svh, 2.5rem) - 6rem) * 2.2)); }
+  .intro-text { order: 1; max-width: none; margin: 0;
+    padding: calc(var(--badge) * 0.45 + clamp(1rem, 4svh, 2.5rem)) 0 clamp(1.5rem, 5svh, 4rem); }
+}
 .section { padding: var(--step) 0; }
 .section + .section { border-top: 1px solid var(--line); }
 .lead { color: var(--muted); max-width: 42rem; }
