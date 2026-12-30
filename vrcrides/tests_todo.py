@@ -148,6 +148,7 @@ class TodoTests(APITestCase):
         self.assertEqual(row['web_path'], f'/dashboard/selling/{listing.pk}')
         self.assertEqual(row['app_path'], '/sell')  # the app answers offers on its Sell tab
         self.assertEqual(row['label'], '1 offer to answer: 1970 Ford Mustang Mach 1, $18,000')
+        self.assertRegex(row['due_text'], r', [A-Z][a-z]+ time$')  # a listing with no rental car still names a zone
         self.assertNotIn('offer_to_answer', kinds(self.get(buyer)))
         Offer.objects.filter(pk=offer.pk).update(made_by='seller')
         self.assertEqual(item(self.get(buyer), 'counter_to_answer')['label'],
