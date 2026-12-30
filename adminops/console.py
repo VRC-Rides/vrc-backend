@@ -93,9 +93,11 @@ def menu_counts() -> dict:
     money = (Refund.objects.filter(status=Refund.Status.FAILED).count()
              + Payment.objects.filter(dispute_status=Payment.DisputeStatus.OPEN).count()
              + Deposit.objects.filter(status=Deposit.Status.FAILED).count())
+    queues = booking_queues()
     return {
         'approvals': approvals,
-        'bookings': len(bookings_needing_action()),
+        'bookings': len(queues['admin']),
+        'waiting_owner': len(queues['owner']),
         'claims': DamageClaim.objects.filter(status=DamageClaim.Status.OPEN).count(),
         'reports': Report.objects.filter(status=Report.Status.OPEN).count(),
         'people': User.objects.filter(suspended_at__isnull=False, is_guest=False).count(),
@@ -115,13 +117,24 @@ def suspended_trips():
     ).select_related('user', 'vehicle', 'vehicle__organization__owner').order_by('start_at'))
 
 
-def bookings_needing_action() -> set:
-    """Booking numbers waiting for an admin: asked for or held, plus trips of a suspended person. One booking is
-    counted once. The Bookings menu number and the "Needs action" view of the list both use this."""
+def booking_queues() -> dict:
+    """The one rule for booking work. `admin`: card holds waiting to be confirmed, plus trips of a suspended person.
+    `owner`: requests only the owner can answer; that is not admin work, so it never adds to a red number.
+    A booking is in one list only. The menu, the Overview and the Bookings list all use this."""
     from bookings.models import Booking
 
-    ids = set(Booking.objects.filter(status__in=('requested', 'held')).values_list('id', flat=True))
-    return ids | {b.id for b in suspended_trips()}
+    admin_ids = set(Booking.objects.filter(status='held').values_list('id', flat=True))
+    admin_ids |= {b.id for b in suspended_trips()}
+    owner_ids = set(Booking.objects.filter(status='requested').values_list('id', flat=True)) - admin_ids
+    return {'admin': admin_ids, 'owner': owner_ids}
+
+
+def bookings_needing_action() -> set:
+    return booking_queues()['admin']
+
+
+def bookings_waiting_for_owner() -> set:
+    return booking_queues()['owner']
 
 
 class CountsView(APIView):
@@ -168,6 +181,19 @@ class OverviewView(APIView):
                            'title': f'Trip with a suspended person: {booking.vehicle.name}', 'since': None,
                            'deadline': booking.start_at, 'booking': booking.id, 'link': f'/admin/bookings/{booking.id}',
                            'deadline_text': _car_time(booking.vehicle, booking.start_at)})
+        covered = {u['booking'] for u in urgent if u['booking']}
+        queues = booking_queues()
+        for booking in Booking.objects.filter(pk__in=queues['admin'] - covered).select_related(
+                'vehicle', 'user').order_by('start_at'):
+            urgent.append({'kind': 'booking_hold', 'id': booking.id,
+                           'title': f'Booking waiting for approval: {booking.vehicle.name}',
+                           'since': booking.created_at, 'deadline': booking.expires_at, 'booking': booking.id,
+                           'link': f'/admin/bookings/{booking.id}',
+                           'deadline_text': _car_time(booking.vehicle, booking.expires_at) if booking.expires_at else ''})
+        waiting_owner = [{'id': b.id, 'car': b.vehicle.name, 'renter': _name(b.user), 'since': b.created_at,
+                          'link': f'/admin/bookings/{b.id}'}
+                         for b in Booking.objects.filter(pk__in=queues['owner']).select_related(
+                             'vehicle', 'user').order_by('created_at')]
         urgent.sort(key=lambda u: (u['deadline'] is None, u['deadline'] or u['since'] or now))
 
         def trip(b):
@@ -185,6 +211,7 @@ class OverviewView(APIView):
         return Response({
             'counts': menu_counts(),
             'urgent': urgent[:40],
+            'waiting_for_owner': waiting_owner,
             'starting_today': [trip(b) for b in starting],
             'returning_today': [trip(b) for b in returning],
             'failures': {
@@ -276,7 +303,7 @@ class PersonView(APIView):
             'vehicle', 'user').order_by('-start_at')[:50]
         lic = DriverLicense.objects.filter(user=user).first()
         kyc = KYCProfile.objects.filter(user=user).first()
-        claims = DamageClaim.objects.filter(Q(booking__user=user) | Q(booking__vehicle__organization__owner=user))
+        claims = DamageClaim.objects.filter(Q(booking__user=user) | Q(booking__vehicle__organization__owner=user)).select_related('booking')
         reports = Report.objects.filter(reporter=user)
         return Response({
             **_person_row(user),
@@ -291,7 +318,8 @@ class PersonView(APIView):
             'cars': [_car_row(v) for v in cars],
             'listings': [_listing_row(s) for s in SaleListing.objects.filter(organization__owner=user)],
             'claims': [{'id': c.id, 'booking': c.booking_id, 'status': c.status,
-                        'amount_requested': str(c.amount_requested)} for c in claims],
+                        'amount_requested': str(c.amount_requested),
+                        'currency': c.booking.currency} for c in claims],
             'reports_made': [{'id': r.id, 'kind': r.kind, 'status': r.status} for r in reports],
             'history': _history_rows(_history_for('user', user.pk)[:30]),
         })
@@ -379,6 +407,7 @@ def _car_row(v):
              else 'listed' if v.is_active else 'off')
     return {'id': v.id, 'name': v.name, 'owner': _name(owner), 'owner_id': str(owner.id) if owner else None,
             'city': v.city, 'state': state, 'hidden_reason': v.hidden_reason, 'daily_rate': str(v.daily_rate),
+            'currency': v.currency,
             'owner_suspended': bool(owner and owner.suspended_at)}
 
 
@@ -386,7 +415,8 @@ def _listing_row(s):
     owner = s.organization.owner if s.organization_id and s.organization.owner_id else None
     return {'id': s.id, 'title': str(s), 'owner': _name(owner), 'owner_id': str(owner.id) if owner else None,
             'status': s.status, 'hidden': bool(s.hidden_at), 'hidden_reason': s.hidden_reason,
-            'asking_price': str(getattr(s, 'asking_price', '') or ''), 'owner_suspended': bool(owner and owner.suspended_at)}
+            'asking_price': str(getattr(s, 'asking_price', '') or ''), 'currency': s.currency,
+            'owner_suspended': bool(owner and owner.suspended_at)}
 
 
 class CarsView(APIView):

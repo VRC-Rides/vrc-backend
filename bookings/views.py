@@ -89,6 +89,10 @@ def _admin_filters(queryset, params):
         from adminops.console import bookings_needing_action
 
         queryset = queryset.filter(pk__in=bookings_needing_action())
+    elif view == 'owner':
+        from adminops.console import bookings_waiting_for_owner
+
+        queryset = queryset.filter(pk__in=bookings_waiting_for_owner())
     elif view == 'current':
         queryset = queryset.filter(status__in=('requested', 'awaiting_payment', 'held', 'confirmed', 'in_progress'))
     sort = params.get('sort')
