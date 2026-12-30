@@ -118,14 +118,20 @@ def suspended_trips():
 
 
 def booking_queues() -> dict:
-    """The one rule for booking work. `admin`: card holds waiting to be confirmed, plus trips of a suspended person.
-    `owner`: requests only the owner can answer; that is not admin work, so it never adds to a red number.
+    """The one rule for booking work. `admin`: card holds waiting on a license or insurance check, plus trips of a
+    suspended person. `owner`: requests and card holds only the owner can answer; that is not admin work, so it never adds to a red number.
     A booking is in one list only. The menu, the Overview and the Bookings list all use this."""
     from bookings.models import Booking
 
-    admin_ids = set(Booking.objects.filter(status='held').values_list('id', flat=True))
+    from trips.eligibility import awaiting
+
+    admin_ids, owner_ids = set(), set(Booking.objects.filter(status='requested').values_list('id', flat=True))
+    # A held card is admin work only while a check admin does (license, insurance) is open, or when nothing is
+    # left to wait for and the charge did not go through. Held and waiting only for the owner is the owner's turn.
+    for booking in Booking.objects.filter(status='held').select_related('vehicle', 'user'):
+        (owner_ids if awaiting(booking) == ['owner'] else admin_ids).add(booking.id)
     admin_ids |= {b.id for b in suspended_trips()}
-    owner_ids = set(Booking.objects.filter(status='requested').values_list('id', flat=True)) - admin_ids
+    owner_ids -= admin_ids
     return {'admin': admin_ids, 'owner': owner_ids}
 
 
@@ -488,8 +494,11 @@ def _set_hidden(*, admin, obj, hide: bool, reason: str, kind: str):
     org = locked.organization
     if org and org.owner_id:
         name = locked.name if kind == 'car' else str(locked)
+        # The email shows the car (or sale listing) it is about: its photo and name, never a trip.
+        which = {'vehicle_id': locked.pk} if kind == 'car' else {'sale_listing_id': locked.pk}
         notify(user=org.owner, event='listing_hidden' if hide else 'listing_restored',
-               context={'listing_name': name, 'reason': reason, 'what': 'car' if kind == 'car' else 'sale listing'})
+               context={'listing_name': name, 'reason': reason, 'what': 'car' if kind == 'car' else 'sale listing',
+                        **which})
     return locked
 
 

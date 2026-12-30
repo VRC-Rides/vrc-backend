@@ -468,6 +468,7 @@ OFFER_TAGS = {'offer_declined': 'Offer declined', 'offer_expired': 'Offer expire
               'offer_accepted_seller': 'Offer accepted'}
 # Account emails never carry a car or a trip.
 ACCOUNT_ONLY = frozenset({'welcome', 'email_verification', 'password_reset', 'password_changed',
+                          'account_suspended', 'account_restored',
                           'account_deletion_requested', 'account_deleted', 'verification_submitted',
                           'verification_approved', 'verification_rejected', 'owner_payout_failed'})
 
@@ -480,6 +481,11 @@ def facts_from_context(ctx: dict, event: str = '') -> dict | None:
     """What the email's details box shows, from the context. None when the email has no car, trip or offer."""
     if event in ACCOUNT_ONLY:
         return None
+    if event in ('listing_hidden', 'listing_restored'):
+        # Only the car or listing it is about: photo and name, no trip.
+        if not ctx.get('card_title'):
+            return None
+        return {'image': ctx.get('card_image') or '', 'title': ctx['card_title'], 'rows': [], 'tag': '', 'ref': ''}
     if ctx.get('listing_title') and (ctx.get('asking_price') or ctx.get('offer_line')):
         rows = []
         if ctx.get('asking_price'):

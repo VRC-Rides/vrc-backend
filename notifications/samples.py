@@ -23,7 +23,10 @@ SAMPLE_NAME = 'Sam'
 COUNTER_EVENTS = {('Buyer', 'offer_countered'), ('Seller', 'offer_declined'), ('Seller', 'offer_expired')}
 # Events that, in the product, carry no booking: no car, times or amounts box.
 NO_BOOKING = frozenset({'welcome', 'account_deletion_requested', 'verification_submitted', 'verification_approved',
-                        'verification_rejected', 'new_message', 'owner_payout_failed', 'saved_search_match'})
+                        'verification_rejected', 'new_message', 'owner_payout_failed', 'saved_search_match',
+                        'account_suspended', 'account_restored'})
+# A hidden or shown-again car: the email shows that car (photo and name), never a booking's trip.
+LISTING_EVENTS = frozenset({'listing_hidden', 'listing_restored'})
 
 
 def _test_users_q(prefix: str) -> Q:
@@ -48,6 +51,14 @@ class Records:
         self.guest = booked.filter(user__is_guest=True).first()
         self.offer, self.counter = self._offer('buyer'), self._offer('seller')
         self.saved = self._saved()
+
+    def owner_car(self, name: str):
+        """A test owner's car with a photo for the hidden / shown-again samples: the catalog's car when QA has it."""
+        from assets.models import Vehicle
+
+        cars = (Vehicle.objects.select_related('organization__owner')
+                .filter(_test_users_q('organization__owner__'), images__isnull=False).distinct().order_by('id'))
+        return cars.filter(name__iexact=name).first() or cars.first()
 
     @staticmethod
     def _offer(made_by: str):
@@ -116,10 +127,20 @@ def _context_for(audience: str, event: str, extra: dict, rec: Records):
             ctx['buyer_name'] = offer.buyer.first_name or ''
         if event == 'offer_countered':
             ctx['buyer_name'] = offer.buyer.first_name or ''
+        if event in ('offer_received', 'offer_countered'):
+            ctx['expires_text'] = _offer_deadline(offer)
         return user, ctx, None
+    if event in ('offer_received', 'offer_countered'):
+        ctx.setdefault('expires_text', 'Jan 2, 2027, 9:00 AM, Mountain time')  # catalog fallback: no real offer
     if event == 'saved_search_match' and rec.saved is not None:
         ctx.update(saved_search_id=rec.saved.pk, name=rec.saved.name or 'your saved search')
         return rec.saved.user, ctx, None
+    if event in LISTING_EVENTS:
+        car = rec.owner_car(ctx.get('listing_name') or '')
+        if car is None:
+            return None, ctx, None
+        ctx.update(listing_name=car.name, what='car', vehicle_id=car.pk)
+        return car.organization.owner, ctx, None
     booking = rec.guest if audience == 'Guest' else rec.member
     if event in NO_BOOKING:
         return None, ctx, None
@@ -155,7 +176,7 @@ def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
     if event == 'booking_created':
         ctx['charge_note'] = hold_text(booking)
         ctx.pop('charge_note_text', None)
-    if event.startswith(('deposit_', 'owner_deposit')) and 'amount' in ctx:
+    if (event.startswith(('deposit_', 'owner_deposit')) or event == 'claim_money_sent') and 'amount' in ctx:
         ctx['amount'] = str(deposit or ctx['amount'])
     elif audience == 'Owner' and 'amount' in ctx:
         ctx['amount'] = str(split['owner_share'])
@@ -180,6 +201,14 @@ def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
             if 'capture_amount' in ctx:
                 ctx['capture_amount'] = '0'
                 ctx['decision'] = 'rejected'
+    if event == 'admin_alert' and ctx.get('subject') == 'Damage claim opened' and deposit > 0:
+        # The same claim as the renter and owner samples: the whole deposit, worded as the real alert.
+        from notifications.emails import money_text
+
+        hours = getattr(settings, 'CLAIM_ANSWER_HOURS', 48)
+        whole = money_text(booking.currency, deposit)
+        ctx['body'] = (f'The owner opened a damage claim of {whole}; up to {whole} can be taken from the deposit. The '
+                       f'renter has {hours} hours to answer. The deposit release and the payout wait.')
     if 'answer_due_text' in ctx:
         due = timezone.now() + timedelta(hours=getattr(settings, 'CLAIM_ANSWER_HOURS', 48))
         ctx['answer_due_text'] = local_time_text(booking.vehicle, due)
@@ -187,6 +216,24 @@ def _real_amounts(ctx: dict, audience: str, event: str, booking) -> None:
     moment = booking.expires_at or (booking.start_at - timedelta(hours=24))
     ctx['deadline'] = local_time_text(booking.vehicle, moment)
     ctx.setdefault('payout_hours', getattr(settings, 'PAYOUT_DELAY_HOURS', 24))
+
+
+def _offer_deadline(offer) -> str:
+    """When the reader must answer, in the car's own time with the zone named. A sample may be filled from an offer
+    that is no longer open: it then shows a fresh deadline, as a new offer would have."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+
+    from django.utils import timezone
+
+    from bookings.services import local_time_text
+
+    from .facts import listing_timezone
+
+    due = offer.expires_at
+    if due is None or due <= timezone.now():
+        due = timezone.now() + timedelta(hours=getattr(settings, 'OFFER_EXPIRY_HOURS', 48))
+    return local_time_text(SimpleNamespace(timezone=listing_timezone(offer.listing)), due)
 
 
 def _admin_path(ctx: dict, booking_id: int) -> str:
