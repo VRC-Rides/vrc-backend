@@ -108,6 +108,15 @@ class Booking(models.Model):
             models.CheckConstraint(condition=Q(end_at__gt=models.F('start_at')), name='booking_end_after_start'),
         ]
 
+    def save(self, *args, **kwargs):
+        # A trip always reads in the car's own zone; 'UTC' was only ever a missing value.
+        if self.timezone in ('', 'UTC') and self.vehicle_id and self.vehicle.timezone:
+            self.timezone = self.vehicle.timezone
+            fields = kwargs.get('update_fields')
+            if fields is not None:
+                kwargs['update_fields'] = {*fields, 'timezone'}
+        super().save(*args, **kwargs)
+
     def __str__(self) -> str:
         return f'Booking<{self.id}:{self.status}>'
 

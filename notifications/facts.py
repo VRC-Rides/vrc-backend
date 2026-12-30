@@ -141,16 +141,18 @@ def saved_search_cars(saved, since=None) -> list[dict]:
 
 
 def _expires_text(offer) -> str:
+    """The offer deadline in the car's own time, zone named (the listing's place, vrcrides/place_zones.py)."""
+    from types import SimpleNamespace
+
     from bookings.services import local_time_text
 
     if not offer.expires_at:
         return ''
-    vehicle = offer.listing.vehicle
-    if vehicle is not None:
-        return local_time_text(vehicle, offer.expires_at)
-    from types import SimpleNamespace
+    return local_time_text(SimpleNamespace(timezone=listing_timezone(offer.listing)), offer.expires_at)
 
-    return local_time_text(SimpleNamespace(timezone='America/New_York'), offer.expires_at)
+
+def listing_timezone(listing) -> str:
+    return listing.timezone or listing.place_timezone()
 
 
 def enrich_offer(user, event: str, ctx: dict) -> dict:

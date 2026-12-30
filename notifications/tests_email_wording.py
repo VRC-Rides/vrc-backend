@@ -83,7 +83,7 @@ class InsuranceWordingTests(SimpleTestCase):
     def test_insurance_accepted_email_does_not_promise_cover(self):
         _, body = render('insurance_verified', dict(TRIP, window_minutes=30))
         self.assertIn(self.NOTE, body)
-        self.assertIn('may not cover', body)
+        self.assertIn('some policies do not cover', body)
 
     def test_booking_confirmed_email_asks_the_renter_to_check_their_cover(self):
         _, body = render('payment_succeeded', dict(TRIP, amount='$612.40'))
@@ -96,3 +96,24 @@ class InsuranceWordingTests(SimpleTestCase):
             text = f'{subject} {body}'.lower()
             for phrase in ("you're covered", 'you are covered', 'covered by the owner', 'fully covered'):
                 self.assertNotIn(phrase, text, key)
+
+
+class ApprovalRoundWordingTests(SimpleTestCase):
+    """Email approval round wording."""
+
+    def test_whole_deposit_taken_does_not_say_the_rest_is_released(self):
+        ctx = {'booking_id': 1, 'claim_amount': '700.00', 'currency': 'USD', 'decision': 'approved',
+               'capture_amount': '500.00', 'deposit_all_taken': True}
+        _subject, body = render('damage_claim_decided_renter', ctx)
+        self.assertIn('$500 is taken from your deposit', body)
+        self.assertIn('the whole deposit', body)
+        self.assertNotIn('rest is released', body)
+        _subject, body = render('damage_claim_decided_renter', {**ctx, 'deposit_all_taken': False,
+                                                                'capture_amount': '120.00'})
+        self.assertIn('the rest is released', body)
+
+    def test_insurance_note_says_some_policies_do_not(self):
+        from notifications.emails import INSURANCE_NOTE
+
+        self.assertIn('some policies do not cover renting or lending a car', INSURANCE_NOTE)
+        self.assertNotIn('many policies', INSURANCE_NOTE)

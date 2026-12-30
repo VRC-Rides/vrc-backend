@@ -5,7 +5,7 @@ from django.db import models
 from django.utils import timezone
 
 from assets.search_terms import proper_make
-from vrcrides.geo import currency_for_country, default_timezone_for, era_for_year
+from vrcrides.geo import currency_for_country, era_for_year
 
 
 class Vehicle(models.Model):
@@ -141,7 +141,10 @@ class Vehicle(models.Model):
             self.category = self.era
         self.currency = currency_for_country(self.country)
         if not self.timezone:
-            self.timezone = default_timezone_for(self.country, self.state)
+            from vrcrides.place_zones import timezone_for_place
+
+            self.timezone = timezone_for_place(self.country, self.state, self.city,
+                                               self.approx_latitude, self.approx_longitude)
         if not self.name and (self.year or self.make or self.model):
             self.name = ' '.join(str(p) for p in (self.year, self.make, self.model) if p)
         extra_fields = {'era', 'category', 'currency', 'timezone', 'name'}

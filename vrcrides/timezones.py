@@ -10,7 +10,7 @@ _BY_OFFSET = {-3.5: 'Newfoundland', -4: 'Atlantic', -5: 'Eastern', -6: 'Central'
 # Zones whose January offset alone would mislead (no daylight saving, or a different neighbour).
 _EXCEPTIONS = {'America/Regina': 'Central', 'America/Swift_Current': 'Central', 'America/Phoenix': 'Mountain',
                'America/Creston': 'Mountain', 'America/Whitehorse': 'Mountain', 'America/Dawson': 'Mountain',
-               'Pacific/Honolulu': 'Hawaii', 'UTC': 'UTC', 'Etc/UTC': 'UTC'}
+               'Pacific/Honolulu': 'Hawaii', 'America/Adak': 'Hawaii-Aleutian', 'UTC': 'UTC', 'Etc/UTC': 'UTC'}
 
 
 def timezone_label(zone: str | None) -> str:

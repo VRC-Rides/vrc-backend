@@ -133,7 +133,7 @@ def _positive(value) -> bool:
 
 # Never promise cover: a personal or owner's policy may not cover a rental (2026-12-27).
 INSURANCE_NOTE = ("Before you drive, check with the insurer that the policy covers this rental: "
-                  "many policies may not cover renting or lending a car. VRC Rides does not provide insurance.")
+                  "some policies do not cover renting or lending a car. VRC Rides does not provide insurance.")
 
 # Who canceled, as the renter and the owner read it.
 _CANCELED_RENTER = {'renter': 'You canceled this trip', 'owner': 'The owner canceled this trip',
@@ -328,7 +328,9 @@ def _with_lines(ctx: dict) -> dict:
                             'rejected': 'rejected'}.get(decision, 'decided')
     capture = ctx.get('capture_amount')
     taken = decision in ('approved', 'partly_approved') and capture and _positive(capture)
-    out['capture_line'] = (f" {capture} is taken from your deposit and the rest is released." if taken else
+    out['capture_line'] = (f" {capture} is taken from your deposit, which is the whole deposit." if taken
+                           and ctx.get('deposit_all_taken') else
+                           f" {capture} is taken from your deposit and the rest is released." if taken else
                            ' Nothing is taken from your deposit.' if decision else '')
     out['owner_capture_line'] = (f" {capture} is taken from the renter's deposit and sent to your Stripe account, on "
                                  "top of the trip payout." if taken else
