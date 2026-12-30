@@ -364,7 +364,7 @@ class VehicleViewSet(ModelViewSet):
             (pk, (float(lat), float(lng)) if lat is not None else None, era) for pk, lat, lng, era in others])
         by_id = self._base().in_bulk([pk for pk, _ in picked])
         # "From you" only when the visitor gave a place; otherwise the distance is from the car being viewed.
-        from .search import person_country, person_position
+        from .search import person_position
 
         visitor = person_position(request.query_params)
         rows = []
@@ -375,11 +375,10 @@ class VehicleViewSet(ModelViewSet):
                       if o.approx_latitude is not None else None)
             o.distance_km = km
             rows.append(o)
-        context = {'request': request}
+        # One unit on a car page: the unit of the car being viewed (US miles, Canada km), for every similar car.
+        context = {'request': request, 'distance_country': car.country}
         if visitor is None:
             context['distance_suffix'] = 'from this car'
-        else:
-            context['distance_country'] = person_country(request.query_params)
         return Response(VehiclePublicSerializer(rows, many=True, context=context).data)
 
     @action(detail=True, methods=['get'])

@@ -52,6 +52,17 @@ class SimilarCarsApiTests(APITestCase):
         row = self.client.get(f'/api/vehicles/{here.pk}/similar/').data[0]
         self.assertRegex(row['distance_text'], r'^\d+ miles from this car$')
 
+    def test_a_canadian_car_beside_a_us_car_reads_in_the_viewed_cars_unit(self):
+        org = make_org(make_user())
+        here = self.car(org, BOISE)
+        vancouver = self.car(org, (49.28, -123.12))
+        Vehicle.objects.filter(pk=vancouver.pk).update(country='CA')
+        row = self.client.get(f'/api/vehicles/{here.pk}/similar/').data[0]
+        self.assertRegex(row['distance_text'], r'^\d+ miles from this car$')
+        row = self.client.get(f'/api/vehicles/{here.pk}/similar/', {'from_lat': 49.2, 'from_lng': -123.1,
+                                                                      'country': 'CA'}).data[0]
+        self.assertNotIn(' km ', row['distance_text'])
+
     def test_with_a_visitor_place_the_distance_is_from_the_visitor(self):
         org = make_org(make_user())
         here = self.car(org, BOISE)
