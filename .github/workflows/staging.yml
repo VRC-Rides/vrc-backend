@@ -7,7 +7,7 @@ on:
   # Every hour: attach www.vrcrides.com to the public page as soon as its certificate is issued (task "site";
   # does nothing once attached).
   schedule:
-    - cron: "23 * * * *"
+    - cron: "7 * * * *"
   workflow_dispatch:
     inputs:
       task:

@@ -194,6 +194,31 @@ def enrich_offer(user, event: str, ctx: dict) -> dict:
     return out
 
 
+LISTING_EVENTS = frozenset({'listing_hidden', 'listing_restored'})
+
+
+def enrich_listing(user, ctx: dict) -> dict:
+    """A hidden or shown-again car or sale listing: its photo and name for its owner. No trip, times or amounts."""
+    from assets.models import Vehicle
+    from marketplace.models import SaleListing
+
+    out = dict(ctx)
+    if user is None:
+        return out
+    if ctx.get('vehicle_id'):
+        car = Vehicle.objects.filter(pk=ctx['vehicle_id'], organization__owner=user).first()
+        if car is not None:
+            out['card_title'] = car.name
+            out['card_image'] = vehicle_image_url(car)
+    elif ctx.get('sale_listing_id'):
+        listing = SaleListing.objects.select_related('vehicle').filter(
+            pk=ctx['sale_listing_id'], organization__owner=user).first()
+        if listing is not None:
+            out['card_title'] = listing.title
+            out['card_image'] = listing_image_url(listing)
+    return out
+
+
 def enrich(user, event: str, ctx: dict) -> dict:
     """The context plus the car photo, the times and, only when allowed, the address; or the listing and offer; or
     the cars of a saved search."""
@@ -210,6 +235,8 @@ def enrich(user, event: str, ctx: dict) -> dict:
         return out
     if event.startswith('offer_') and (ctx.get('offer_id') or ctx.get('listing_id')):
         return enrich_offer(user, event, ctx)
+    if event in LISTING_EVENTS:
+        return enrich_listing(user, ctx)
     booking_id = ctx.get('booking_id')
     if not booking_id or user is None:
         return ctx

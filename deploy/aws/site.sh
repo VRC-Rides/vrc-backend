@@ -65,6 +65,13 @@ echo
 echo "== Public page"
 echo "Check it now at: https://$cfdomain"
 echo "www.vrcrides.com attached: $(out HasCertificate)"
+if [ "$(out HasCertificate)" = yes ]; then
+  # Before GoDaddy points www here: ask CloudFront for www.vrcrides.com directly and let curl check the certificate.
+  ip="$(getent hosts "$cfdomain" | awk 'NR==1 {print $1}')"
+  code="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 --resolve "$DOMAIN:443:$ip" "https://$DOMAIN/" || true)"
+  if [ "$code" = 200 ]; then echo "https://$DOMAIN answers with a valid certificate: yes"
+  else echo "https://$DOMAIN answers with a valid certificate: not yet ($code)"; fi
+fi
 echo
 echo "== GoDaddy (vrcrides.com > DNS). Names are as GoDaddy's form wants them."
 short="${vname%.vrcrides.com.}"
