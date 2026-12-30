@@ -107,6 +107,11 @@ Resources:
                 Resource:
                   - !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*
                   - !Sub arn:aws:ses:${AWS::Region}:${AWS::AccountId}:configuration-set/vrcrides-staging
+              # Read-only: the daily limit and how much of it is used, so sample emails leave room for real ones.
+              - Sid: ReadSendQuota
+                Effect: Allow
+                Action: ses:GetAccount
+                Resource: '*'
               # The VM makes these passwords once on its first install (install-on-vm.sh).
               - Sid: MadeOnTheVm
                 Effect: Allow
