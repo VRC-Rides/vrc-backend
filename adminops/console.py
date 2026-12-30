@@ -172,7 +172,7 @@ class OverviewView(APIView):
 
         def trip(b):
             return {'id': b.id, 'car': b.vehicle.name, 'renter': _name(b.user), 'start_at': b.start_at,
-                    'end_at': b.end_at, 'status': b.status}
+                    'end_at': b.end_at, 'status': b.status, 'timezone': b.vehicle.timezone}
 
         starting = Booking.objects.filter(status='confirmed', start_at__gte=now - timedelta(hours=6),
                                           start_at__lt=day_end).select_related('vehicle', 'user')
@@ -284,9 +284,10 @@ class PersonView(APIView):
             'email_verified': user.email_verified,
             'license': None if lic is None else {'id': lic.id, 'status': lic.status, 'expiry_date': lic.expiry_date},
             'owner_verification': None if kyc is None else {'id': kyc.id, 'status': kyc.status},
-            'trips': [{'id': b.id, 'car': b.vehicle.name, 'start_at': b.start_at, 'status': b.status} for b in trips],
+            'trips': [{'id': b.id, 'car': b.vehicle.name, 'start_at': b.start_at, 'status': b.status,
+                       'timezone': b.vehicle.timezone} for b in trips],
             'hosted': [{'id': b.id, 'car': b.vehicle.name, 'renter': _name(b.user), 'start_at': b.start_at,
-                        'status': b.status} for b in hosted],
+                        'status': b.status, 'timezone': b.vehicle.timezone} for b in hosted],
             'cars': [_car_row(v) for v in cars],
             'listings': [_listing_row(s) for s in SaleListing.objects.filter(organization__owner=user)],
             'claims': [{'id': c.id, 'booking': c.booking_id, 'status': c.status,
@@ -483,6 +484,7 @@ class SuspendedTripsView(APIView):
     def get(self, request):
         return Response([{'id': b.id, 'car': b.vehicle.name, 'renter': _name(b.user),
                           'owner': _name(_owner(b.vehicle)), 'start_at': b.start_at, 'status': b.status,
+                          'timezone': b.vehicle.timezone,
                           'suspended': 'renter' if b.user.suspended_at else 'owner'} for b in suspended_trips()])
 
 
