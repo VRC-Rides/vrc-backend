@@ -46,6 +46,10 @@ def _item(kind, rows, *, one, many, single_path, list_path, app_single, app_list
         vehicle = _vehicle_of(row)
         if vehicle is not None:
             out['due_text'] = local_time_text(vehicle, moment)
+        elif getattr(row, 'listing', None) is not None and moment == getattr(row, 'expires_at', None):
+            from notifications.facts import _expires_text
+
+            out['due_text'] = _expires_text(row)  # a sale listing without a rental car: the same rule as offers
     return out
 
 
