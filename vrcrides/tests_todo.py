@@ -60,6 +60,11 @@ class TodoTests(APITestCase):
         self.assertEqual(row['web_path'], f'/dashboard/bookings/{booking.pk}')
         self.assertEqual(row['app_path'], f'/booking/{booking.pk}')
         self.assertIn('due_at', row)
+        # The deadline in the car's own time with the zone named, never the phone's or browser's zone.
+        from bookings.services import local_time_text
+
+        self.assertEqual(row['due_text'], local_time_text(booking.vehicle, booking.expires_at))
+        self.assertRegex(row['due_text'], r', [A-Z][a-z]+ time$')
         self.assertNotIn('booking_request', kinds(self.get(self.renter)))
         self.assertNotIn('booking_request', kinds(self.get(make_user())))
 

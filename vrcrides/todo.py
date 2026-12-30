@@ -26,6 +26,7 @@ def _item(kind, rows, *, one, many, single_path, list_path, app_single, app_list
         return None
     ids = ids if ids is not None else [r.pk for r in rows]
     count = len(ids)
+    paired = [(d, r) for d, r in zip(due or [], rows) if d is not None] if due and len(due) == len(rows) else []
     dues = [d for d in (due or []) if d is not None]
     out = {
         'kind': kind,
@@ -37,7 +38,25 @@ def _item(kind, rows, *, one, many, single_path, list_path, app_single, app_list
     }
     if dues:
         out['due_at'] = min(dues).isoformat().replace('+00:00', 'Z')
+    if paired:
+        # The one rule for deadlines: the car's own time, with the zone named ("Dec 30, 2026, 9:13 AM, Pacific time").
+        from bookings.services import local_time_text
+
+        moment, row = min(paired, key=lambda p: p[0])
+        vehicle = _vehicle_of(row)
+        if vehicle is not None:
+            out['due_text'] = local_time_text(vehicle, moment)
     return out
+
+
+def _vehicle_of(row):
+    for path in ('vehicle', 'listing.vehicle', 'booking.vehicle'):
+        obj = row
+        for part in path.split('.'):
+            obj = getattr(obj, part, None)
+        if obj is not None:
+            return obj
+    return None
 
 
 def _booking_path(b):
