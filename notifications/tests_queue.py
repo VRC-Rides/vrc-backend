@@ -249,3 +249,15 @@ class ReviewFixQueueTests(StillTrueTests):
         with self.captureOnCommitCallbacks(execute=False):
             task = queue_email(self.renter, 'password_reset', self.renter.email)
         self.assertEqual(queue.send_task(task.id), 'skipped')
+
+
+class OwnQuotaTests(TestCase):
+    @override_settings(EMAIL_BACKEND='notifications.mail.RoutingEmailBackend', SES_DAILY_LIMIT=200)
+    def test_without_permission_to_read_ses_the_quota_comes_from_our_own_sends(self):
+        from notifications.models import EmailDelivery
+
+        for i in range(30):
+            EmailDelivery.objects.create(recipient='a@example.com', subject=f's{i}')
+        EmailDelivery.objects.create(recipient='a@example.com', subject='x', status='failed')
+        with mock.patch('notifications.mail._ses_client', side_effect=RuntimeError('AccessDenied')):
+            self.assertEqual(queue.ses_quota(), (200.0, 30.0))

@@ -301,6 +301,9 @@ def _seconds(name: str, default: str) -> float:
     return float(os.getenv(name, default))
 
 
+# The SES daily sending limit when the server cannot read it from SES (sandbox: 200).
+SES_DAILY_LIMIT = int(os.getenv('SES_DAILY_LIMIT', '200'))
+
 CELERY_BEAT_SCHEDULE = {
     # Booking lifecycle: expire requests (24h) and unpaid accepted bookings (60 min),
     # start and complete trips, release payouts 24h after completion.
