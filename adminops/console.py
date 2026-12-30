@@ -20,7 +20,7 @@ from vrcrides.access import is_admin, is_super_admin
 
 from . import alerts as alert_list
 from .audit import record
-from .history_text import ObjectNames, action_label, change_text, details_text
+from .history_text import ObjectNames, action_label, change_text, details_text, technical_text
 
 User = get_user_model()
 PAGE_SIZE = 25
@@ -546,7 +546,8 @@ def _history_row(a, names=None):
             'actor_id': str(a.actor_id) if a.actor_id else None, 'action': a.action,
             'action_text': action_label(a.action), 'object_type': a.object_type, 'object_id': a.object_id,
             'object': names.get(a.object_type, a.object_id), 'before': a.before, 'after': a.after,
-            'change': change_text(a.before, a.after), 'details': details_text(a.metadata), 'reason': a.reason}
+            'change': change_text(a.before, a.after), 'details': details_text(a.metadata), 'reason': a.reason,
+            'technical': technical_text(a.metadata, a.object_type, a.object_id)}
 
 
 def _history_rows(entries):

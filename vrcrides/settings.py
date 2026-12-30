@@ -333,6 +333,11 @@ CELERY_BEAT_SCHEDULE = {
         'task': 'payments.tasks.refresh_connect_accounts',
         'schedule': _seconds('CONNECT_REFRESH_SECONDS', '3600'),
     },
+    'send-waiting-emails': {
+        # Emails stopped by the daily limit or a temporary error go out here, urgent first (notifications/queue.py).
+        'task': 'notifications.tasks.send_waiting_emails',
+        'schedule': _seconds('EMAIL_QUEUE_SWEEP_SECONDS', '120'),
+    },
     'saved-search-alerts': {
         'task': 'marketplace.tasks.send_saved_search_alerts',
         'schedule': _seconds('SAVED_SEARCH_SWEEP_SECONDS', '3600'),

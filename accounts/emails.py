@@ -1,8 +1,10 @@
 """Account emails that carry secrets (reset and verification links).
 
-They are sent by a Celery task straight to the mail server and never written to
-NotificationTask (admins can read those rows). The request only enqueues, so the
-answer takes the same time whether or not an email goes out.
+Password reset and email confirmation go through the email queue as urgent (notifications/queue.py), but the
+queue row holds only which email it is, never the link: the link is made when the email is really sent, so a
+reset delayed by the daily sending limit still works when it arrives. The other account emails (password
+changed, account deleted) are sent by a Celery task. The request only enqueues, so the answer takes the same
+time whether or not an email goes out.
 """
 
 import logging
@@ -83,7 +85,31 @@ def verification_message(user) -> tuple[str, str]:
 
 
 def send_verification(user) -> None:
-    _queue(user.email, *verification_message(user))
+    def _send():
+        from notifications.services import queue_email
+
+        queue_email(user, 'verify_email', user.email, now=True)
+
+    transaction.on_commit(_send)
+
+
+def account_parts(user, event: str) -> dict:
+    """The reset or confirmation email for the queue, with a link made now (never stored)."""
+    from django.contrib.auth.tokens import default_token_generator
+    from django.utils.encoding import force_bytes
+    from django.utils.http import urlsafe_base64_encode
+
+    from notifications.html_email import FOOTER_ACCOUNT, build_html
+
+    if event == 'password_reset':
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        subject, body = password_reset_message(user, uid, default_token_generator.make_token(user))
+    elif event == 'verify_email':
+        subject, body = verification_message(user)
+    else:  # pragma: no cover - only the two urgent account emails come here
+        raise ValueError(event)
+    return {'subject': subject, 'text': body, 'html': build_html(subject, body, footer_reason=FOOTER_ACCOUNT),
+            'headers': {}}
 
 
 def account_deleted_message(first_name: str = '') -> tuple[str, str]:

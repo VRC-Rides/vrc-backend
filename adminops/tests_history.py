@@ -5,6 +5,7 @@ from django.urls import reverse
 from adminops.audit import record
 from adminops.history_text import action_label, change_text
 from adminops.models import AuditLog
+from bookings.models import Booking
 from trips.tests import TrustBase
 from vrcrides.testing import make_user
 
@@ -83,6 +84,7 @@ class AlertListTests(TrustBase):
 
     def test_count_equals_open_list_and_done_leaves_the_count(self):
         booking = self.book()
+        Booking.objects.filter(pk=booking.pk).update(status='held')  # still waiting for the review
         a = self.alert('Documents to review', booking_id=booking.pk)
         self.alert('Dispute opened')
         AuditLog.objects.create(actor=self.admin, action='car.hide')  # not an alert
@@ -108,9 +110,16 @@ class AlertListTests(TrustBase):
         self.assertEqual(self.client.get(reverse('admin_counts')).json()['alerts'], 2)
 
     def test_claim_link_and_members_refused(self):
-        a = self.alert('Damage claim opened', claim_id=8, booking_id=84)
+        from decimal import Decimal
+
+        from trips.models import DamageClaim
+
+        booking = self.book()
+        claim = DamageClaim.objects.create(booking=booking, opened_by=self.owner, description='Dent',
+                                           amount_requested=Decimal('100.00'))
+        a = self.alert('Damage claim opened', claim_id=claim.pk, booking_id=booking.pk)
         row = self.client.get(reverse('admin_alerts')).json()['results'][0]
-        self.assertEqual(row['link'], {'label': 'Damage claim 8', 'href': '/admin/claims/8'})
+        self.assertEqual(row['link'], {'label': f'Damage claim {claim.pk}', 'href': f'/admin/claims/{claim.pk}'})
         self.client.force_authenticate(self.renter)
         self.assertEqual(self.client.get(reverse('admin_alerts')).status_code, 403)
         self.assertEqual(self.client.post(reverse('admin_alert_action', args=[a.id, 'done'])).status_code, 403)

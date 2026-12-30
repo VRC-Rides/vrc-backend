@@ -1,5 +1,7 @@
 """Plain words for the history, made when it is read so entries stored long ago read the same as new ones."""
 
+import re
+
 ACTIONS = {
     'person.suspend': 'Suspended a person',
     'person.restore': 'Restored a person',
@@ -28,7 +30,25 @@ ACTIONS = {
     'report.resolved': 'Resolved a report',
     'report.dismissed': 'Dismissed a report',
     'account deleted': 'Account deleted',
+    'claim_transfer.retry': 'Retried a claim payment',
+    'deposit.release': 'Released a deposit',
 }
+
+# Stored status values in plain words ("partly_approved" -> "approved in part").
+VALUES = {'partly_approved': 'approved in part', 'in_progress': 'in progress', 'awaiting_payment': 'waiting for payment',
+          'held': 'waiting for approval', 'cancelled': 'canceled', 'not_due': 'nothing to pay',
+          'pending': 'waiting', 'processing': 'sending'}
+
+_STRIPE = re.compile(r'^(acct|pi|ch|re|tr|po|py|cus|seti|pm|src|txn|evt|in|cs|dp|du|trr)_[A-Za-z0-9_]+$')
+_UUID = re.compile(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+
+
+def _technical_key(key: str, value) -> bool:
+    """Ids an admin rarely needs: kept behind "Technical details" (Stripe ids, raw ids, request ids)."""
+    key = str(key).lower()
+    if isinstance(value, str) and (_STRIPE.match(value) or _UUID.match(value)):
+        return True
+    return 'stripe' in key or key.endswith('_id') or key in ('id', 'request', 'idempotency_key')
 
 
 def _words(text: str) -> str:
@@ -55,6 +75,10 @@ def _scalar(value) -> str:
         return 'none'
     if isinstance(value, bool):
         return 'yes' if value else 'no'
+    if isinstance(value, str) and value in VALUES:
+        return VALUES[value]
+    if isinstance(value, str) and re.fullmatch(r'[a-z]+(_[a-z]+)+', value):
+        return _words(value)
     if isinstance(value, (list, tuple)):
         return ', '.join(_scalar(v) for v in value) or 'none'
     if isinstance(value, dict):
@@ -92,21 +116,33 @@ def change_text(before, after) -> str:
 
 
 def details_text(metadata) -> str:
-    """Extra facts kept with an entry (for example the earlier reason), as short plain lines."""
+    """Extra facts kept with an entry (for example the earlier reason), as short plain lines. Ids are left out
+    (see technical_text)."""
     if not isinstance(metadata, dict):
         return ''
     parts = []
     for key, value in metadata.items():
-        if value in ('', None, [], {}):
+        if value in ('', None, [], {}) or _technical_key(key, value):
             continue
         parts.append(f'{_words(str(key)).capitalize()}: {_scalar(value)}')
+    return '; '.join(parts)
+
+
+def technical_text(metadata, object_type: str = '', object_id: str = '') -> str:
+    """Stripe ids and raw ids, shown only behind "Technical details"."""
+    parts = [f'{_words(object_type).capitalize()} id: {object_id}'] if object_type and object_id else []
+    if isinstance(metadata, dict):
+        for key, value in metadata.items():
+            if value not in ('', None, [], {}) and _technical_key(key, value):
+                parts.append(f'{_words(str(key)).capitalize()}: {_scalar(value)}')
     return '; '.join(parts)
 
 
 TITLES = {'user': 'Person', 'vehicle': 'Car', 'salelisting': 'Sale listing', 'booking': 'Booking',
           'payment': 'Payment', 'damageclaim': 'Damage claim', 'driverlicense': "Driver's license",
           'kycprofile': 'Owner verification', 'insurancepolicy': 'Insurance policy',
-          'bookinginsurance': 'Trip insurance', 'report': 'Report', 'refund': 'Refund', 'deposit': 'Deposit'}
+          'bookinginsurance': 'Trip insurance', 'report': 'Report', 'refund': 'Refund', 'deposit': 'Deposit',
+          'claimtransfer': 'Claim payment'}
 
 
 class ObjectNames:
@@ -126,6 +162,7 @@ class ObjectNames:
         from bookings.models import Booking
         from marketplace.models import SaleListing
         from payments.models import Payment
+        from payments.models import ClaimTransfer
         from trips.models import DamageClaim
 
         try:
@@ -143,6 +180,9 @@ class ObjectNames:
         for p in Payment.objects.filter(pk__in=ids('payment')):
             self.cache[('payment', str(p.pk))] = (f'Payment {p.pk} (booking {p.booking_id})',
                                                   f'/admin/bookings/{p.booking_id}')
+        for t in ClaimTransfer.objects.filter(pk__in=ids('claimtransfer')):
+            self.cache[('claimtransfer', str(t.pk))] = (f'Claim payment, booking {t.booking_id}',
+                                                        f'/admin/bookings/{t.booking_id}')
         for c in DamageClaim.objects.filter(pk__in=ids('damageclaim')):
             self.cache[('damageclaim', str(c.pk))] = (f'Damage claim {c.pk} (booking {c.booking_id})',
                                                       f'/admin/claims/{c.pk}')
@@ -152,4 +192,6 @@ class ObjectNames:
         if found:
             return {'label': found[0], 'href': found[1]}
         title = TITLES.get(object_type) or _words(object_type).capitalize() or 'Item'
+        if object_type == 'user' or _UUID.match(str(object_id or '')):
+            return {'label': 'A removed account' if object_type == 'user' else title, 'href': None}
         return {'label': f'{title} {object_id}'.strip(), 'href': None}

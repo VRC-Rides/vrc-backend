@@ -46,13 +46,31 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     # Always provide the recipient's first name for greetings.
     ctx.setdefault("first_name", getattr(user, "first_name", "") or "")
 
+    task = queue_email(user, event, to_email, ctx)
+    if task is None:
+        return None
+    try:
+        from .push import queue_push
+
+        queue_push(user, event, ctx)
+    except Exception:  # noqa: BLE001 - push is best effort
+        logger.exception("Failed to queue push for event=%s", event)
+    return task
+
+
+def queue_email(user, event: str, to_email: str, ctx: dict | None = None, *, now: bool = False) -> NotificationTask | None:
+    """Record one email in the queue and send it after the surrounding transaction commits (a rolled-back
+    change never produces an email). A send stopped by the daily limit stays queued (notifications/queue.py)."""
+    from .queue import URGENT_EVENTS
+
     try:
         task = NotificationTask.objects.create(
             user=user,
             channel=NotificationTask.Channel.EMAIL,
             subject=event,  # human subject is rendered at delivery time
-            payload={"event": event, "context": ctx, "to": to_email},
+            payload={"event": event, "context": dict(ctx or {}), "to": to_email},
             status=NotificationTask.Status.QUEUED,
+            priority=NotificationTask.Priority.URGENT if event in URGENT_EVENTS else NotificationTask.Priority.NORMAL,
         )
     except Exception:  # noqa: BLE001 - never let notification bookkeeping break the caller
         logger.exception("Failed to create NotificationTask for event=%s", event)
@@ -64,18 +82,13 @@ def notify(*, user, event: str, context: dict | None = None) -> NotificationTask
     def _enqueue():
         try:
             deliver_notification.delay(task.id)
-        except Exception:  # noqa: BLE001 - broker down etc.; task row remains QUEUED for retry/inspection
+        except Exception:  # noqa: BLE001 - broker down etc.; the row stays QUEUED for send_waiting_emails
             logger.exception("Failed to enqueue delivery for NotificationTask id=%s", task.id)
 
-    # Send only after the surrounding transaction commits, so a rolled-back
-    # change never produces an email.
-    transaction.on_commit(_enqueue)
-    try:
-        from .push import queue_push
-
-        queue_push(user, event, ctx)
-    except Exception:  # noqa: BLE001 - push is best effort
-        logger.exception("Failed to queue push for event=%s", event)
+    if now:  # already after the commit (a Celery task or an on_commit callback)
+        _enqueue()
+    else:
+        transaction.on_commit(_enqueue)
     return task
 
 
@@ -104,17 +117,25 @@ def alert_admins(*, subject: str, body: str, metadata: dict | None = None) -> No
     """Email every admin (and ADMIN_ALERT_EMAILS) and keep an audit record."""
     if _muted.get():
         return
+    import re
+
     from django.conf import settings
     from django.core.mail import send_mail
+
+    body = re.sub(r'(?<!\.)\.\.(?!\.)', '.', body)  # parts joined with ". " never end in ".."
 
     from accounts.models import User
     from adminops.models import AuditLog
 
+    alert = None
     try:
-        AuditLog.objects.create(actor=None, action=f"alert: {subject}"[:200], metadata={"body": body, **(metadata or {})})
+        alert = AuditLog.objects.create(actor=None, action=f"alert: {subject}"[:200],
+                                        metadata={"body": body, **(metadata or {})})
     except Exception:  # noqa: BLE001
         logger.exception("Failed to write admin alert audit log")
     context = {"subject": subject, "body": body, "admin_path": admin_path(subject, metadata or {})}
+    if alert is not None:
+        context["alert_id"] = alert.id  # a delayed alert email is not sent once the alert is closed
     if (metadata or {}).get("booking_id"):
         context["booking_id"] = metadata["booking_id"]
     for admin in User.objects.filter(role=User.Role.ADMIN, is_active=True):

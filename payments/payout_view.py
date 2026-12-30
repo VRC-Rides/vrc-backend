@@ -55,7 +55,7 @@ def _payout_view(payment: Payment) -> dict:
     if not charged or share <= 0:
         reason = ('No charge: the card hold was released' if payment.status == Payment.Status.CANCELED
                   else 'No charge' if not charged else 'Refunded in full')
-        return {'state': 'none', 'amount': str(ZERO), 'text': f'No payout. {reason}.',
+        return {'state': 'none', 'amount': str(ZERO), 'text': f"No payout. {reason.rstrip('.')}.",
                 'charged': str(payment.amount if charged else ZERO)}
     held = (payment.payout_hold or payment.dispute_status == Payment.DisputeStatus.OPEN
             or Refund.objects.filter(payment=payment, status=Refund.Status.FAILED).exists()
