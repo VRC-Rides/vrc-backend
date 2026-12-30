@@ -144,15 +144,28 @@ class OfferSerializer(serializers.ModelSerializer):
     buyer_name = serializers.SerializerMethodField()
     asking_price = serializers.DecimalField(source='listing.asking_price', max_digits=12, decimal_places=2,
                                             read_only=True)
+    expires_text = serializers.SerializerMethodField()
+    timezone = serializers.SerializerMethodField()
 
     class Meta:
         model = Offer
         fields = [
             'id', 'listing', 'listing_title', 'listing_status', 'made_by', 'parent', 'amount', 'currency', 'message',
             'status', 'expires_at', 'responded_at', 'created_at', 'viewer_party', 'can_respond', 'contacts',
-            'buyer_name', 'closed_reason', 'asking_price',
+            'buyer_name', 'closed_reason', 'asking_price', 'expires_text', 'timezone',
         ]
         read_only_fields = fields
+
+    def get_expires_text(self, obj):
+        """The deadline in the car's own time, with the zone named ("Dec 30, 2026, 9:13 AM, Pacific time"),
+        the same rule as every booking deadline and every email."""
+        from notifications.facts import _expires_text
+
+        return _expires_text(obj)
+
+    def get_timezone(self, obj):
+        vehicle = obj.listing.vehicle
+        return (vehicle.timezone if vehicle is not None else '') or 'America/New_York'
 
     def _viewer(self):
         request = self.context.get('request')

@@ -99,3 +99,6 @@ class AlertState(models.Model):
     read_at = models.DateTimeField(null=True, blank=True)
     done_at = models.DateTimeField(null=True, blank=True)
     done_by = models.ForeignKey('accounts.User', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    # Closed by itself (adminops.alerts.close_finished): why, and whether the item no longer exists.
+    closed_note = models.CharField(max_length=200, blank=True)
+    item_gone = models.BooleanField(default=False)

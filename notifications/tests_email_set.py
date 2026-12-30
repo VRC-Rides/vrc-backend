@@ -230,6 +230,10 @@ class AddressPrivacyTests(StripeMixin, APITestCase):
         mail.outbox.clear()
         task = notify(user=user, event=event, context={'booking_id': self.booking.id, **ctx})
         deliver_notification(task.id)
+        if not mail.outbox:  # no longer true for this booking, so not sent at all (notifications/queue.py)
+            task.refresh_from_db()
+            self.assertEqual(task.status, 'skipped', event)
+            return ''
         msg = mail.outbox[0]
         return msg.body + msg.alternatives[0][0]
 
@@ -257,8 +261,10 @@ class AddressPrivacyTests(StripeMixin, APITestCase):
         task = notify(user=self.renter, event='payment_succeeded', context={'booking_id': self.booking.id})
         self.set_status(Booking.Status.CANCELLED)
         deliver_notification(task.id)
-        msg = mail.outbox[0]
-        self.assertNotIn(ADDRESS_LINE, msg.body + msg.alternatives[0][0])
+        # "You are booked" is no longer true once canceled: it is not sent, so it cannot carry the address.
+        self.assertEqual(mail.outbox, [])
+        task.refresh_from_db()
+        self.assertEqual(task.status, 'skipped')
         for event in ('booking_cancelled', 'owner_booking_cancelled'):
             self.assertNotIn(ADDRESS_LINE, self.send(self.owner, event))
 

@@ -32,8 +32,22 @@ class Command(BaseCommand):
         parser.add_argument('--out', help='Folder to write each email as HTML (and text) for preview.')
         parser.add_argument('--prefix', default='QA2', help='Subject prefix, e.g. QA2 gives "[QA2 01/NN] ...".')
         parser.add_argument('--no-check', action='store_true', help='Do not open the photos and links first.')
+        parser.add_argument('--keep-going', type=float, default=0, metavar='HOURS',
+                            help='Wait for room in the daily limit and keep sending for up to this many hours; '
+                                 'samples already handed to SES are not sent again.')
         parser.add_argument('--mailbox', action='store_true',
                             help='Send to the QA test mailbox (an example.com address), not to a real inbox.')
+
+    def _wait_for_room(self, deadline: float) -> bool:
+        """Samples use only what is left of the daily limit, after real emails (notifications.queue)."""
+        from notifications.queue import room_for_samples
+
+        while room_for_samples() <= 0:
+            if time.time() + 900 > deadline:
+                return False
+            self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting: real emails first, or no room in the limit")
+            time.sleep(900)
+        return True
 
     def handle(self, *args, **opts):
         if settings.ENVIRONMENT not in ('staging', 'development'):
@@ -67,23 +81,60 @@ class Command(BaseCommand):
         if out_dir:
             out_dir.mkdir(parents=True, exist_ok=True)
         sent = 0
+        deadline = time.time() + opts['keep_going'] * 3600
         for s in samples:
             if out_dir:
                 stem = f"{s['number']:02d}-{s['event']}"
                 (out_dir / f'{stem}.html').write_text(s['html'], encoding='utf-8')
                 (out_dir / f'{stem}.txt').write_text(f"{s['subject']}\n\n{s['text']}", encoding='utf-8')
             if not opts['dry_run']:
+                if opts['keep_going'] and already_sent(s['subject']):
+                    continue
+                if not opts.get('mailbox') and not self._wait_for_room(deadline):
+                    self.stdout.write('Stopped: no room left in the daily limit for samples.')
+                    break
                 if sent and opts['pause'] > 0:
                     time.sleep(opts['pause'])
-                send_sample(s, to)
+                try:
+                    send_sample(s, to)
+                except Exception as exc:  # noqa: BLE001
+                    from notifications.queue import classify, pause
+
+                    kind = classify(exc)
+                    if not opts['keep_going'] or kind == 'permanent':
+                        raise
+                    if kind == 'limit':
+                        pause()  # the real daily limit: real emails wait too, and go first afterwards
+                    self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting ({kind})")
+                    sent_now = False
+                    while not sent_now:
+                        time.sleep(900 if kind == 'limit' else 120)
+                        if not self._wait_for_room(deadline):
+                            break
+                        try:
+                            send_sample(s, to)
+                            sent_now = True
+                        except Exception as again:  # noqa: BLE001
+                            kind = classify(again)
+                            if kind == 'permanent' or time.time() > deadline:
+                                raise
+                            self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting ({kind})")
+                    if not sent_now:
+                        break
                 sent += 1
-            self.stdout.write(f"{s['subject']}  ({s['audience']}, {s['status']})")
+            self.stdout.write(f"{time.strftime('%H:%M:%S')} {s['subject']}  ({s['audience']}, {s['status']})")
         self.stdout.write(f"{sent} handed to SES or the test mailbox, {len(samples)} rendered.")
         if sent and opts.get('wait') and not opts.get('mailbox'):
             from django.core.management import call_command
 
             call_command('email_delivery_report', subject=f"[{opts['prefix']} ", since_minutes=180,
                          wait=opts['wait'], stdout=self.stdout)
+
+
+def already_sent(subject: str) -> bool:
+    from notifications.models import EmailDelivery
+
+    return EmailDelivery.objects.filter(subject=subject[:300]).exclude(status=EmailDelivery.Status.FAILED).exists()
 
 
 _SRC = re.compile(r'<img[^>]+src="([^"]+)"')

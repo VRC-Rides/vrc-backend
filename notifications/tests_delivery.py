@@ -79,7 +79,9 @@ class DeliveryTests(TestCase):
 
 
 class RetryAlertTests(TestCase):
-    def test_last_failed_try_alerts_admins(self):
+    """A temporary error never turns into a lost email or one alert per email; a refused address alerts once."""
+
+    def test_a_temporary_error_keeps_the_email_queued_without_an_alert(self):
         from notifications.tasks import deliver_notification
 
         user = User.objects.create_user(email='r@example.com', password='x' * 12)
@@ -87,29 +89,27 @@ class RetryAlertTests(TestCase):
             'event': 'welcome', 'to': 'r@example.com', 'context': {'first_name': 'R'}})
         with mock.patch('django.core.mail.EmailMultiAlternatives.send', side_effect=RuntimeError('down')), \
                 mock.patch('notifications.services.alert_admins') as alert:
-            deliver_notification.push_request(retries=3)
-            try:
-                with self.assertRaises(RuntimeError):
-                    deliver_notification.run(task.id)
-            finally:
-                deliver_notification.pop_request()
-        self.assertEqual(alert.call_count, 1)
-        self.assertIn('welcome', alert.call_args.kwargs['body'])
+            for _ in range(5):
+                deliver_notification(task.id)
+                NotificationTask.objects.filter(pk=task.pk).update(next_attempt_at=None)
+        task.refresh_from_db()
+        self.assertEqual(task.status, 'queued')
+        alert.assert_not_called()
 
-    def test_a_failed_admin_alert_never_alerts_again(self):
+    def test_a_refused_admin_alert_never_alerts_again(self):
+        import smtplib
+
         from notifications.tasks import deliver_notification
 
         admin = User.objects.create_user(email='a@example.com', password='x' * 12, role='admin')
         task = NotificationTask.objects.create(user=admin, channel='email', payload={
             'event': 'admin_alert', 'to': 'a@example.com', 'context': {'subject': 'X', 'body': 'Y'}})
-        with mock.patch('django.core.mail.EmailMultiAlternatives.send', side_effect=RuntimeError('rejected')), \
+        refused = smtplib.SMTPRecipientsRefused({'a@example.com': (550, b'no')})
+        with mock.patch('django.core.mail.EmailMultiAlternatives.send', side_effect=refused), \
                 mock.patch('notifications.services.alert_admins') as alert:
-            deliver_notification.push_request(retries=3)
-            try:
-                with self.assertRaises(RuntimeError):
-                    deliver_notification.run(task.id)
-            finally:
-                deliver_notification.pop_request()
+            deliver_notification(task.id)
+        task.refresh_from_db()
+        self.assertEqual(task.status, 'failed')
         alert.assert_not_called()
 
 

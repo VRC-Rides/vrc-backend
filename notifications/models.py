@@ -8,9 +8,15 @@ class NotificationTask(models.Model):
         PUSH = 'push', 'Push'
 
     class Status(models.TextChoices):
-        QUEUED = 'queued', 'Queued'
+        QUEUED = 'queued', 'Waiting to be sent'
+        SENDING = 'sending', 'Sending'
         SENT = 'sent', 'Sent'
-        FAILED = 'failed', 'Failed'
+        SKIPPED = 'skipped', 'Not sent: no longer true'
+        FAILED = 'failed', 'Failed for good'
+
+    class Priority(models.IntegerChoices):
+        URGENT = 0, 'Urgent (password reset, email confirmation, trip link)'
+        NORMAL = 1, 'Normal'
 
     user = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='notification_tasks')
     channel = models.CharField(max_length=20, choices=Channel.choices)
@@ -19,6 +25,16 @@ class NotificationTask(models.Model):
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
     scheduled_for = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # The email queue (notifications/queue.py): urgent first, then oldest; a send stopped by the daily limit or a
+    # temporary error waits for next_attempt_at; only a permanent error (a refused address) is FAILED.
+    priority = models.PositiveSmallIntegerField(choices=Priority.choices, default=Priority.NORMAL)
+    attempts = models.PositiveIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=300, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['status', 'priority', 'created_at'], name='notif_queue_idx')]
 
     def __str__(self) -> str:
         return f'NotificationTask<{self.id}:{self.channel}:{self.status}>'

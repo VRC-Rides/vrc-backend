@@ -82,7 +82,9 @@ class HtmlEmailSendingTests(TestCase):
             mail.outbox.clear()
             task = NotificationTask.objects.create(
                 user=self.user, channel='email', payload={'event': event, 'to': 'sam@test.com', 'context': dict(CTX)})
-            deliver_notification(task.id)
+            # CTX names a sample booking that is not in the database: this test is about the format only.
+            with patch('notifications.queue.still_true', return_value=(True, '')):
+                deliver_notification(task.id)
             self.assertEqual(len(mail.outbox), 1, event)
             msg = mail.outbox[0]
             expected_subject, expected_text = render(event, dict(CTX))
@@ -94,6 +96,8 @@ class HtmlEmailSendingTests(TestCase):
     def test_verification_and_password_emails_have_html_with_the_link(self):
         from accounts.tasks import send_password_reset_for
 
+        self.user.email_verified_at = None  # a confirmation email is only sent while the address is unconfirmed
+        self.user.save(update_fields=['email_verified_at'])
         with patch('accounts.emails.transaction.on_commit', side_effect=lambda fn, *a, **k: fn()):
             send_verification(self.user)
             send_password_changed(self.user)
