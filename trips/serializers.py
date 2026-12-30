@@ -61,6 +61,7 @@ class DamageClaimSerializer(serializers.ModelSerializer):
     status_text = serializers.CharField(source='get_status_display', read_only=True)
     answer_due_text = serializers.SerializerMethodField()
     case = serializers.SerializerMethodField()
+    timezone = serializers.SerializerMethodField()
 
     class Meta:
         model = DamageClaim
@@ -68,8 +69,14 @@ class DamageClaimSerializer(serializers.ModelSerializer):
             'id', 'booking', 'description', 'amount_requested', 'currency', 'status', 'status_text', 'capture_amount',
             'decision_note', 'decided_at', 'created_at', 'photo_ids', 'photos', 'answer_due_at', 'renter_answer',
             'renter_answered_at', 'deposit_takeable', 'outcomes', 'transfer_status', 'transfer_text', 'can_decide', 'answer_due_text', 'case',
+            'timezone',
         ]
         read_only_fields = fields
+
+    def get_timezone(self, obj):
+        """The car's own zone: every time on a claim reads in it, zone named."""
+        booking = obj.booking
+        return booking.vehicle.timezone or booking.timezone or 'UTC'
 
     def get_photo_ids(self, obj):
         return [p.id for p in obj.photos.all()]

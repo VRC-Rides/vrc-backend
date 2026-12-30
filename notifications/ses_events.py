@@ -73,13 +73,32 @@ def verify(msg: dict) -> bool:
         return False
 
 
-def suppress(addresses) -> int:
+STOPPED_WORDS = {'bounce': 'The address bounced', 'complaint': 'Marked our email as spam'}
+
+
+def suppress(addresses, reason: str = 'bounce') -> int:
+    """Stop real email to these addresses (User.email_suppressed) and tell the admins once per account."""
+    from django.utils import timezone
+
     from accounts.models import User
 
     count = 0
     for address in {a.strip().lower() for a in addresses if a}:
-        count += User.objects.filter(Q(email__iexact=address) | Q(guest_email__iexact=address)).update(
-            email_suppressed=True)
+        users = list(User.objects.filter(Q(email__iexact=address) | Q(guest_email__iexact=address)))
+        for user in users:
+            if user.email_suppressed:
+                continue
+            User.objects.filter(pk=user.pk).update(email_suppressed=True, email_suppressed_reason=reason,
+                                                   email_suppressed_at=timezone.now())
+            count += 1
+            from .services import alert_admins
+
+            who = 'a guest' if user.is_guest else (f'{user.first_name} {user.last_name}'.strip() or 'an account')
+            why = ('Amazon reported that an email to this address bounced for good' if reason == 'bounce'
+                   else 'The person marked one of our emails as spam')
+            alert_admins(subject='Emails to an account were stopped',
+                         body=f'{why}. No more email goes to {who} until the address is changed.',
+                         metadata={'kind': 'email_stopped', 'user_id': str(user.pk), 'reason': reason})
     return count
 
 
@@ -137,9 +156,10 @@ def handle_event(event: dict) -> int:
     kind = event.get('eventType') or event.get('notificationType')
     record_delivery(event, kind)
     if kind == 'Bounce' and (event.get('bounce') or {}).get('bounceType') == 'Permanent':
-        return suppress(r.get('emailAddress') for r in event['bounce'].get('bouncedRecipients', []))
+        return suppress((r.get('emailAddress') for r in event['bounce'].get('bouncedRecipients', [])), 'bounce')
     if kind == 'Complaint':
-        return suppress(r.get('emailAddress') for r in (event.get('complaint') or {}).get('complainedRecipients', []))
+        return suppress((r.get('emailAddress') for r in (event.get('complaint') or {}).get('complainedRecipients', [])),
+                        'complaint')
     return 0
 
 

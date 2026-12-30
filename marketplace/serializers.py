@@ -29,7 +29,7 @@ class SaleListingImageSerializer(serializers.ModelSerializer):
 
 PUBLIC_FIELDS = [
     'id', 'title', 'year', 'make', 'model', 'trim', 'era', 'description', 'mileage', 'distance_unit',
-    'transmission', 'country', 'state', 'city', 'asking_price', 'currency', 'negotiable', 'vin_masked',
+    'transmission', 'country', 'state', 'city', 'timezone', 'asking_price', 'currency', 'negotiable', 'vin_masked',
     'title_status', 'condition_report', 'service_history', 'status', 'published_at', 'sold_at', 'images',
     'vehicle', 'seller', 'is_seller', 'sale_note',
 ]
@@ -87,7 +87,7 @@ class SaleListingOwnerSerializer(SaleListingSerializer):
         fields = PUBLIC_FIELDS + ['vin', 'organization', 'publish_issues', 'open_offer_count', 'created_at']
         read_only_fields = [
             'id', 'era', 'currency', 'status', 'published_at', 'sold_at', 'images', 'vin_masked', 'organization',
-            'publish_issues', 'open_offer_count', 'created_at', 'seller', 'is_seller', 'sale_note',
+            'publish_issues', 'open_offer_count', 'created_at', 'seller', 'is_seller', 'sale_note', 'timezone',
         ]
 
     def get_publish_issues(self, obj):
@@ -164,8 +164,9 @@ class OfferSerializer(serializers.ModelSerializer):
         return _expires_text(obj)
 
     def get_timezone(self, obj):
-        vehicle = obj.listing.vehicle
-        return (vehicle.timezone if vehicle is not None else '') or 'America/New_York'
+        from notifications.facts import listing_timezone
+
+        return listing_timezone(obj.listing)
 
     def _viewer(self):
         request = self.context.get('request')

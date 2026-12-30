@@ -337,6 +337,8 @@ class DamageClaimFlowTests(Stage1Base):
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(res.data['case'])
         self.assertTrue(res.data['answer_due_text'])
+        self.assertEqual(res.data['timezone'], booking.vehicle.timezone)  # the car's zone, never UTC
+        self.assertNotEqual(res.data['timezone'], 'UTC')
         self.client.force_authenticate(self.admin)
         case = self.client.get(reverse('damage-claim-detail', args=[claim.id])).data['case']
         self.assertEqual(case['renter']['id'], self.renter.id)

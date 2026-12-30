@@ -4,12 +4,16 @@
 #   gh workflow run staging.yml -f task=up
 name: staging
 on:
+  # Every hour: attach www.vrcrides.com to the public page as soon as its certificate is issued (task "site";
+  # does nothing once attached).
+  schedule:
+    - cron: "23 * * * *"
   workflow_dispatch:
     inputs:
       task:
         description: What to do
         type: choice
-        options: [check, up, ses, ses-request, seed, restore-test, status, stop, start, down, vm]
+        options: [check, up, ses, ses-request, site, seed, restore-test, status, stop, start, down, vm]
         default: check
       command:
         description: For task "vm" only - shell commands to run on the VM ($S staging folder, $C compose)
@@ -91,6 +95,11 @@ jobs:
           SES_RESEND: ${{ inputs.resend }}
           SES_REQUEST: ${{ inputs.task == 'ses-request' && '1' || '' }}
         run: bash ses.sh
+      - name: site
+        if: inputs.task == 'site' || github.event_name == 'schedule'
+        env:
+          ONLY_IF_WAITING: ${{ github.event_name == 'schedule' && '1' || '' }}
+        run: bash site.sh
       - name: seed
         if: inputs.task == 'seed'
         run: |

@@ -58,6 +58,8 @@ class SaleListing(models.Model):
     country = models.CharField(max_length=2, default='US')
     state = models.CharField(max_length=4, blank=True)
     city = models.CharField(max_length=80, blank=True)
+    # The car's own time zone, from where it is (vrcrides/place_zones.py); every deadline on it uses this.
+    timezone = models.CharField(max_length=64, blank=True)
     asking_price = models.DecimalField(max_digits=12, decimal_places=2)
     currency = models.CharField(max_length=3, default='USD')
     negotiable = models.BooleanField(default=True)
@@ -96,10 +98,22 @@ class SaleListing(models.Model):
         self.era = era_for_year(self.year) or ''
         if not self.title:
             self.title = f'{self.year} {self.make} {self.model}'.strip()
+        self.timezone = self.place_timezone()
         update_fields = kwargs.get('update_fields')
         if update_fields is not None:
-            kwargs['update_fields'] = set(update_fields) | {'country', 'currency', 'era', 'title'}
+            kwargs['update_fields'] = set(update_fields) | {'country', 'currency', 'era', 'title', 'timezone'}
         super().save(*args, **kwargs)
+
+    def place_timezone(self) -> str:
+        """The zone of the car's own place: its town and state (and the linked car's position when it is the same
+        town), never a country default when the state is known."""
+        from vrcrides.place_zones import timezone_for_place
+
+        lat = lng = None
+        vehicle = self.vehicle if self.vehicle_id else None
+        if vehicle is not None and (vehicle.city or '').strip().lower() == (self.city or '').strip().lower():
+            lat, lng = vehicle.approx_latitude, vehicle.approx_longitude
+        return timezone_for_place(self.country, self.state, self.city, lat, lng)
 
     @property
     def masked_vin(self) -> str:

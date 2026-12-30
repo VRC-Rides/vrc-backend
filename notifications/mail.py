@@ -26,6 +26,15 @@ def allow_list() -> set[str]:
     return {a.strip().lower() for a in getattr(settings, 'QA_EMAIL_ALLOW', []) if a.strip()}
 
 
+SIMULATOR_DOMAIN = 'simulator.amazonses.com'
+
+
+def is_amazon_test_address(address: str) -> bool:
+    """Amazon's own test addresses (bounce@, complaint@, success@simulator.amazonses.com): no person gets them, so
+    the QA site may send to them to check bounce and complaint handling."""
+    return address.strip().lower().rsplit('@', 1)[-1] == SIMULATOR_DOMAIN
+
+
 def is_production() -> bool:
     """Same rule as vrcrides.environment: anything other than staging or development is the live site."""
     from accounts.backends import qa_accounts_allowed
@@ -38,7 +47,7 @@ def may_use_ses(address: str) -> bool:
     address = parseaddr(address or '')[1].strip().lower()
     if not address:
         return False
-    if not is_production() and address not in allow_list():
+    if not is_production() and address not in allow_list() and not is_amazon_test_address(address):
         return False
     from django.db.models import Q
 

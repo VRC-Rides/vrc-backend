@@ -391,7 +391,8 @@ def decide_damage_claim(*, claim: DamageClaim, admin, outcome: str, amount: Deci
             start_claim_transfer(claim)
     booking = claim.booking
     ctx = dict(booking_id=booking.id, claim_amount=str(claim.amount_requested), currency=booking.currency,
-               decision=claim.status, capture_amount=str(claim.capture_amount), note=claim.decision_note)
+               decision=claim.status, capture_amount=str(claim.capture_amount), note=claim.decision_note,
+               deposit_all_taken=_whole_deposit_taken(claim))
     _notify(claim.opened_by, 'damage_claim_decided_owner', **ctx)
     _notify(booking.user, 'damage_claim_decided_renter', **ctx)
     # A released deposit that no longer waits for a claim can go now.
@@ -457,3 +458,9 @@ def rating_summary(user) -> tuple[float | None, int]:
     data = Review.objects.filter(subject=user, is_hidden=False).aggregate(avg=Avg('rating'), n=Count('id'))
     avg = round(float(data['avg']), 2) if data['avg'] is not None else None
     return avg, data['n']
+
+
+def _whole_deposit_taken(claim) -> bool:
+    """True when the claim took the full deposit hold, so nothing of it is released."""
+    deposit = Deposit.objects.filter(booking=claim.booking).first()
+    return bool(deposit and claim.capture_amount > 0 and claim.capture_amount >= deposit.amount)

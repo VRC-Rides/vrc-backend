@@ -38,6 +38,13 @@ def resolution(alert: AuditLog) -> str:
         from notifications.queue import paused_until, waiting_queryset
 
         return '' if paused_until() or waiting_queryset().exists() else 'Every waiting email was sent.'
+    if meta.get('kind') == 'email_stopped':
+        from accounts.models import User
+
+        user = User.objects.filter(pk=meta.get('user_id')).first()
+        if user is None:
+            return gone + 'The account no longer exists.'
+        return '' if user.email_suppressed else 'The address was changed; emails go out again.'
     if meta.get('notification_id'):
         if 'did not arrive' in subject or 'refused' in subject:
             return ''  # the email was sent but bounced, or the address was refused: a person checks the address

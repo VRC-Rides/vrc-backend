@@ -258,7 +258,17 @@ def _person_row(u):
     return {'id': str(u.id), 'name': _name(u), 'email': u.email, 'country': u.country,
             'is_admin': u.is_platform_admin, 'is_super_admin': u.is_superuser, 'suspended': bool(u.suspended_at),
             'suspended_at': u.suspended_at, 'created_at': u.created_at,
-            'trips': getattr(u, 'trip_count', None), 'cars': getattr(u, 'car_count', None)}
+            'trips': getattr(u, 'trip_count', None), 'cars': getattr(u, 'car_count', None),
+            'email_stopped': _email_stopped(u), 'email_stopped_at': u.email_suppressed_at}
+
+
+def _email_stopped(u) -> str:
+    """Why no email goes to this person ('' when it does): Amazon reported a bounce or a spam complaint."""
+    from notifications.ses_events import STOPPED_WORDS
+
+    if not u.email_suppressed:
+        return ''
+    return STOPPED_WORDS.get(u.email_suppressed_reason, 'Emails stopped')
 
 
 class PeopleView(APIView):
@@ -281,6 +291,8 @@ class PeopleView(APIView):
             qs = qs.filter(car_count__gt=0)
         elif state == 'renters':
             qs = qs.filter(trip_count__gt=0)
+        elif state == 'email_stopped':
+            qs = qs.filter(email_suppressed=True)
         qs = _sort(request, qs, {'created': 'created_at', 'name': 'first_name', 'email': 'email',
                                  'trips': 'trip_count'}, '-created')
         return Response(_page(request, qs, _person_row))

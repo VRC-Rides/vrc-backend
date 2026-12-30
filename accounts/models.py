@@ -76,6 +76,8 @@ class User(AbstractBaseUser, PermissionsMixin):
     guest_email = models.EmailField(blank=True)
     # SES reported a permanent bounce or a complaint for this address: no more real email to it.
     email_suppressed = models.BooleanField(default=False)
+    email_suppressed_reason = models.CharField(max_length=20, blank=True, default='')  # 'bounce' or 'complaint'
+    email_suppressed_at = models.DateTimeField(null=True, blank=True)
     # Made by `seed_qa_accounts` for the QA site; refused at login anywhere else (accounts/backends.py).
     is_qa_account = models.BooleanField(default=False)
     # Admin two-step login (accounts/mfa.py): Fernet-encrypted TOTP secret and the last accepted step.
@@ -100,9 +102,12 @@ class User(AbstractBaseUser, PermissionsMixin):
             old = type(self).objects.filter(pk=self.pk).values_list('email', 'guest_email').first()
             if old and (old[0] != self.email or old[1] != self.guest_email):
                 self.email_suppressed = False
+                self.email_suppressed_reason = ''
+                self.email_suppressed_at = None
                 fields = kwargs.get('update_fields')
                 if fields is not None:
-                    kwargs['update_fields'] = {*fields, 'email_suppressed'}
+                    kwargs['update_fields'] = {*fields, 'email_suppressed', 'email_suppressed_reason',
+                                               'email_suppressed_at'}
         super().save(*args, **kwargs)
 
     def __str__(self):
