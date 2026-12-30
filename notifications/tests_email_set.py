@@ -171,6 +171,9 @@ class SampleCommandTests(TestCase):
             self.assertIn(payout, samples[key], key)
         claim = samples['damage_claim_decided_renter:Renter']
         self.assertEqual(set(re.findall(r'\$[0-9,]+(?:\.[0-9]{2})?', claim)), {'$400'})
+        # Email approval round: the whole deposit is taken, so nothing of it is "released".
+        self.assertNotIn('rest is released', claim)
+        self.assertIn('the whole deposit', claim)
 
     def test_sends_numbered_samples_to_an_allowed_address(self):
         self.run_command('--to', 'QA@example.com', '--only', '3', '--no-check')
