@@ -100,13 +100,27 @@ class Command(BaseCommand):
                 except Exception as exc:  # noqa: BLE001
                     from notifications.queue import classify, pause
 
-                    if not opts['keep_going'] or classify(exc) == 'permanent':
+                    kind = classify(exc)
+                    if not opts['keep_going'] or kind == 'permanent':
                         raise
-                    pause()
-                    self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting ({classify(exc)})")
-                    if not self._wait_for_room(deadline):
+                    if kind == 'limit':
+                        pause()  # the real daily limit: real emails wait too, and go first afterwards
+                    self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting ({kind})")
+                    sent_now = False
+                    while not sent_now:
+                        time.sleep(900 if kind == 'limit' else 120)
+                        if not self._wait_for_room(deadline):
+                            break
+                        try:
+                            send_sample(s, to)
+                            sent_now = True
+                        except Exception as again:  # noqa: BLE001
+                            kind = classify(again)
+                            if kind == 'permanent' or time.time() > deadline:
+                                raise
+                            self.stdout.write(f"{time.strftime('%H:%M:%S')} waiting ({kind})")
+                    if not sent_now:
                         break
-                    send_sample(s, to)
                 sent += 1
             self.stdout.write(f"{time.strftime('%H:%M:%S')} {s['subject']}  ({s['audience']}, {s['status']})")
         self.stdout.write(f"{sent} handed to SES or the test mailbox, {len(samples)} rendered.")

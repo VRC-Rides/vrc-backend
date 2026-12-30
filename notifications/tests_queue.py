@@ -223,3 +223,29 @@ class SampleRoomTests(TestCase):
             queue.simulate_limit(False)
             NotificationTask.objects.update(next_attempt_at=None)
             self.assertEqual(queue.send_waiting()['sent'], 1)
+
+
+class ReviewFixQueueTests(StillTrueTests):
+    def test_under_review_reaches_a_booking_still_waiting_for_payment(self):
+        self.assertEqual(queue.send_task(self.queued('booking_under_review').id), 'sent')
+
+    def test_a_setup_error_waits_instead_of_failing_for_good(self):
+        class SetupError(Exception):
+            response = {'Error': {'Code': 'NotFoundException', 'Message': 'Configuration set does not exist'}}
+
+        task = self.queued('booking_created')
+        with mock.patch('django.core.mail.EmailMultiAlternatives.send', side_effect=SetupError('missing set')):
+            self.assertEqual(queue.send_task(task.id), 'waiting')
+        self.assertFalse(alert_queryset().filter(action='alert: An email address was refused').exists())
+
+    def test_a_reset_is_not_sent_to_an_address_the_account_no_longer_has(self):
+        from notifications.services import queue_email
+
+        with self.captureOnCommitCallbacks(execute=False):
+            task = queue_email(self.renter, 'password_reset', 'old@test.com')
+        self.assertEqual(queue.send_task(task.id), 'skipped')
+        self.renter.is_active = False
+        self.renter.save(update_fields=['is_active'])
+        with self.captureOnCommitCallbacks(execute=False):
+            task = queue_email(self.renter, 'password_reset', self.renter.email)
+        self.assertEqual(queue.send_task(task.id), 'skipped')

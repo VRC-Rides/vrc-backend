@@ -112,3 +112,21 @@ class HistoryWordsTests(TestCase):
         technical = technical_text(meta, 'booking', '79')
         self.assertIn('re_test_13c35afe0e052ed14e46', technical)
         self.assertIn('Refund id: 30', technical)
+
+
+class ReviewFixTests(AlertCloseTests):
+    def test_a_bounce_alert_stays_open_although_the_email_was_sent(self):
+        from notifications.models import NotificationTask
+
+        task = NotificationTask.objects.create(user=self.renter, channel='email', status='sent',
+                                               payload={'event': 'welcome', 'to': 'rae@test.com'})
+        self.alert('An email did not arrive', notification_id=task.id)
+        self.assertEqual(open_count(), 1)
+
+    def test_a_payout_currency_mismatch_stays_open_after_the_payout(self):
+        from payments.models import Payment
+
+        pay = Payment.objects.create(booking=self.booking, amount=Decimal('400.00'), currency='USD',
+                                     status='succeeded', payout_status='paid')
+        self.alert('Payout currency mismatch', payment_id=pay.id)
+        self.assertEqual(open_count(), 1)

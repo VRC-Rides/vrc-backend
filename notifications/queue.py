@@ -43,7 +43,8 @@ class EmailLimitReached(Exception):
 
 LIMIT_CODES = {'TooManyRequestsException', 'LimitExceededException', 'Throttling', 'ThrottlingException',
                'MaxSendingRateExceeded', 'SendingPausedException'}
-PERMANENT_CODES = {'MessageRejected', 'BadRequestException', 'InvalidParameterValue', 'NotFoundException'}
+# Only a refused address is permanent; setup problems (a missing configuration set) wait like any other error.
+PERMANENT_CODES = {'MessageRejected'}
 
 
 def _code(exc) -> str:
@@ -126,7 +127,6 @@ _NEEDS_STATUS = {
     'payment_failed': {'awaiting_payment'},
     'booking_held': {'held'}, 'booking_owner_approved': {'held'}, 'owner_booking_held': {'held'},
     'owner_booking_request': {'held', 'requested'}, 'booking_requested': {'requested'},
-    'booking_under_review': {'held', 'confirmed'},
     'trip_reminder': {'confirmed'}, 'owner_trip_reminder': {'confirmed'}, 'pickup_reminder': {'confirmed'},
     'return_reminder': {'confirmed', 'in_progress'},
 }
@@ -151,6 +151,14 @@ def still_true(task) -> tuple[bool, str]:
             return False, 'A newer copy of this email was asked for.'
         if event == 'verify_email' and getattr(task.user, 'email_verified_at', None):
             return False, 'The email address is already confirmed.'
+    if event in ACCOUNT_EVENTS:
+        user = task.user
+        if (payload.get('to') or '').strip().lower() != (user.email or '').strip().lower():
+            return False, 'The account address changed since this email was asked for.'
+        if not user.is_active or getattr(user, 'deleted_at', None):
+            return False, 'The account is no longer active.'
+        if event == 'password_reset' and not user.has_usable_password():
+            return False, 'The account has no password to reset.'
     booking, has_booking = _booking(ctx)
     if has_booking:
         if booking is None:
@@ -350,8 +358,8 @@ def _open_limit_alert():
 
 def limit_alert() -> None:
     """One alert for the whole problem, while it lasts (never one per email)."""
-    if _open_limit_alert() is not None:
-        return
+    if _open_limit_alert() is not None or not cache.add('email-queue:limit-alert-lock', 1, 120):
+        return  # one alert, even when two workers reach the limit at the same moment
     from .services import alert_admins
 
     count = waiting_queryset().count()

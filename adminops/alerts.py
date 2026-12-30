@@ -39,6 +39,8 @@ def resolution(alert: AuditLog) -> str:
 
         return '' if paused_until() or waiting_queryset().exists() else 'Every waiting email was sent.'
     if meta.get('notification_id'):
+        if 'did not arrive' in subject or 'refused' in subject:
+            return ''  # the email was sent but bounced, or the address was refused: a person checks the address
         task = _get(NotificationTask, _int(meta['notification_id']))
         if task is None:
             return gone + 'The email no longer exists.'
@@ -46,8 +48,6 @@ def resolution(alert: AuditLog) -> str:
             return 'The email was sent.'
         if task.status == 'skipped':
             return 'The email was no longer needed.'
-        if 'did not arrive' in subject or 'refused' in subject:
-            return ''
         return ''
     if meta.get('claim_id'):
         claim = _get(DamageClaim, _int(meta['claim_id']))
@@ -86,7 +86,7 @@ def resolution(alert: AuditLog) -> str:
             return gone + 'The payment no longer exists.'
         if 'disput' in subject and 'closed' not in subject:
             return 'The dispute is closed.' if payment.dispute_status != 'open' else ''
-        if 'payout' in subject:
+        if 'payout' in subject and 'fail' in subject:
             return 'The payout was sent.' if payment.payout_status == 'paid' else ''
         if 'charge' in subject:
             return 'The card was charged.' if payment.status == 'succeeded' else ''
@@ -117,11 +117,11 @@ def close_finished() -> int:
     for alert in alert_queryset().exclude(state__done_at__isnull=False):
         try:
             why = resolution(alert)
-        except Exception:  # noqa: BLE001 - one odd alert must never break the list
-            why = ''
-        if why:
-            close_by_itself(alert, why)
-            closed += 1
+            if why:
+                close_by_itself(alert, why)
+                closed += 1
+        except Exception:  # noqa: BLE001 - one odd alert must never break the list or the count
+            continue
     return closed
 
 
